@@ -10,7 +10,8 @@ from alembic.script import ScriptDirectory
 
 from app.core.db import SessionLocal, engine
 from app.core.errors import DomainError
-from app.models import Account, JournalEntry, JournalLine, StockLedger
+from app.models import Account, JournalEntry, JournalLine
+from app.modules.inventory.models import StockLedger
 from app.services import finance
 
 from .conftest import ON_PG, ROOT, stock_up

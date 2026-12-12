@@ -11,10 +11,10 @@ from app.core.numbering import next_number
 from app.core.types import MAX_DOC_TOTAL
 from app.modules.catalog import service as catalog
 from app.modules.identity import service as identity
+from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
-from ..models import POLine, PurchaseOrder, StockLedger
-from . import finance, inventory
-from .core import ensure_warehouse
+from ..models import POLine, PurchaseOrder
+from . import finance
 
 CENT = Decimal("0.01")
 
@@ -80,7 +80,7 @@ def receive_po(db: Session, ctx: Ctx, po_id: int, warehouse_id: int,
     po = get_po(db, ctx, po_id)
     if po.status not in ("approved", "partially_received"):
         raise DomainError(409, f"Cannot receive against a PO in status {po.status}")
-    ensure_warehouse(db, ctx.tenant_id, warehouse_id)
+    inventory.ensure_warehouse(db, ctx.tenant_id, warehouse_id)
     by_id = {ln.id: ln for ln in po.lines}
     unknown = [r["line_id"] for r in receipts if r["line_id"] not in by_id]
     if unknown:
@@ -127,10 +127,7 @@ def cancel_po(db: Session, ctx: Ctx, po_id: int, reason: str) -> PurchaseOrder:
 def received_value(db: Session, ctx: Ctx, po_id: int) -> Decimal:
     """What we owe for goods actually received, taken from the stock ledger (the same figures the
     receipt journals used), so payable can never drift from the books by a rounding cent."""
-    v = db.scalar(select(func.coalesce(func.sum(StockLedger.value_delta), 0)).where(
-        StockLedger.tenant_id == ctx.tenant_id, StockLedger.ref_type == "PO_RECEIPT",
-        StockLedger.ref_id == po_id))
-    return Decimal(str(v))
+    return inventory.ledger_value(db, ctx.tenant_id, "PO_RECEIPT", po_id)
 
 
 def pay_vendor(db: Session, ctx: Ctx, po_id: int, amount: Decimal) -> PurchaseOrder:

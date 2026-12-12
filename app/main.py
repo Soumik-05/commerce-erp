@@ -19,6 +19,8 @@ from app.core.db import Base, SessionLocal, engine
 from app.core.errors import DomainError
 from app.modules.catalog.router import router as catalog_router
 from app.modules.identity.router import router as identity_router
+from app.modules.inventory.router import reports as inventory_reports
+from app.modules.inventory.router import router as inventory_router
 from app.modules.partners.router import router as partners_router
 from app.routers import imports, masters, operations, reports
 
@@ -36,7 +38,8 @@ async def lifespan(_: FastAPI):
 prod = settings.is_production
 app = FastAPI(title="Manufacturing ERP", version="0.2.0", lifespan=lifespan,
               docs_url=None if prod else "/docs", redoc_url=None, openapi_url=None if prod else "/openapi.json")
-for r in (identity_router, catalog_router, partners_router, masters.router, operations.router, reports.router, core_router.router, imports.router):
+for r in (identity_router, catalog_router, partners_router, inventory_router, masters.router, operations.router,
+          inventory_reports, reports.router, core_router.router, imports.router):
     app.include_router(r)
 
 

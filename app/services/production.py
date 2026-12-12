@@ -8,8 +8,8 @@ from app.core.context import Ctx
 from app.core.errors import DomainError
 from app.core.numbering import next_number
 from app.modules.catalog import service as catalog
-from ..models import BOM, ProductionOrder, Warehouse
-from . import inventory
+from app.modules.inventory import service as inventory
+from ..models import BOM, ProductionOrder
 
 
 def requirements(db: Session, ctx: Ctx, order: ProductionOrder) -> list[dict]:
@@ -28,7 +28,7 @@ def requirements(db: Session, ctx: Ctx, order: ProductionOrder) -> list[dict]:
 
 
 def create_order(db: Session, ctx: Ctx, item_id: int, warehouse_id: int, qty: Decimal):
-    item, wh = catalog.get_item(db, item_id), db.get(Warehouse, warehouse_id)
+    item, wh = catalog.get_item(db, item_id), inventory.get_warehouse(db, warehouse_id)
     if not item or item.tenant_id != ctx.tenant_id or item.kind != "finished":
         raise DomainError(404, "Finished item not found")
     if not wh or wh.tenant_id != ctx.tenant_id:

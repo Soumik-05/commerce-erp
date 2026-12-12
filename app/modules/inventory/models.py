@@ -1,0 +1,48 @@
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.db import Base, Qty, Value, tenant_unique, tfk, utcnow
+
+
+class Warehouse(Base):
+    __tablename__ = "warehouses"
+    __table_args__ = (UniqueConstraint("tenant_id", "code"), tenant_unique("warehouses"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    code: Mapped[str] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(100))
+
+
+class StockBalance(Base):
+    """Materialised running balance (fast reads + row to lock). Ledger is the source of truth."""
+    __tablename__ = "stock_balances"
+    __table_args__ = (UniqueConstraint("tenant_id", "item_id", "warehouse_id"),
+                      CheckConstraint("qty >= 0", name="ck_stock_non_negative"),
+                      tfk("stock_balances", "item_id", "items"), tfk("stock_balances", "warehouse_id", "warehouses"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    item_id: Mapped[int] = mapped_column(Integer)
+    warehouse_id: Mapped[int] = mapped_column(Integer)
+    qty: Mapped[Decimal] = mapped_column(Qty, default=Decimal("0"))
+    value: Mapped[Decimal] = mapped_column(Value, default=Decimal("0"))
+
+
+class StockLedger(Base):
+    """Append-only. Never updated or deleted; corrections are new reversing rows."""
+    __tablename__ = "stock_ledger"
+    __table_args__ = (Index("ix_ledger_item", "tenant_id", "item_id", "warehouse_id"),
+                      Index("ix_ledger_ref", "tenant_id", "ref_type", "ref_id"),
+                      tfk("stock_ledger", "item_id", "items"), tfk("stock_ledger", "warehouse_id", "warehouses"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    item_id: Mapped[int] = mapped_column(Integer)
+    warehouse_id: Mapped[int] = mapped_column(Integer)
+    qty_delta: Mapped[Decimal] = mapped_column(Qty)
+    value_delta: Mapped[Decimal] = mapped_column(Value)
+    ref_type: Mapped[str] = mapped_column(String(20))
+    ref_id: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -8,16 +8,17 @@ import zipfile
 from decimal import Decimal, InvalidOperation
 
 from openpyxl import Workbook, load_workbook
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.audit import audit
 from app.core.context import Ctx
 from app.core.errors import DomainError
 from app.modules.catalog import service as catalog
+from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
-from ..models import BOM, Account, BOMLine, StockBalance, StockLedger, Warehouse
-from . import finance, inventory
+from ..models import BOM, Account, BOMLine
+from . import finance
 
 MAX_BYTES, MAX_ROWS, MAX_ERRORS = 5 * 1024 * 1024, 5000, 200
 CENT = Decimal("0.01")
@@ -130,7 +131,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
         rep.sheets[name]["rows"] = len(r)
 
     items = catalog.items_by_sku(db, t)
-    whs = {w.code: w for w in db.scalars(select(Warehouse).where(Warehouse.tenant_id == t))}
+    whs = inventory.warehouses_by_code(db, t)
     partner_keys = partners.partner_keys(db, t)
     boms = {b.item_id for b in db.scalars(select(BOM).where(BOM.tenant_id == t))}
     plan = {"warehouses": [], "items": [], "partners": [], "boms": [], "stock": []}
@@ -216,13 +217,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
             rep.sheets["BOMs"]["create"] += 1; plan["boms"].append((fin, g["oq"], g["lines"]))
 
     # ---- Opening stock
-    opening = {(r[0], r[1]): r[2] for r in db.execute(
-        select(StockLedger.item_id, StockLedger.warehouse_id, func.sum(StockLedger.qty_delta))
-        .where(StockLedger.tenant_id == t, StockLedger.ref_type == "OPENING")
-        .group_by(StockLedger.item_id, StockLedger.warehouse_id))}
-    other = {(r[0], r[1]) for r in db.execute(
-        select(StockLedger.item_id, StockLedger.warehouse_id)
-        .where(StockLedger.tenant_id == t, StockLedger.ref_type != "OPENING").distinct())}
+    opening, other = inventory.opening_stock_state(db, t)
     seen, total_value = set(), Decimal("0")
     for n, v in rows.get("OpeningStock", []):
         sku, wc = v["sku"], v["warehouse_code"]
@@ -255,7 +250,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
 
     # ---- write everything in ONE transaction
     for code, name in plan["warehouses"]:
-        w = Warehouse(tenant_id=t, code=code, name=name); db.add(w); whs[code] = w
+        whs[code] = inventory.add_warehouse(db, t, code, name)
     for sku, name, kind, uom, rl, sp in plan["items"]:
         items[sku] = catalog.add_item(db, t, sku=sku, name=name, kind=kind, uom=uom, reorder_level=rl, sale_price=sp)
     for kind, name, gstin in plan["partners"]:
@@ -276,12 +271,9 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     db.flush()
 
     # ---- reconciliation: stock valuation vs the books
-    stock_value = Decimal(str(db.scalar(select(func.coalesce(func.sum(StockBalance.value), 0)).where(StockBalance.tenant_id == t))))
+    stock_value = inventory.stock_value_total(db, t)
     gl = next((Decimal(str(r["balance"])) for r in finance.trial_balance(db, t) if r["code"] == "1200"), Decimal("0"))
-    by_wh = [{"warehouse": c, "items": n, "qty": str(q), "value": str(v)} for c, n, q, v in db.execute(
-        select(Warehouse.code, func.count(StockBalance.id), func.coalesce(func.sum(StockBalance.qty), 0),
-               func.coalesce(func.sum(StockBalance.value), 0)).join(StockBalance, StockBalance.warehouse_id == Warehouse.id)
-        .where(Warehouse.tenant_id == t).group_by(Warehouse.code).order_by(Warehouse.code))]
+    by_wh = inventory.value_by_warehouse(db, t)
     if stock_value != gl:
         raise DomainError(500, "Import would leave the books and stock out of balance; nothing was saved")
     db.commit()
