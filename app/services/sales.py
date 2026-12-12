@@ -10,14 +10,15 @@ from app.core.numbering import next_number
 from app.core.types import MAX_DOC_TOTAL
 from app.modules.catalog import service as catalog
 from app.modules.identity import service as identity
-from ..models import Partner, SalesOrder, SOLine, Warehouse
+from app.modules.partners import service as partners
+from ..models import SalesOrder, SOLine, Warehouse
 from . import finance, inventory
 
 CENT = Decimal("0.01")
 
 
 def create_so(db: Session, ctx: Ctx, customer_id: int, warehouse_id: int, lines: list[dict]):
-    cust, wh = db.get(Partner, customer_id), db.get(Warehouse, warehouse_id)
+    cust, wh = partners.get_partner(db, customer_id), db.get(Warehouse, warehouse_id)
     if not cust or cust.tenant_id != ctx.tenant_id or cust.kind != "customer":
         raise DomainError(404, "Customer not found")
     if not wh or wh.tenant_id != ctx.tenant_id:

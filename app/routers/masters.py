@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -12,15 +12,9 @@ from app.core.db import get_db
 from app.core.deps import require
 from app.core.types import Qty
 from app.modules.catalog import service as catalog
-from ..models import BOM, BOMLine, Partner, Warehouse
+from ..models import BOM, BOMLine, Warehouse
 
 router = APIRouter(tags=["master data"])
-
-
-class PartnerIn(BaseModel):
-    kind: str = Field(pattern="^(vendor|customer)$")
-    name: str = Field(min_length=1, max_length=200)
-    gstin: str | None = Field(default=None, max_length=20)
 
 
 class WarehouseIn(BaseModel):
@@ -51,12 +45,6 @@ def _create(db, ctx, obj, entity):
     return obj
 
 
-@router.post("/partners", status_code=201)
-def create_partner(b: PartnerIn, ctx: Ctx = Depends(require("master.write")), db: Session = Depends(get_db)):
-    o = _create(db, ctx, Partner(tenant_id=ctx.tenant_id, **b.model_dump()), "partner")
-    return {"id": o.id}
-
-
 @router.post("/warehouses", status_code=201)
 def create_warehouse(b: WarehouseIn, ctx: Ctx = Depends(require("master.write")), db: Session = Depends(get_db)):
     o = _create(db, ctx, Warehouse(tenant_id=ctx.tenant_id, **b.model_dump()), "warehouse")
@@ -75,15 +63,6 @@ def create_bom(b: BOMIn, ctx: Ctx = Depends(require("master.write")), db: Sessio
               lines=[BOMLine(component_id=l.component_id, qty=l.qty) for l in b.lines])
     o = _create(db, ctx, bom, "bom")
     return {"id": o.id}
-
-
-@router.get("/partners")
-def list_partners(kind: str | None = Query(default=None, pattern="^(vendor|customer)$"),
-                  ctx: Ctx = Depends(require("master.read")), db: Session = Depends(get_db)):
-    q = select(Partner).where(Partner.tenant_id == ctx.tenant_id)
-    if kind:
-        q = q.where(Partner.kind == kind)
-    return [{"id": r.id, "kind": r.kind, "name": r.name, "gstin": r.gstin} for r in db.scalars(q.order_by(Partner.name))]
 
 
 @router.get("/warehouses")

@@ -11,7 +11,8 @@ from app.core.numbering import next_number
 from app.core.types import MAX_DOC_TOTAL
 from app.modules.catalog import service as catalog
 from app.modules.identity import service as identity
-from ..models import Partner, POLine, PurchaseOrder, StockLedger
+from app.modules.partners import service as partners
+from ..models import POLine, PurchaseOrder, StockLedger
 from . import finance, inventory
 from .core import ensure_warehouse
 
@@ -19,7 +20,7 @@ CENT = Decimal("0.01")
 
 
 def create_po(db: Session, ctx: Ctx, vendor_id: int, lines: list[dict]) -> PurchaseOrder:
-    vendor = db.get(Partner, vendor_id)
+    vendor = partners.get_partner(db, vendor_id)
     if not vendor or vendor.tenant_id != ctx.tenant_id or vendor.kind != "vendor":
         raise DomainError(404, "Vendor not found")
     catalog.ensure_items(db, ctx.tenant_id, [l["item_id"] for l in lines])
@@ -63,8 +64,7 @@ def approve_po(db: Session, ctx: Ctx, po_id: int) -> PurchaseOrder:
             raise DomainError(403, "You cannot approve your own PO")  # segregation of duties
         # Serialise approvals per vendor: without this lock two concurrent approvals each miss the other's
         # uncommitted approval and both pass the cumulative limit.
-        db.scalar(select(Partner.id).where(Partner.id == po.vendor_id,
-                                           Partner.tenant_id == ctx.tenant_id).with_for_update())
+        partners.lock_partner(db, ctx.tenant_id, po.vendor_id)
         threshold = identity.tenant_settings(db, ctx.tenant_id).po_approval_threshold
         # cumulative per vendor over 24h, so splitting one big PO into small ones doesn't dodge the limit
         if po.total + _recent_approved_total(db, ctx, po.vendor_id) > threshold:

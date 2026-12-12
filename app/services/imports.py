@@ -15,7 +15,8 @@ from app.core.audit import audit
 from app.core.context import Ctx
 from app.core.errors import DomainError
 from app.modules.catalog import service as catalog
-from ..models import BOM, Account, BOMLine, Partner, StockBalance, StockLedger, Warehouse
+from app.modules.partners import service as partners
+from ..models import BOM, Account, BOMLine, StockBalance, StockLedger, Warehouse
 from . import finance, inventory
 
 MAX_BYTES, MAX_ROWS, MAX_ERRORS = 5 * 1024 * 1024, 5000, 200
@@ -130,7 +131,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
 
     items = catalog.items_by_sku(db, t)
     whs = {w.code: w for w in db.scalars(select(Warehouse).where(Warehouse.tenant_id == t))}
-    partners = {(p.kind, p.name.lower()) for p in db.scalars(select(Partner).where(Partner.tenant_id == t))}
+    partner_keys = partners.partner_keys(db, t)
     boms = {b.item_id for b in db.scalars(select(BOM).where(BOM.tenant_id == t))}
     plan = {"warehouses": [], "items": [], "partners": [], "boms": [], "stock": []}
 
@@ -186,7 +187,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
         if key in seen:
             rep.err("Partners", n, f"Duplicate {kind} {name} in this file"); continue
         seen.add(key)
-        if key in partners:
+        if key in partner_keys:
             rep.sheets["Partners"]["unchanged"] += 1
         else:
             rep.sheets["Partners"]["create"] += 1; plan["partners"].append((kind, name, gstin))
@@ -258,7 +259,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     for sku, name, kind, uom, rl, sp in plan["items"]:
         items[sku] = catalog.add_item(db, t, sku=sku, name=name, kind=kind, uom=uom, reorder_level=rl, sale_price=sp)
     for kind, name, gstin in plan["partners"]:
-        db.add(Partner(tenant_id=t, kind=kind, name=name, gstin=gstin))
+        partners.add_partner(db, t, kind, name, gstin)
     db.flush()
     for fin, oq, lines in plan["boms"]:
         db.add(BOM(tenant_id=t, item_id=items[fin].id, output_qty=oq,
