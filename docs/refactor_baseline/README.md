@@ -14,3 +14,22 @@ the refactor the same commands must produce byte-identical output (`git diff --n
 
 For PostgreSQL the empty database is a fresh `CREATE DATABASE` followed by `alembic upgrade head`; after that,
 `alembic check` reports "No new upgrade operations detected". For SQLite the app creates the tables at startup.
+
+## After step 0.1 (stages 0.1.1-0.1.11)
+After every stage the commands above were re-run on PostgreSQL 16 and SQLite, and every output was byte-identical
+to the files above. Saved for the final state:
+
+| File | Result |
+|---|---|
+| routes_after.txt | identical to routes_before.txt, OpenAPI sha256 included (`git diff --no-index` is empty) |
+| pytest_after.txt | 103 passed on PostgreSQL: the 81 tests of pytest_before.txt (same `function[parameters]` ids, now in `tests/<module>/`) and the 22 tests of `tests/core/test_module_boundaries.py` |
+
+Two differences the comparisons above do not show, neither with any effect:
+- Path order in `/openapi.json`. Routers are now included per module, so `GET /reports/stock-ledger/reconcile`
+  (inventory) is listed before `GET /reports/trial-balance` and `GET /reports/profit-and-loss` (finance) instead of
+  after them. Paths, operations and schemas are the same, and so is the sha256 of the document with keys sorted;
+  only the order in which `/docs` shows these three changes. `app/main.py` includes the routers in the order that
+  keeps every other path where it was.
+- Write order inside one flush. In three places writes to tables that do not depend on each other now run in
+  another order (risk R18 in `docs/risks_register.md`). The SQL traces sort such runs; locks
+  (`SELECT ... FOR UPDATE`) keep their order.

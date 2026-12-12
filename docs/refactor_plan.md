@@ -303,7 +303,7 @@ before the fix. They are kept out of 0.1 because they change behaviour.
 Captured once before 0.1.1 (on PostgreSQL, the production database) and compared after every commit.
 
 1. **Tests:** `pytest -q` on PostgreSQL gives 81 passed. `pytest --collect-only -q` is saved; after the move the
-   set of `function[parameters]` names is identical (paths differ) and all pass. The boundary test from 0.1.8 is
+   set of `function[parameters]` names is identical (paths differ) and all pass. The boundary tests from 0.1.11 are
    the only addition.
 2. **Schema:** on a fresh database, `alembic upgrade head` then `alembic check` reports
    "No new upgrade operations detected". In addition, `api_fingerprint.py ddl` compiles `CREATE TABLE` and
@@ -318,7 +318,7 @@ Captured once before 0.1.1 (on PostgreSQL, the production database) and compared
    `app.openapi()`.)
 4. **OpenAPI:** the full document from `app.openapi()` (dev mode, keys sorted) must be identical. This covers
    parameters, request bodies, response codes, operation ids, tags and component names.
-5. **Golden transcript:** `api_fingerprint.py transcript` replays a fixed script of about 60 calls on a fresh
+5. **Golden transcript:** `api_fingerprint.py transcript` replays a fixed script of 146 calls on a fresh
    database: signup, master data, the full PO cycle including reject, cancel, partial receipt and payments,
    production, the full sales cycle, every report, import preview, commit, re-import and a bad file, permission
    failures, cross-tenant 404s, idempotent retries and a key reused with another body. Status codes and bodies

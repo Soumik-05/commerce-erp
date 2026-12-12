@@ -14,7 +14,7 @@ from app.modules.finance import service as finance
 from app.modules.finance.models import Account, JournalEntry, JournalLine
 from app.modules.inventory.models import StockLedger
 
-from .conftest import ON_PG, ROOT, stock_up
+from tests.conftest import ON_PG, ROOT, stock_up
 
 pytestmark = pytest.mark.skipif(not ON_PG, reason="needs PostgreSQL (TEST_DATABASE_URL): SQLite has no triggers")
 

@@ -35,7 +35,7 @@ TRUNCATE and DELETE by design. SQLite keeps `create_all`.
 Split `app/models.py`, `app/services/`, `app/routers/` into `app/core/` and `app/modules/<module>/`, replace every
 cross-module table access with a service call, and move tests to `tests/<module>/`. Detailed plan, file mapping
 and proof: `docs/refactor_plan.md`.
-- Acceptance: the same 77 tests (same names and parameters) pass on PostgreSQL; `alembic check` reports no
+- Acceptance: the same 81 tests (same names and parameters) pass on PostgreSQL; `alembic check` reports no
   differences and the metadata DDL dump is byte-identical; the route list (method, path, permission) is
   identical before and after; the full OpenAPI document and a golden API transcript are identical; a new
   module-boundary test fails if a module imports another module's models or a router runs SQL.

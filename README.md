@@ -55,6 +55,21 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
     DATABASE_URL=... python scripts/smoke_e2e.py                 # post-deploy smoke test
     PG_URL=... ./scripts/backup.sh && PG_ADMIN_URL=... ./scripts/restore_test.sh <dump>   # nightly + verify
 
+## Code layout
+A modular monolith (`docs/refactor_plan.md`):
+
+    app/main.py            app, middleware, error handler, /health, UI mount; includes every router
+    app/registry.py        imports every models.py (for main.py and alembic/env.py)
+    app/core/              config, db, security (hashing, JWT), deps, errors, ratelimit, types, audit,
+                           idempotency, numbering, http helpers, shared schemas, GET /reports/audit
+    app/modules/<module>/  models.py, schemas.py, service.py, router.py for identity, catalog, partners,
+                           inventory, procurement, production, sales, finance and imports
+    tests/<module>/        tests by module; tests/flows: end to end; tests/db: migrations, triggers, roles, backups
+
+Each module owns its tables and uses another module only through its service functions: only finance writes
+journal entries, only inventory writes stock balances and the stock ledger. `tests/core/test_module_boundaries.py`
+fails the suite if code crosses these lines.
+
 ## API additions
 - `GET /purchase-orders|sales-orders|production-orders` (filter `status`, paging `limit`/`offset`) and `GET .../{id}`.
 - `POST /purchase-orders/{id}/reject` (draft only) and `/cancel` (draft/approved, nothing received; creator or admin). Reason required, kept in the audit log.

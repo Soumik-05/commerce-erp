@@ -5,7 +5,7 @@ import zipfile
 import pytest
 from openpyxl import Workbook
 
-from .conftest import login, signup
+from tests.conftest import login, signup
 
 
 def book(**sheets):

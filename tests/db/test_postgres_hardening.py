@@ -10,11 +10,11 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import make_url
 
-from .conftest import APP_DB_URL, scratch_db_name, stock_up
+from tests.conftest import APP_DB_URL, scratch_db_name, stock_up
 
 URL = os.getenv("TEST_DATABASE_URL") or ""
 pytestmark = pytest.mark.skipif(not URL.startswith("postgresql"), reason="needs PostgreSQL (TEST_DATABASE_URL)")
-ROOT = os.path.dirname(os.path.dirname(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 INITIAL, HEAD = "9e9e026221c7", "head"
 
 

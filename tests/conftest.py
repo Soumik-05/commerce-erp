@@ -166,3 +166,28 @@ def stock_up(client, w, steel_qty="100", bolt_qty="400", steel_price="10", bolt_
         "warehouse_id": w["wh"], "lines": [{"line_id": l["id"], "qty": l["qty"]} for l in po["lines"]]})
     assert r.status_code == 200, r.text
     return po
+
+
+# ---- helpers used by several test files
+def make_widgets(client, w, qty="10"):
+    mo = client.post("/production-orders", headers=w["h"], json={"item_id": w["widget"], "warehouse_id": w["wh"], "qty": qty}).json()
+    assert client.post(f"/production-orders/{mo['id']}/release", headers=w["h"]).status_code == 200
+    return mo, client.post(f"/production-orders/{mo['id']}/complete", headers=w["h"])
+
+
+def po(client, w, price="10", qty="2", h=None):
+    r = client.post("/purchase-orders", headers=h or w["h"], json={"vendor_id": w["vendor"], "lines": [
+        {"item_id": w["steel"], "qty": qty, "unit_price": price}]})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def user(client, w, email, role):
+    assert client.post("/users", headers=w["h"], json={"email": email, "password": "supersecret1", "role": role}).status_code == 201
+    return login(client, email)
+
+
+def run_py(code, **env):
+    e = {k: v for k, v in os.environ.items() if k not in ("SECRET_KEY", "ENV", "DATABASE_URL")}
+    e.update(env)
+    return subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=e, capture_output=True, text=True)

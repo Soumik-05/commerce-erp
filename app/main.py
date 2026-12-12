@@ -43,6 +43,7 @@ async def lifespan(_: FastAPI):
 prod = settings.is_production
 app = FastAPI(title="Manufacturing ERP", version="0.2.0", lifespan=lifespan,
               docs_url=None if prod else "/docs", redoc_url=None, openapi_url=None if prod else "/openapi.json")
+# Order = path order of the OpenAPI document (docs/refactor_baseline/README.md)
 for r in (identity_router, catalog_router, partners_router, inventory_router, production_router, procurement_router,
           production_operations, sales_router, inventory_reports, finance_router, core_router.router, imports_router):
     app.include_router(r)
