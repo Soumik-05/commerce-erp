@@ -16,16 +16,20 @@ import, PO screens) with 77 tests passing on PostgreSQL 16.
   isolation with composite FKs; idempotency keys; row locks before state changes; no negative stock;
   least-privilege `erp_app` role. Money and quantities stay `Decimal`.
 - A step that changes existing behaviour says so and updates the affected tests explicitly, in the same commit.
+- Known problems are tracked in `docs/risks_register.md`; the commit that fixes one updates its status there.
 
 ## Phase 0: foundation
 
-### 0.0 (proposed addition) Run the main suite against the production triggers
+### 0.0b Run the main suite on the migrated schema (risk R1)
 Today 66 of the 77 tests run on a schema made by `Base.metadata.create_all` (`tests/conftest.py:19-20`), which
-has no append-only or balanced-journal triggers. A change that updates a ledger row passes the suite and fails in
-production. Install the trigger SQL from the hardening migration after `create_all` when the test database is
-PostgreSQL (keep one source for the SQL).
-- Acceptance: on PostgreSQL the test database has the 9 `trg_*` triggers during the run; a new test proves an
-  `UPDATE stock_ledger` inside an API-level test session fails; the 77 tests still pass.
+has no append-only triggers, no balanced-journal trigger and no `alembic_version`. A change that updates a ledger
+row passes the suite and fails in production. On PostgreSQL, build the test schema the way production does: run
+`alembic upgrade head` once into a template database, then give each test a fresh database cloned from it
+(`CREATE DATABASE ... TEMPLATE`). Cloning, rather than emptying tables, is needed because the triggers block
+TRUNCATE and DELETE by design. SQLite keeps `create_all`.
+- Acceptance: during the run the test database has the 9 `trg_*` triggers and `alembic_version` at head; a new
+  test proves an `UPDATE stock_ledger` inside an API-level test session fails; the 77 tests still pass on
+  PostgreSQL and SQLite; suite time before and after is recorded.
 
 ### 0.1 Modular refactor: pure move, zero behaviour change
 Split `app/models.py`, `app/services/`, `app/routers/` into `app/core/` and `app/modules/<module>/`, replace every
@@ -35,6 +39,20 @@ and proof: `docs/refactor_plan.md`.
   differences and the metadata DDL dump is byte-identical; the route list (method, path, permission) is
   identical before and after; the full OpenAPI document and a golden API transcript are identical; a new
   module-boundary test fails if a module imports another module's models or a router runs SQL.
+
+### 0.1b Risk fixes right after the refactor (R2-R7)
+The Medium risks from `docs/risks_register.md`, one commit each, each with a test that fails before the fix. They
+change behaviour, so they are kept out of the pure move; each commit message states the change. Fix plans and
+tests are in the register.
+- R2: request body size limit, 413 before authentication and before JSON parsing.
+- R3: the API runs only as `erp_app`; in production it refuses to start as the owner or a superuser.
+- R4: signup off by default in production.
+- R5: limiter interface; bounded in-memory version; hard lockout keyed on email plus IP.
+- R6: new permission `purchase.approve` for admin and a new `approver` role; purchasers lose approval; no
+  self-approval and the 24h cumulative per-vendor limit stay.
+- R7: every stock row of a document locked up front in one sorted pass; deadlocks answer 409, not 500.
+- Acceptance: each risk's tests from the register pass on PostgreSQL, and the register marks the risk fixed with
+  its commit.
 
 ### 0.2 Close the README "known gaps"
 Each item is a separate step, in this order.
@@ -48,6 +66,7 @@ production.
 
 **0.2.2 Refresh tokens.** Short access token (15 min) and a rotating refresh token (stored hashed, one family per
 login). Reusing an old refresh token revokes the family; logout and deactivation revoke all of a user's tokens.
+The UI keeps the refresh token in an httpOnly cookie and the access token in memory only (R14).
 - Acceptance: refresh returns a new pair and invalidates the old refresh token; replaying it revokes the family
   (the newer token stops working too); a deactivated user cannot refresh; access tokens still carry no
   authority beyond the user row (role is read from the database).
@@ -57,8 +76,9 @@ two-step login when enabled. A tenant setting can require MFA for admins.
 - Acceptance: login without the code fails when MFA is on; wrong and replayed codes fail; each recovery code
   works once; disabling MFA needs a fresh code; brute force on the code is rate limited.
 
-**0.2.4 Redis-backed rate limiting.** Limiter interface with an in-memory version (tests, dev) and a Redis version
-(production, selected by `REDIS_URL`). Keys expire with the window, so memory cannot grow without bound.
+**0.2.4 Redis-backed rate limiting.** A Redis version (production, selected by `REDIS_URL`) behind the limiter
+interface from 0.1b (R5); the in-memory version stays for tests and dev. Keys expire with the window, so memory
+cannot grow without bound.
 - Acceptance: the existing lockout and signup tests pass on both versions; two app instances sharing one Redis
   enforce one combined limit; with Redis down the API answers 503 on login instead of failing open.
 
@@ -92,16 +112,13 @@ changes current receipt postings and their tests.
   browser (the README notes this was never done).
 
 **0.2.9 Real Docker build.** CI builds the image, runs the compose stack, applies `db/roles.sql`, runs the API as
-`erp_app` (not the owner, which is today's compose default) and runs the smoke test. Pinned base images and a
-request-body size limit in front of the API.
+`erp_app` (compose has no owner default after R3 in 0.1b) and runs the smoke test. Pinned base images and the
+same request-body size limit as the app (R2) in the reverse proxy in front of it.
 - Acceptance: the CI job is green from a clean checkout; the API container connects as `erp_app` (checked with
   `SELECT current_user`); the image runs as a non-root user; a body over the limit is refused before the app.
 
-### 0.3 (proposed addition) Fixes from the code review
-Small fixes for the ranked risks found during the review (unbounded request bodies, signup open by default,
-first-insert races returning 500, the lock-order deadlock between production completion and receipts, a
-separate PO approval permission, the missing dev proxy paths). One commit each, each with a test that fails
-before the fix.
+Also in 0.2, from `docs/risks_register.md`: the frontend fixes of R14 (decimal comparisons, CSP; the token
+storage part lands with 0.2.2) and the backlog items R8-R11, R13 and R15-R17.
 
 ## Phase 1: order to cash
 
@@ -116,14 +133,15 @@ reservations. Shipped orders cannot be cancelled; they use returns.
 - Acceptance: state machine tests for every status; the reason is in the audit log; idempotent.
 
 **1.3 Partial shipments.** Shipment documents with lines; `shipped_qty` per sales order line; statuses
-`partially_shipped` and `shipped`; COGS posted per shipment. Order line ids are exposed in the API (today
-`so_dict` omits them).
+`partially_shipped` and `shipped`; COGS posted per shipment; each shipment names its warehouse (today one per
+order). Order line ids are exposed in the API (today `so_dict` omits them). Fixes R12 (a) and (c).
 - Acceptance: two partial shipments equal one full shipment in stock, value and GL; over-shipping is refused;
   the parallel-ship race test is extended to shipments; reconcile and GL equal stock after each shipment.
 
 **1.4 Per-item GST, CGST+SGST or IGST.** Items get an HSN code and GST rate; the tenant gets its GSTIN state; a
 customer gets a place of supply. Same state gives CGST plus SGST (half each); a different state gives IGST. Tax is
 computed and rounded per line and stored on the line. Accounts 2101 CGST, 2102 SGST and 2103 IGST payable.
+Fixes R12 (d).
 - Acceptance: intra-state and inter-state orders with mixed rates (0, 5, 12, 18 %) give the expected tax per
   line and in total; CGST equals SGST to the paisa; tax postings go to the right accounts; the existing
   flat-rate tests are updated explicitly in the same commit.
@@ -151,7 +169,8 @@ date = invoice date + customer credit days).
 ## Phase 2: channels and fulfilment
 
 **2.1 Channels.** Channel master (flipkart, amazon, website, store) with defaults (warehouse, price list,
-customer). Sales orders get `channel` and `external_order_id`, unique per tenant and channel.
+customer). Sales orders get `channel` and `external_order_id`, unique per tenant and channel. Decide here
+whether one person can work for several companies (email unique per company, login picks the company): R12 (b).
 - Acceptance: existing order APIs still work (default channel); the uniqueness constraint is enforced in the
   database; channel appears in order lists and filters.
 
