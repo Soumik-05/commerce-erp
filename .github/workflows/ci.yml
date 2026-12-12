@@ -45,13 +45,18 @@ jobs:
     runs-on: ubuntu-latest
     env:
       POSTGRES_PASSWORD: ci-postgres-password-1234
+      APP_DB_PASSWORD: ci-app-password-5678
       SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key
     steps:
       - uses: actions/checkout@v4
-      - name: Build and start the real stack (db -> migrate -> api)
+      - name: Build and start the real stack (db -> migrate -> roles -> api)
         run: docker compose up -d --build
       - name: Wait for healthy API
         run: timeout 120 sh -c 'until curl -fsS localhost:8000/health; do sleep 3; done'
+      - name: The API connects as erp_app, never as the owner
+        run: |
+          ROLE=$(docker compose exec -T api python -c 'from sqlalchemy import text; from app.core.db import engine; print(engine.connect().execute(text("SELECT current_user")).scalar())')
+          echo "API role: $ROLE"; test "$ROLE" = "erp_app"
       - name: Bootstrap admin, log in, call the API
         run: |
           docker compose exec -T api python -m app.bootstrap "CI Co" ci@example.com 'long-password-123'

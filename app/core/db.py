@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, ForeignKeyConstraint, Numeric, UniqueConstraint, create_engine
+from sqlalchemy import JSON, ForeignKeyConstraint, Numeric, UniqueConstraint, create_engine, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
@@ -27,6 +27,23 @@ def get_db():
         yield db
     finally:
         db.close()  # uncommitted work is rolled back on close
+
+
+def unsafe_role(eng) -> str | None:
+    """Why the role behind eng must not run the API, or None. The owner (or a superuser, or a member of the owner
+    role) can disable the append-only triggers and is not bound by erp_app's limits (db/roles.sql). PostgreSQL only."""
+    if eng.dialect.name != "postgresql":
+        return None
+    with eng.connect() as c:
+        name, superuser, owner = c.execute(text(
+            "SELECT current_user, r.rolsuper, EXISTS (SELECT 1 FROM pg_tables t WHERE t.schemaname = 'public'"
+            " AND pg_has_role(current_user, t.tableowner, 'MEMBER')) FROM pg_roles r WHERE r.rolname = current_user"
+        )).one()
+    if superuser:
+        return f"database role {name!r} is a superuser"
+    if owner:
+        return f"database role {name!r} owns tables (or is a member of their owner)"
+    return None
 
 
 # Column helpers for every models.py. All tables carry tenant_id. Quantities use 4 dp, money and stock value 2 dp.

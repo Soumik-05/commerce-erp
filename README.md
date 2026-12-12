@@ -38,22 +38,26 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
 - **Balanced books enforced in the DB:** a deferred trigger rejects any journal entry where debits != credits.
 - **Indexes** on all child-table keys and the hot status/vendor/audit filters; JSONB for audit/idempotency payloads.
 - **Least-privilege runtime role** (`db/roles.sql`): the API cannot DELETE, TRUNCATE, alter schema, or UPDATE append-only tables.
+  In production the API refuses to start if its role is a superuser, owns the tables or is a member of their owner.
 - **Backups:** `scripts/backup.sh` (pg_dump + checksum + retention) and `scripts/restore_test.sh`, which restores
   into a scratch DB and checks journals balance, balances == ledger, no negative stock, GL == stock value.
   A tampered or silently corrupted backup fails verification.
 - **Migrations:** `alembic upgrade head` (PostgreSQL). The hardening migration back-fills tenant ids and REFUSES to run
   (rolling back fully) if existing data already crosses tenants. `alembic check` confirms models == migrations.
-- `python -m app.maintenance purge-idempotency 7` (run as the DB owner, the app role cannot delete).
+- `python -m app.maintenance purge-idempotency 7` (run as the DB owner, the app role cannot delete; with compose:
+  `docker compose run --rm migrate python -m app.maintenance purge-idempotency 7`).
 
 ## Run
     pip install -r requirements-dev.txt                          # pinned; requirements.txt is runtime only
     export ENV=dev                                               # default is production (docs off, no create_all)
     pytest -q                                                    # SQLite (fast); Postgres tests skip
     TEST_DATABASE_URL=postgresql+psycopg2://u:p@localhost/erp_test pytest -q    # full suite on PostgreSQL
-    export SECRET_KEY=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 16)
-    docker compose up --build                                    # runs the `migrate` service (owner role), then the API
+    export SECRET_KEY=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 16) APP_DB_PASSWORD=$(openssl rand -hex 16)
+    docker compose up --build    # migrate: alembic as the owner; roles: db/roles.sql as the owner; then the API as erp_app
     docker compose exec api python -m app.bootstrap "Company" admin@example.com 'long-password'   # first admin
-    psql -v app_password=... -f db/roles.sql -d "$PG_ADMIN_URL"  # then point the API at the erp_app role
+    # Without compose: as the owner run `alembic upgrade head` and
+    #   psql -X -v ON_ERROR_STOP=1 -v app_password="$APP_DB_PASSWORD" -f db/roles.sql -d "$OWNER_URL"
+    # then start the API with DATABASE_URL=postgresql+psycopg2://erp_app:...; it refuses to start as the owner.
     DATABASE_URL=... python scripts/smoke_e2e.py                 # post-deploy smoke test
     PG_URL=... ./scripts/backup.sh && PG_ADMIN_URL=... ./scripts/restore_test.sh <dump>   # nightly + verify
 

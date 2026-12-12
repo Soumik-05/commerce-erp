@@ -21,7 +21,8 @@ USER erp
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=3 \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).status==200 else 1)"
-# Migrations are NOT run here: the API must be able to run as the least-privilege role (db/roles.sql).
-# They run as a separate step with the owner role: `docker compose run --rm migrate`.
+# Migrations are NOT run here: the API runs as the least-privilege role erp_app (db/roles.sql) and in production
+# refuses to start as the owner or a superuser. Compose runs migrations (`migrate`) and db/roles.sql (`roles`) as
+# the owner before the API starts.
 # Set FORWARDED_ALLOW_IPS to your reverse proxy's address so client IPs (and rate limits) are per user.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

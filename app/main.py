@@ -16,7 +16,7 @@ from app import registry  # noqa: F401  (every table, before create_all)
 from app.core import router as core_router
 from app.core.bodylimit import BodyLimit
 from app.core.config import settings
-from app.core.db import Base, SessionLocal, engine
+from app.core.db import Base, SessionLocal, engine, unsafe_role
 from app.core.errors import DomainError
 from app.modules.catalog.router import router as catalog_router
 from app.modules.finance.router import router as finance_router
@@ -37,7 +37,10 @@ log = logging.getLogger("erp")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    if not settings.is_production:
+    if settings.is_production:
+        if problem := unsafe_role(engine):  # R3: the API runs only as erp_app (db/roles.sql)
+            raise RuntimeError(f"Refusing to start: {problem}; connect the API as erp_app (db/roles.sql)")
+    else:
         Base.metadata.create_all(engine)  # dev/test convenience; production schema comes from Alembic
     yield
 

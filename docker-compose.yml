@@ -7,7 +7,7 @@ services:
       POSTGRES_DB: erp
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck: {test: ["CMD-SHELL", "pg_isready -U erp"], interval: 5s, retries: 10}
-  migrate:   # runs as the database OWNER, then exits; the API starts only after it succeeds
+  migrate:   # runs as the database OWNER, then exits; also the place for owner-only tasks (app.maintenance)
     build: .
     command: ["alembic", "upgrade", "head"]
     environment:
@@ -15,11 +15,23 @@ services:
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
     depends_on: {db: {condition: service_healthy}}
     restart: "no"
+  roles:     # then, as the OWNER, creates or updates the least-privilege erp_app role (db/roles.sql), then exits
+    image: postgres:16
+    command: ["sh", "-c", "psql -X -q -v ON_ERROR_STOP=1 -v app_password=\"$$APP_DB_PASSWORD\" -f /roles.sql"]
+    environment:
+      PGHOST: db
+      PGUSER: erp
+      PGDATABASE: erp
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD}
+    volumes: ["./db/roles.sql:/roles.sql:ro"]
+    depends_on: {migrate: {condition: service_completed_successfully}}
+    restart: "no"
   api:
     build: .
     environment:
-      # Default is the owner role so a first run works. After `db/roles.sql`, set API_DATABASE_URL to the erp_app role.
-      DATABASE_URL: ${API_DATABASE_URL:-postgresql+psycopg2://erp:${POSTGRES_PASSWORD}@db:5432/erp}
+      # Only ever erp_app: in production the API refuses to start as the owner or a superuser.
+      DATABASE_URL: postgresql+psycopg2://erp_app:${APP_DB_PASSWORD:?set APP_DB_PASSWORD}@db:5432/erp
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
       ENV: production
       ALLOW_SIGNUP: "false"   # create the first admin with: python -m app.bootstrap
@@ -27,6 +39,6 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-}                          # e.g. https://erp.example.com, only if the UI is on another origin
     depends_on:
       db: {condition: service_healthy}
-      migrate: {condition: service_completed_successfully}
+      roles: {condition: service_completed_successfully}
     ports: ["8000:8000"]
 volumes: {pgdata: {}}

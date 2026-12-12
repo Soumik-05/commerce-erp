@@ -159,6 +159,30 @@ def test_runtime_role_is_least_privilege(migrated):
                 c.execute(sa.text(stmt))
 
 
+def start_api(url) -> subprocess.CompletedProcess:
+    """Starts the app (lifespan included) in production mode against url and calls /health."""
+    code = ("from fastapi.testclient import TestClient\nfrom app.main import app\n"
+            "with TestClient(app) as c:\n    print('health', c.get('/health').status_code)")
+    env = {k: v for k, v in os.environ.items() if k != "TEST_DATABASE_URL"}
+    env.update(DATABASE_URL=url.render_as_string(hide_password=False), ENV="production", SECRET_KEY="s" * 40)
+    return subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
+
+
+def test_production_api_refuses_to_start_as_owner_or_superuser_and_starts_as_erp_app(migrated):
+    """R3: the append-only triggers and the erp_app limits mean nothing if the API connects as the owner."""
+    apply_roles(migrated)
+    app_url = make_url(migrated).set(username="erp_app", password="app-pass-123")
+    r = start_api(migrated)                                   # the test user: owner of every table (and superuser here)
+    assert r.returncode != 0 and "Refusing to start" in r.stderr, r.stdout + r.stderr[-800:]
+    r = start_api(app_url)
+    assert r.returncode == 0 and "health 200" in r.stdout, r.stdout + r.stderr[-800:]
+    with conn(migrated) as c:                                 # erp_app now owns one table: refused too
+        c.execute(sa.text("ALTER TABLE doc_counters OWNER TO erp_app"))
+        c.commit()
+    r = start_api(app_url)
+    assert r.returncode != 0 and "owns tables" in r.stderr, r.stdout + r.stderr[-800:]
+
+
 # ---------------------------------------------------------------- backup / restore
 def windows_bash():
     """A bash that runs natively on Windows (Git Bash / MSYS2 / Cygwin), or None. The WSL launcher does not count:
