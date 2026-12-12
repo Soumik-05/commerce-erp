@@ -73,8 +73,10 @@ jobs:
           TOKEN=$(curl -fsS -d 'username=ci@example.com&password=long-password-123' localhost:8000/auth/login | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
           curl -fsS -H "Authorization: Bearer $TOKEN" localhost:8000/items
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/docs)" = "404"   # docs are off in production
-      - name: End-to-end smoke test inside the container
-        run: docker compose exec -T api python scripts/smoke_e2e.py
+      - name: End-to-end smoke test over HTTP, from inside the API container (standard library only)
+        run: |
+          docker compose exec -T api python -m app.bootstrap "Smoke Co" smoke@example.com 'smoke-password-123'
+          docker compose exec -T -e SMOKE_EMAIL=smoke@example.com -e SMOKE_PASSWORD='smoke-password-123' api python scripts/smoke_e2e.py
       - if: failure()
         run: docker compose logs --no-color | tail -100
   ui:

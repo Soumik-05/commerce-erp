@@ -2,9 +2,12 @@
 Skipped unless TEST_DATABASE_URL points at PostgreSQL (the user needs CREATE DATABASE rights)."""
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
+import urllib.request
+from contextlib import contextmanager
 
 import pytest
 import sqlalchemy as sa
@@ -287,13 +290,60 @@ def test_backup_retention_deletes_only_old_files(tmp_path):
     assert not old.exists() and len(list(tmp_path.glob("erp_*.dump"))) == 1
 
 
-def test_full_flow_on_migrated_db_as_least_privilege_role(scratch):
-    """The real app, on a DB built ONLY from migrations (triggers + composite FKs), as the restricted role."""
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@contextmanager
+def running_api(env, log_path):
+    """The real app under uvicorn (lifespan included) with env; yields its base URL once /health answers 200.
+    Its output goes to log_path, not a pipe: nobody reads a pipe while the server runs, and a full one blocks it."""
+    port = free_port()
+    with open(log_path, "w") as log:
+        proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
+                                cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    base, deadline = f"http://127.0.0.1:{port}", time.monotonic() + 60
+    try:
+        while True:
+            assert proc.poll() is None, f"the API exited with {proc.returncode}:\n" + log_path.read_text()[-2000:]
+            try:
+                with urllib.request.urlopen(base + "/health", timeout=2) as r:
+                    if r.status == 200:
+                        break
+            except OSError:  # not listening yet
+                pass
+            assert time.monotonic() < deadline, "the API did not answer /health in 60 s:\n" + log_path.read_text()[-2000:]
+            time.sleep(0.3)
+        yield base
+    finally:
+        proc.terminate()
+        proc.wait(timeout=30)
+
+
+def test_full_flow_on_migrated_db_as_least_privilege_role(scratch, tmp_path):
+    """R21: the real app under uvicorn, on a DB built ONLY from migrations (triggers + composite FKs), as the
+    restricted role, driven over HTTP by scripts/smoke_e2e.py as a deployment is. The script runs with -I -S (no
+    site-packages), so it must need nothing but the standard library: it runs in the production image."""
     assert alembic(scratch, "upgrade", HEAD).returncode == 0
-    migrated = scratch
-    apply_roles(migrated)
-    app_url = make_url(migrated).set(username="erp_app", password="app-pass-123").render_as_string(hide_password=False)
+    apply_roles(scratch)
+    app_url = make_url(scratch).set(username="erp_app", password="app-pass-123").render_as_string(hide_password=False)
     env = {k: v for k, v in os.environ.items() if k != "TEST_DATABASE_URL"}
     env.update(DATABASE_URL=app_url, ENV="production", ALLOW_SIGNUP="false", SECRET_KEY="s" * 40)
-    r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "smoke_e2e.py")], cwd=ROOT, env=env, capture_output=True, text=True)
-    assert r.returncode == 0 and "SMOKE OK" in r.stdout, r.stdout[-500:] + r.stderr[-1500:]
+    email, password = "smoke@example.com", "smoke-password-123"
+    r = subprocess.run([sys.executable, "-m", "app.bootstrap", "Smoke Co", email, password], cwd=ROOT, env=env,
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    script = [sys.executable, "-I", "-S", os.path.join(ROOT, "scripts", "smoke_e2e.py")]
+    with running_api(env, tmp_path / "api.log") as base:
+        smoke_env = {**env, "API_URL": base, "SMOKE_EMAIL": email, "SMOKE_PASSWORD": password}
+        for _ in range(2):  # a second run in the same company passes too
+            r = subprocess.run(script, cwd=ROOT, env=smoke_env, capture_output=True, text=True, timeout=300)
+            assert r.returncode == 0 and "SMOKE OK" in r.stdout, (
+                r.stdout[-500:] + r.stderr[-1500:] + "\nAPI log:\n" + (tmp_path / "api.log").read_text()[-2000:])
+        r = subprocess.run(script, cwd=ROOT, env={**smoke_env, "SMOKE_PASSWORD": "not-the-password"},
+                           capture_output=True, text=True, timeout=300)
+        assert r.returncode == 1 and "SMOKE FAILED: POST /auth/login -> 401" in r.stderr, r.stdout + r.stderr
+    r = subprocess.run(script, cwd=ROOT, env=smoke_env, capture_output=True, text=True, timeout=300)  # API stopped
+    assert r.returncode == 1 and f"SMOKE FAILED: cannot reach {base}" in r.stderr, r.stdout + r.stderr

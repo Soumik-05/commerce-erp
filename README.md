@@ -63,7 +63,9 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
     # Without compose: as the owner run `alembic upgrade head` and
     #   psql -X -v ON_ERROR_STOP=1 -v app_password="$APP_DB_PASSWORD" -f db/roles.sql -d "$OWNER_URL"
     # then start the API with DATABASE_URL=postgresql+psycopg2://erp_app:...; it refuses to start as the owner.
-    DATABASE_URL=... python scripts/smoke_e2e.py                 # post-deploy smoke test
+    # post-deploy smoke test over HTTP, standard library only (it also runs inside the API image): an admin of a company
+    # kept for it (create it once with app.bootstrap); every run adds its own items and documents there
+    API_URL=https://... SMOKE_EMAIL=... SMOKE_PASSWORD=... python scripts/smoke_e2e.py
     PG_URL=... ./scripts/backup.sh && PG_ADMIN_URL=... ./scripts/restore_test.sh <dump>   # nightly + verify
 
 ## Code layout
@@ -116,7 +118,8 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   base backup, deletes data, restores to just before the delete and verifies. Passed on local PostgreSQL 16; CI runs it in a `postgres:16` container.
   Use UTC for `recovery_target_time` (a `TZH` timestamp silently drops the minutes of offsets such as +05:30).
 - Every response carries `X-Request-ID` (a valid one from the proxy is kept); one access-log line per request; 500s return that id.
-- CI also builds and runs the real compose stack (db -> migrate -> api), logs in, and runs the smoke test inside the container.
+- CI also builds and runs the real compose stack (db -> migrate -> roles -> api as `erp_app`), logs in, and runs the HTTP
+  smoke test from inside the API container.
 
 ## Known gaps (still not a finished product)
 - No vendor *bill* matching (supplier invoice vs PO vs receipt); supplier payments exist (`POST /purchase-orders/{id}/payments`, `Dr AP / Cr Cash`, only up to the value received).
