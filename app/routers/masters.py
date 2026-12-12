@@ -10,20 +10,11 @@ from app.core.audit import audit
 from app.core.context import Ctx
 from app.core.db import get_db
 from app.core.deps import require
-from app.core.http import out
-from app.core.types import Price, Qty, QtyOrZero
-from ..models import BOM, BOMLine, Item, Partner, Warehouse
+from app.core.types import Qty
+from app.modules.catalog import service as catalog
+from ..models import BOM, BOMLine, Partner, Warehouse
 
 router = APIRouter(tags=["master data"])
-
-
-class ItemIn(BaseModel):
-    sku: str = Field(min_length=1, max_length=50)
-    name: str = Field(min_length=1, max_length=200)
-    kind: str = Field(pattern="^(raw|finished)$")
-    uom: str = Field(default="pcs", max_length=10)
-    reorder_level: QtyOrZero = Decimal("0")
-    sale_price: Price = Decimal("0")
 
 
 class PartnerIn(BaseModel):
@@ -60,19 +51,6 @@ def _create(db, ctx, obj, entity):
     return obj
 
 
-@router.post("/items", status_code=201)
-def create_item(b: ItemIn, ctx: Ctx = Depends(require("master.write")), db: Session = Depends(get_db)):
-    o = _create(db, ctx, Item(tenant_id=ctx.tenant_id, **b.model_dump()), "item")
-    return {"id": o.id, "sku": o.sku}
-
-
-@router.get("/items")
-def list_items(ctx: Ctx = Depends(require("master.read")), db: Session = Depends(get_db)):
-    rows = db.scalars(select(Item).where(Item.tenant_id == ctx.tenant_id).order_by(Item.sku))
-    return out([{"id": i.id, "sku": i.sku, "name": i.name, "kind": i.kind, "uom": i.uom,
-                 "reorder_level": i.reorder_level, "sale_price": i.sale_price} for i in rows])
-
-
 @router.post("/partners", status_code=201)
 def create_partner(b: PartnerIn, ctx: Ctx = Depends(require("master.write")), db: Session = Depends(get_db)):
     o = _create(db, ctx, Partner(tenant_id=ctx.tenant_id, **b.model_dump()), "partner")
@@ -88,7 +66,7 @@ def create_warehouse(b: WarehouseIn, ctx: Ctx = Depends(require("master.write"))
 @router.post("/boms", status_code=201)
 def create_bom(b: BOMIn, ctx: Ctx = Depends(require("master.write")), db: Session = Depends(get_db)):
     ids = [b.item_id] + [l.component_id for l in b.lines]
-    found = {i.id: i for i in db.scalars(select(Item).where(Item.tenant_id == ctx.tenant_id, Item.id.in_(ids)))}
+    found = catalog.items_by_ids(db, ctx.tenant_id, ids)
     if len(found) != len(set(ids)):
         raise HTTPException(404, "Item or component not found")
     if found[b.item_id].kind != "finished" or b.item_id in [l.component_id for l in b.lines]:

@@ -137,11 +137,11 @@ def test_token_without_required_claims_is_401_not_500(client, world):
 def test_unhandled_error_returns_json_500(client, world, monkeypatch):
     from fastapi.testclient import TestClient
     from app.main import app
-    from app.routers import masters
+    from app.modules.catalog import service as catalog_service
 
     def boom(*a, **k):
         raise RuntimeError("secret internal detail")
-    monkeypatch.setattr(masters, "select", boom)
+    monkeypatch.setattr(catalog_service, "select", boom)
     r = TestClient(app, raise_server_exceptions=False).get("/items", headers=world["h"])
     assert r.status_code == 500 and r.json()["error"] == "Internal server error"
     assert r.json()["request_id"] == r.headers["X-Request-ID"] and "secret" not in r.text

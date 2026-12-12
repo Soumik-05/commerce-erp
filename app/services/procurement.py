@@ -9,10 +9,11 @@ from app.core.context import Ctx
 from app.core.errors import DomainError
 from app.core.numbering import next_number
 from app.core.types import MAX_DOC_TOTAL
+from app.modules.catalog import service as catalog
 from app.modules.identity import service as identity
 from ..models import Partner, POLine, PurchaseOrder, StockLedger
 from . import finance, inventory
-from .core import ensure_items, ensure_warehouse
+from .core import ensure_warehouse
 
 CENT = Decimal("0.01")
 
@@ -21,7 +22,7 @@ def create_po(db: Session, ctx: Ctx, vendor_id: int, lines: list[dict]) -> Purch
     vendor = db.get(Partner, vendor_id)
     if not vendor or vendor.tenant_id != ctx.tenant_id or vendor.kind != "vendor":
         raise DomainError(404, "Vendor not found")
-    ensure_items(db, ctx.tenant_id, [l["item_id"] for l in lines])
+    catalog.ensure_items(db, ctx.tenant_id, [l["item_id"] for l in lines])
     po = PurchaseOrder(tenant_id=ctx.tenant_id, vendor_id=vendor_id, created_by=ctx.user_id,
                        number=next_number(db, ctx.tenant_id, "PO"))
     for ln in lines:

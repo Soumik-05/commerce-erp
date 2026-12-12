@@ -6,7 +6,8 @@ from app.core.context import Ctx
 from app.core.db import get_db
 from app.core.deps import require
 from app.core.http import out
-from ..models import Item, StockBalance, StockLedger
+from app.modules.catalog import service as catalog
+from ..models import StockBalance, StockLedger
 from ..services import finance
 
 router = APIRouter(prefix="/reports", tags=["reports"])
@@ -14,11 +15,11 @@ router = APIRouter(prefix="/reports", tags=["reports"])
 
 @router.get("/stock")
 def stock(ctx: Ctx = Depends(require("inventory.read")), db: Session = Depends(get_db)):
+    items = catalog.items_selectable(ctx.tenant_id)
     rows = db.execute(
-        select(Item.id, Item.sku, Item.name, Item.reorder_level,
-               func.coalesce(func.sum(StockBalance.qty), 0), func.coalesce(func.sum(StockBalance.value), 0))
-        .outerjoin(StockBalance, (StockBalance.item_id == Item.id) & (StockBalance.tenant_id == Item.tenant_id))
-        .where(Item.tenant_id == ctx.tenant_id).group_by(Item.id).order_by(Item.sku)).all()
+        items.add_columns(func.coalesce(func.sum(StockBalance.qty), 0), func.coalesce(func.sum(StockBalance.value), 0))
+        .outerjoin(StockBalance, catalog.item_join(StockBalance.item_id, StockBalance.tenant_id))
+        .group_by(items.selected_columns.id)).all()
     return out([{"item_id": i, "sku": s, "name": n, "reorder_level": r, "qty": q, "value": v,
                  "below_reorder": q < r} for i, s, n, r, q, v in rows])
 

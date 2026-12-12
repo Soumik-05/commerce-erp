@@ -2,6 +2,7 @@
 from datetime import datetime
 
 from sqlalchemy import DateTime, Index, Integer, String, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .context import Ctx
@@ -24,6 +25,20 @@ class AuditLog(Base):
 def audit(db: Session, ctx: Ctx, entity: str, entity_id: int, action: str, detail=None):
     db.add(AuditLog(tenant_id=ctx.tenant_id, user_id=ctx.user_id, entity=entity,
                     entity_id=entity_id, action=action, detail=detail or {}))
+
+
+def create_audited(db: Session, ctx: Ctx, obj, entity: str):
+    """Insert obj, audit its creation and commit. Returns None, with the transaction rolled back, when obj
+    breaks a unique constraint: the caller answers 409 "<entity> already exists"."""
+    db.add(obj)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        return None
+    audit(db, ctx, entity, obj.id, "create")
+    db.commit()
+    return obj
 
 
 def list_entries(db: Session, tenant_id: int, limit: int):

@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session
 from app.core.audit import audit
 from app.core.context import Ctx
 from app.core.errors import DomainError
-from ..models import BOM, Account, BOMLine, Item, Partner, StockBalance, StockLedger, Warehouse
+from app.modules.catalog import service as catalog
+from ..models import BOM, Account, BOMLine, Partner, StockBalance, StockLedger, Warehouse
 from . import finance, inventory
 
 MAX_BYTES, MAX_ROWS, MAX_ERRORS = 5 * 1024 * 1024, 5000, 200
@@ -127,7 +128,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     for name, r in rows.items():
         rep.sheets[name]["rows"] = len(r)
 
-    items = {i.sku: i for i in db.scalars(select(Item).where(Item.tenant_id == t))}
+    items = catalog.items_by_sku(db, t)
     whs = {w.code: w for w in db.scalars(select(Warehouse).where(Warehouse.tenant_id == t))}
     partners = {(p.kind, p.name.lower()) for p in db.scalars(select(Partner).where(Partner.tenant_id == t))}
     boms = {b.item_id for b in db.scalars(select(BOM).where(BOM.tenant_id == t))}
@@ -255,7 +256,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     for code, name in plan["warehouses"]:
         w = Warehouse(tenant_id=t, code=code, name=name); db.add(w); whs[code] = w
     for sku, name, kind, uom, rl, sp in plan["items"]:
-        i = Item(tenant_id=t, sku=sku, name=name, kind=kind, uom=uom, reorder_level=rl, sale_price=sp); db.add(i); items[sku] = i
+        items[sku] = catalog.add_item(db, t, sku=sku, name=name, kind=kind, uom=uom, reorder_level=rl, sale_price=sp)
     for kind, name, gstin in plan["partners"]:
         db.add(Partner(tenant_id=t, kind=kind, name=name, gstin=gstin))
     db.flush()

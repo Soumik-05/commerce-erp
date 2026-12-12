@@ -9,19 +9,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.db import Base, Money, Qty, Value, tenant_unique, tfk, utcnow
 
 
-class Item(Base):
-    __tablename__ = "items"
-    __table_args__ = (UniqueConstraint("tenant_id", "sku"), tenant_unique("items"))
-    id: Mapped[int] = mapped_column(primary_key=True)
-    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
-    sku: Mapped[str] = mapped_column(String(50))
-    name: Mapped[str] = mapped_column(String(200))
-    kind: Mapped[str] = mapped_column(String(10))  # raw | finished
-    uom: Mapped[str] = mapped_column(String(10), default="pcs")
-    reorder_level: Mapped[Decimal] = mapped_column(Qty, default=Decimal("0"))
-    sale_price: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
-
-
 class Partner(Base):
     __tablename__ = "partners"
     __table_args__ = (tenant_unique("partners"), Index("ix_partners_tenant_kind", "tenant_id", "kind"))

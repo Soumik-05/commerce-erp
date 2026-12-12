@@ -8,10 +8,10 @@ from app.core.context import Ctx
 from app.core.errors import DomainError
 from app.core.numbering import next_number
 from app.core.types import MAX_DOC_TOTAL
+from app.modules.catalog import service as catalog
 from app.modules.identity import service as identity
 from ..models import Partner, SalesOrder, SOLine, Warehouse
 from . import finance, inventory
-from .core import ensure_items
 
 CENT = Decimal("0.01")
 
@@ -22,7 +22,7 @@ def create_so(db: Session, ctx: Ctx, customer_id: int, warehouse_id: int, lines:
         raise DomainError(404, "Customer not found")
     if not wh or wh.tenant_id != ctx.tenant_id:
         raise DomainError(404, "Warehouse not found")
-    ensure_items(db, ctx.tenant_id, [l["item_id"] for l in lines])
+    catalog.ensure_items(db, ctx.tenant_id, [l["item_id"] for l in lines])
     if any(l["unit_price"] <= 0 for l in lines) and not identity.allowed(ctx.role, "*"):
         raise DomainError(422, "Zero-price lines need an admin")  # basic price control
     so = SalesOrder(tenant_id=ctx.tenant_id, customer_id=customer_id, warehouse_id=warehouse_id,
