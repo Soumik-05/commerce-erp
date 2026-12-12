@@ -9,7 +9,7 @@ from app.main import app
 from app.core.db import Base, engine, SessionLocal
 from app.core.config import settings
 from app.core.context import Ctx
-from app.services import sales
+from app.modules.sales import service as sales
 from app.core.ratelimit import limiter
 
 Base.metadata.create_all(engine)

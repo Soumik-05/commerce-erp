@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.audit import audit
 from app.core.context import Ctx
@@ -12,8 +12,9 @@ from app.modules.catalog import service as catalog
 from app.modules.identity import service as identity
 from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
-from ..models import SalesOrder, SOLine
-from . import finance
+from app.services import finance
+
+from .models import SalesOrder, SOLine
 
 CENT = Decimal("0.01")
 
@@ -47,6 +48,26 @@ def get_so(db: Session, ctx: Ctx, so_id: int, lock: bool = True) -> SalesOrder:
     q = select(SalesOrder).where(SalesOrder.id == so_id, SalesOrder.tenant_id == ctx.tenant_id)
     q = q.with_for_update() if lock else q
     so = db.scalar(q.execution_options(populate_existing=True))  # fresh row, locked until commit
+    if not so:
+        raise DomainError(404, "Sales order not found")
+    return so
+
+
+def list_sos(db: Session, tenant_id: int, status: str | None, customer_id: int | None, limit: int, offset: int):
+    """Newest first, lines loaded."""
+    q = select(SalesOrder).where(SalesOrder.tenant_id == tenant_id)
+    if status:
+        q = q.where(SalesOrder.status == status)
+    if customer_id is not None:
+        q = q.where(SalesOrder.customer_id == customer_id)
+    q = q.options(selectinload(SalesOrder.lines))
+    return db.scalars(q.order_by(SalesOrder.id.desc()).limit(limit).offset(offset))
+
+
+def find_so(db: Session, tenant_id: int, so_id: int) -> SalesOrder:
+    """For reading: no lock, lines loaded."""
+    q = select(SalesOrder).where(SalesOrder.id == so_id, SalesOrder.tenant_id == tenant_id)
+    so = db.scalar(q.options(selectinload(SalesOrder.lines)))
     if not so:
         raise DomainError(404, "Sales order not found")
     return so

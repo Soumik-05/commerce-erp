@@ -25,7 +25,8 @@ from app.modules.partners.router import router as partners_router
 from app.modules.procurement.router import router as procurement_router
 from app.modules.production.router import operations as production_operations
 from app.modules.production.router import router as production_router
-from app.routers import imports, operations, reports
+from app.modules.sales.router import router as sales_router
+from app.routers import imports, reports
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("erp")
@@ -42,7 +43,7 @@ prod = settings.is_production
 app = FastAPI(title="Manufacturing ERP", version="0.2.0", lifespan=lifespan,
               docs_url=None if prod else "/docs", redoc_url=None, openapi_url=None if prod else "/openapi.json")
 for r in (identity_router, catalog_router, partners_router, inventory_router, production_router, procurement_router,
-          production_operations, operations.router, inventory_reports, reports.router, core_router.router, imports.router):
+          production_operations, sales_router, inventory_reports, reports.router, core_router.router, imports.router):
     app.include_router(r)
 
 

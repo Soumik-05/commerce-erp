@@ -1,62 +1,29 @@
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
-from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.core.context import Ctx
 from app.core.db import get_db
 from app.core.deps import require
-from app.core.errors import DomainError
 from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
-from app.core.schemas import Line, PaymentIn
-from ..models import SalesOrder
-from ..services import sales
-from .common import so_dict
+from app.core.schemas import PaymentIn
+
+from . import service as sales
+from .schemas import SOIn, so_dict
 
 router = APIRouter(tags=["operations"])
 
 
-class SOIn(BaseModel):
-    customer_id: int
-    warehouse_id: int
-    lines: list[Line] = Field(min_length=1, max_length=settings.max_lines)
-
-
-def _list(db, ctx, model, render, status, limit, offset, **filters):
-    q = select(model).where(model.tenant_id == ctx.tenant_id)
-    if status:
-        q = q.where(model.status == status)
-    for col, val in filters.items():
-        if val is not None:
-            q = q.where(getattr(model, col) == val)
-    if hasattr(model, "lines"):
-        q = q.options(selectinload(model.lines))
-    return out([render(r) for r in db.scalars(q.order_by(model.id.desc()).limit(limit).offset(offset))])
-
-
-def _one(db, ctx, model, render, obj_id, what):
-    q = select(model).where(model.id == obj_id, model.tenant_id == ctx.tenant_id)
-    if hasattr(model, "lines"):
-        q = q.options(selectinload(model.lines))
-    row = db.scalar(q)
-    if not row:
-        raise DomainError(404, f"{what} not found")
-    return out(render(row))
-
-
-# ---- sales
 @router.get("/sales-orders")
 def list_sos(status: str | None = None, customer_id: int | None = None, limit: int = Page["limit"],
              offset: int = Page["offset"], ctx: Ctx = Depends(require("sales.read")),
              db: Session = Depends(get_db)):
-    return _list(db, ctx, SalesOrder, so_dict, status, limit, offset, customer_id=customer_id)
+    return out([so_dict(r) for r in sales.list_sos(db, ctx.tenant_id, status, customer_id, limit, offset)])
 
 
 @router.get("/sales-orders/{so_id}")
 def get_so(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
-    return _one(db, ctx, SalesOrder, so_dict, so_id, "Sales order")
+    return out(so_dict(sales.find_so(db, ctx.tenant_id, so_id)))
 
 
 @router.post("/sales-orders", status_code=201)
