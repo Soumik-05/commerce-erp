@@ -68,14 +68,19 @@ The GitHub Actions run on cc14a08 failed in two jobs (test and docker; pitr and 
   R20 and R21 fixed with their commits.
 
 ### 0.2 Close the README "known gaps"
-Each item is a separate step, in this order.
+Each item is a separate step, in this order. Decided 2026-12-13: email and password reset (0.2.1), MFA (0.2.3) and
+the order of the frontend screens (0.2.8).
 
-**0.2.1 Password reset.** `POST /auth/password-reset/request` and `/confirm`. Random token, stored hashed,
-single use, expires in 30 minutes, rate limited per email and per IP. A mail adapter: console in dev, SMTP in
-production.
+**0.2.1 Email and password reset.** Email goes through an `EmailSender` interface in `app/core`. Development and
+tests: an outbox, emails saved to a table (owned by core, like `audit_log`) that admins can read in development
+only; no network. Production: SMTP, configured from settings (`.env`, never committed). Password reset:
+`POST /auth/password-reset/request` and `/confirm`; the email carries a reset link whose token is random, single
+use, expires in 30 minutes and is stored only as a hash; requests are rate limited per email and per IP, and the
+answer is the same whether or not the email exists (no account enumeration).
 - Acceptance: an unknown email gets the same response and similar timing as a known one; a token works once;
   an expired token fails; the old password stops working; the database holds only token hashes; a deactivated
-  user cannot reset.
+  user cannot reset; tests read the link from the outbox and make no network call; only admins can read the
+  outbox, and not in production.
 
 **0.2.2 Refresh tokens.** Short access token (15 min) and a rotating refresh token (stored hashed, one family per
 login). Reusing an old refresh token revokes the family; logout and deactivation revoke all of a user's tokens.
@@ -84,10 +89,19 @@ The UI keeps the refresh token in an httpOnly cookie and the access token in mem
   (the newer token stops working too); a deactivated user cannot refresh; access tokens still carry no
   authority beyond the user row (role is read from the database).
 
-**0.2.3 Optional MFA (TOTP).** Enrolment with a confirmation code, one-time recovery codes (stored hashed), and a
-two-step login when enabled. A tenant setting can require MFA for admins.
-- Acceptance: login without the code fails when MFA is on; wrong and replayed codes fail; each recovery code
-  works once; disabling MFA needs a fresh code; brute force on the code is rate limited.
+**0.2.3 MFA (TOTP).** TOTP (RFC 6238, any authenticator app), enrolled with a confirmation code, plus 10 one-time
+backup codes stored hashed; a two-step login (password, then code) for a user with MFA. Required for the admin
+and approver roles, which must enrol at their next login; optional for the other roles. An admin can reset a
+user's MFA (audited). TOTP attempts are rate limited. The login screen gets the code step and the enrolment
+screen in this step, since admins could not log in through the UI otherwise.
+- Behaviour change: every admin and approver login needs a code. The test helpers (`signup` and `login` in
+  `tests/conftest.py`), `redteam_probe.py` and `scripts/api_fingerprint.py` enrol and answer codes; existing
+  assertions stay. Decision needed before coding: how `scripts/smoke_e2e.py` (standard library only, logs in as
+  an admin) answers codes, for example from a `SMOKE_TOTP_SECRET` (RFC 6238 needs only `hmac`).
+- Acceptance: an admin or approver without MFA can do nothing but enrol; login without the code fails when MFA is
+  on; wrong and replayed codes fail; each backup code works once and only hashes are stored; an MFA reset is in
+  the audit log and the user enrols again; other roles can turn MFA off only with a fresh code, admins and
+  approvers cannot; brute force on the code is rate limited.
 
 **0.2.4 Redis-backed rate limiting.** A Redis version (production, selected by `REDIS_URL`) behind the limiter
 interface from 0.1b (R5); the in-memory version stays for tests and dev. Keys expire with the window, so memory
@@ -117,9 +131,16 @@ changes current receipt postings and their tests.
 - Acceptance: over-billing is refused; a price variance posts to its own account; supplier payments are
   limited to approved bills; AP plus GRNI equals received value minus payments; idempotent bill posting.
 
-**0.2.8 Missing frontend screens.** Sales (order list, create, confirm, ship, invoice, receive payment), finance
-(trial balance, P&L, AR and AP lists), user admin (list, create, deactivate, change role). The backend needs
-`GET /users` and a role-change endpoint first.
+**0.2.8 Missing frontend screens**, in this order, each with the backend endpoints it needs first:
+1. Sales orders, invoices and payments (order list, create, confirm, ship, invoice, receive payment).
+2. Finance reports: trial balance, P&L, journals and stock valuation (journals need an endpoint that lists
+   journal entries).
+3. User admin: invite users, set roles (approver included), reset MFA. Needs `GET /users` and endpoints to
+   invite (by email, through the `EmailSender` of 0.2.1), change a role and reset MFA (0.2.3).
+4. Production orders.
+
+Not in this list, though in the earlier plan: AR and AP lists, and deactivating users (the endpoint exists);
+confirm before building screens 2 and 3.
 - Acceptance: component tests for each screen (happy path, plain-language error, idempotency key reused on
   retry); the live contract test covers order-to-cash; a person checks the screens on a tablet in a real
   browser (the README notes this was never done).
