@@ -1,7 +1,9 @@
 """Login and tokens."""
+import dataclasses
 import time
 
 import jwt
+from fastapi.testclient import TestClient
 
 from app.core.config import settings
 
@@ -33,6 +35,35 @@ def test_login_lockout_after_repeated_failures(client, world):
         assert client.post("/auth/login", data={"username": "admin@acme.com", "password": "nope-nope-1"}).status_code == 401
     assert client.post("/auth/login", data={"username": "admin@acme.com", "password": "nope-nope-1"}).status_code == 429
     assert client.post("/auth/login", data={"username": "admin@acme.com", "password": "supersecret1"}).status_code == 429
+
+
+# ---- R5: a stranger cannot lock the owner out
+def from_ip(ip):
+    from app.main import app
+    return TestClient(app, client=(ip, 50000))
+
+
+def login_code(c, password):
+    return c.post("/auth/login", data={"username": "admin@acme.com", "password": password}).status_code
+
+
+def test_failures_from_one_ip_do_not_lock_out_the_owner_on_another(client, world):
+    stranger, owner = from_ip("203.0.113.7"), from_ip("198.51.100.20")
+    assert [login_code(stranger, "nope-nope-1") for _ in range(6)] == [401] * 5 + [429]
+    assert login_code(stranger, "supersecret1") == 429        # locked: this address from that IP
+    assert login_code(owner, "supersecret1") == 200            # the owner, elsewhere, is not
+
+
+def test_a_higher_per_email_ceiling_still_caps_guessing_from_many_ips(client, world, monkeypatch):
+    from app.modules.identity import router as auth
+    monkeypatch.setattr(auth, "settings", dataclasses.replace(auth.settings, rate_login_email_ip=2, rate_login_email=5))
+    owner = from_ip("198.51.100.20")
+    for ip in ("203.0.113.1", "203.0.113.2"):
+        assert [login_code(from_ip(ip), "nope-nope-1") for _ in range(3)] == [401, 401, 429]
+    assert login_code(owner, "supersecret1") == 200            # 4 failures across IPs: under the ceiling
+    assert login_code(from_ip("203.0.113.3"), "nope-nope-1") == 401
+    r = owner.post("/auth/login", data={"username": "admin@acme.com", "password": "supersecret1"})
+    assert r.status_code == 429 and r.json() == {"detail": "Too many failed attempts; try again later"}
 
 
 def test_unknown_and_known_emails_take_similar_time(client, world):

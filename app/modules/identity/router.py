@@ -38,18 +38,21 @@ def register_tenant(body: RegisterTenant, request: Request, db: Session = Depend
 
 @router.post("/auth/login")
 def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
-    email = form.username.strip().lower()
-    ip_key, email_key = f"login:ip:{_ip(request)}", f"login:email:{email}"
-    if (limiter.count(ip_key, LOGIN_WINDOW) >= settings.rate_login_ip
-            or limiter.count(email_key, LOGIN_WINDOW) >= settings.rate_login_email):
+    email, ip = form.username.strip().lower(), _ip(request)
+    who = email[:254]  # no real address is longer; keeps the limiter's keys small
+    pair_key = f"login:email-ip:{who}|{ip}"
+    limits = {pair_key: settings.rate_login_email_ip,           # the lockout: this address from this IP
+              f"login:ip:{ip}": settings.rate_login_ip,          # this IP, any address
+              f"login:email:{who}": settings.rate_login_email}   # this address from every IP: a higher ceiling
+    if any(limiter.count(key, LOGIN_WINDOW) >= n for key, n in limits.items()):
         raise HTTPException(429, "Too many failed attempts; try again later")
     user = service.user_by_email(db, email)
     ok = verify_password(form.password, user.password_hash if user else DUMMY_HASH)  # always one bcrypt check
     if not (user and ok and user.active):
-        limiter.record(ip_key, LOGIN_WINDOW)
-        limiter.record(email_key, LOGIN_WINDOW)
+        for key in limits:
+            limiter.record(key, LOGIN_WINDOW)
         raise HTTPException(401, "Incorrect email or password")
-    limiter.clear(email_key)
+    limiter.clear(pair_key)  # not the per-email count: the owner logging in must not reset a guesser's ceiling
     return {"access_token": create_token(user.id, user.tenant_id, user.role), "token_type": "bearer"}
 
 

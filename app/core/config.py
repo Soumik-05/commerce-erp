@@ -12,8 +12,11 @@ class Settings:
     token_minutes: int = int(os.getenv("TOKEN_MINUTES", "60"))
     algorithm: str = "HS256"
     allow_signup: bool = os.getenv("ALLOW_SIGNUP", "false").lower() == "true"  # off unless set, in every ENV
-    rate_login_email: int = int(os.getenv("RATE_LOGIN_EMAIL", "5"))      # failures / 15 min
-    rate_login_ip: int = int(os.getenv("RATE_LOGIN_IP", "20"))           # failures / 15 min
+    # login failures per 15 min: one email from one IP (the lockout), one IP for any email, and one email from
+    # all IPs together (a higher ceiling, so a stranger cannot lock the owner out but distributed guessing is capped)
+    rate_login_email_ip: int = int(os.getenv("RATE_LOGIN_EMAIL_IP", "5"))
+    rate_login_ip: int = int(os.getenv("RATE_LOGIN_IP", "20"))
+    rate_login_email: int = int(os.getenv("RATE_LOGIN_EMAIL", "50"))
     rate_register_ip: int = int(os.getenv("RATE_REGISTER", "5"))         # attempts / hour
     cors_origins: tuple = tuple(o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip())
     max_body_bytes: int = int(os.getenv("MAX_BODY_BYTES", str(1024 * 1024)))  # request body; /imports/* has its own
