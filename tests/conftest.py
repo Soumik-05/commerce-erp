@@ -43,6 +43,7 @@ if ON_PG:
 else:
     os.environ["DATABASE_URL"] = TEST_URL or f"sqlite:///{tempfile.mkdtemp()}/test.db"
 os.environ.setdefault("ENV", "dev")
+os.environ["ALLOW_SIGNUP"] = "true"  # tests sign companies up through the API; it is off unless set
 os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough-32+chars"
 APP_DB_URL = os.environ["DATABASE_URL"]
 

@@ -22,7 +22,7 @@ Sales order (draft -> confirmed -> shipped -> invoiced -> paid): `Dr COGS / Cr I
 - Every referenced item/warehouse/vendor/customer is checked against the caller's tenant.
 - App refuses to start with a missing/default/short `SECRET_KEY` (any environment).
 - Login: bcrypt check always runs (no timing leak), per-email and per-IP lockout, 72-byte password cap,
-  case-insensitive emails; signup is rate limited and can be disabled (`ALLOW_SIGNUP=false`).
+  case-insensitive emails; self-service signup is off unless `ALLOW_SIGNUP=true` (any `ENV`) and rate limited.
 - Idempotency keys are bound to user + request body. Document rows are locked (`FOR UPDATE`) and
   re-read before every state change. PO approval limit is cumulative per vendor over 24h.
 - Stock value is kept at 2 dp, so the GL inventory account always equals the stock valuation.
@@ -50,6 +50,7 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
 ## Run
     pip install -r requirements-dev.txt                          # pinned; requirements.txt is runtime only
     export ENV=dev                                               # default is production (docs off, no create_all)
+    export ALLOW_SIGNUP=true                                     # only to sign companies up from the UI/API locally
     pytest -q                                                    # SQLite (fast); Postgres tests skip
     TEST_DATABASE_URL=postgresql+psycopg2://u:p@localhost/erp_test pytest -q    # full suite on PostgreSQL
     export SECRET_KEY=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 16) APP_DB_PASSWORD=$(openssl rand -hex 16)

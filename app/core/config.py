@@ -11,7 +11,7 @@ class Settings:
     secret_key: str = os.getenv("SECRET_KEY", DEFAULT_SECRET)
     token_minutes: int = int(os.getenv("TOKEN_MINUTES", "60"))
     algorithm: str = "HS256"
-    allow_signup: bool = os.getenv("ALLOW_SIGNUP", "true").lower() == "true"
+    allow_signup: bool = os.getenv("ALLOW_SIGNUP", "false").lower() == "true"  # off unless set, in every ENV
     rate_login_email: int = int(os.getenv("RATE_LOGIN_EMAIL", "5"))      # failures / 15 min
     rate_login_ip: int = int(os.getenv("RATE_LOGIN_IP", "20"))           # failures / 15 min
     rate_register_ip: int = int(os.getenv("RATE_REGISTER", "5"))         # attempts / hour
