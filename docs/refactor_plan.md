@@ -4,15 +4,20 @@ Baseline: commit e3a8e59, 77 tests passing on PostgreSQL 16, 43 API operations, 
 Nothing in this step changes what the API accepts, returns, stores or locks. Code moves; cross-module table access
 becomes service calls that run the same SQL.
 
-## 1. Decision needed: who owns `tenants` and `users`
-The module list (catalog, partners, inventory, procurement, production, sales, finance, imports) has no owner for
-`tenants` and `users`. Recommendation: a ninth module, `identity` (tenants, users, the `/auth`, `/users` and `/me`
-endpoints), because 0.2 adds password reset, refresh tokens and MFA (new tables and endpoints) and Phase 5 adds
-customer accounts. The one exception to "core imports no module" is then `core.deps`, which loads the user through
-`identity.service.get_user`.
-Alternative: put both tables and the auth endpoints in `app/core`. Then core calls `finance.service.seed_accounts`
-on signup, and all of 0.2's auth work lands in core. This plan assumes `identity`; the alternative changes only
-the destination column for those rows.
+## 1. Decision: an `identity` module
+Decided: a ninth module, `identity`, owns
+- the `tenants` and `users` tables;
+- roles and permissions: the role -> permission map (`PERMISSIONS`) and the check `allowed(role, perm)`. Roles
+  are the `users.role` column today; there is no roles table yet;
+- auth and login: `/auth/register-tenant`, `/auth/login`, `/users`, `/users/{user_id}/deactivate`, `/me`.
+
+It is also where 0.2's password reset, refresh tokens and MFA, and Phase 5's customer accounts, will live.
+
+Core keeps the primitives that hold no data and no policy: password hashing and JWT encode/decode
+(`app/core/security.py`), and the FastAPI dependencies `current` and `require` (`app/core/deps.py`).
+The one allowed exception to "core imports no module": `core.deps` calls `identity.service.get_user` to load the
+user on every request and `identity.service.allowed` for `require(perm)`. Other modules check permissions through
+`identity.service.allowed` (a service call), never by reading the permission map.
 
 ## 2. Target layout
 ```
@@ -22,7 +27,9 @@ app/
   bootstrap.py       CLI, same command: python -m app.bootstrap
   maintenance.py     CLI, same command: python -m app.maintenance purge-idempotency
   core/
-    config.py db.py security.py deps.py errors.py ratelimit.py types.py
+    config.py db.py errors.py ratelimit.py types.py
+    security.py      password hashing, JWT encode/decode (no roles, no permissions)
+    deps.py          current (token -> identity.service.get_user), require (identity.service.allowed)
     context.py       Ctx dataclass (no imports, breaks the deps <-> audit import cycle)
     audit.py         AuditLog model, audit(), list_entries()
     idempotency.py   IdempotencyKey model, run_idempotent(), the router-side _run helper
@@ -31,7 +38,8 @@ app/
     schemas.py       shared request models: Line, PaymentIn
     router.py        GET /reports/audit
   modules/
-    identity/ catalog/ partners/ inventory/ procurement/ production/ sales/ finance/ imports/
+    identity/        tenants, users, roles and permissions, signup, login, users admin, /me
+    catalog/ partners/ inventory/ procurement/ production/ sales/ finance/ imports/
       models.py schemas.py service.py router.py     (imports has no models.py)
 tests/
   conftest.py  core/ identity/ catalog/ partners/ inventory/ procurement/ production/ sales/ finance/ imports/
@@ -73,8 +81,9 @@ they are schema, not code access.
 |---|---|
 | app/config.py | app/core/config.py (still raises on a weak `SECRET_KEY` at import) |
 | app/db.py | app/core/db.py, plus the column helpers from app/models.py: `Qty`, `Money`, `Value`, `Json`, `tfk`, `tenant_unique`, `utcnow` |
-| app/security.py | app/core/security.py |
-| app/deps.py | app/core/deps.py (`Ctx` moves to app/core/context.py and is imported back) |
+| app/security.py `hash_password`, `verify_password`, `create_token`, `decode_token` | app/core/security.py |
+| app/security.py `PERMISSIONS`, `allowed` | app/modules/identity/service.py (identity owns roles and permissions) |
+| app/deps.py | app/core/deps.py (`Ctx` moves to app/core/context.py and is imported back; `current` loads the user and `require` checks the permission through `identity.service`) |
 | app/errors.py | app/core/errors.py |
 | app/ratelimit.py | app/core/ratelimit.py (same `limiter` singleton) |
 | app/types.py | app/core/types.py |
@@ -188,6 +197,14 @@ Calls that are already service-to-service and stay as they are: `procurement -> 
 `imports -> finance.post_journal/trial_balance`, `auth -> finance.seed_accounts`. Only finance writes journal
 entries today (`app/services/finance.py:29-34`); only inventory writes stock rows (`app/services/inventory.py`).
 
+Permission checks that become `identity.service` calls (identity owns the role -> permission map):
+| Where | Today | Becomes |
+|---|---|---|
+| app/deps.py:39 | `require(perm)` calls `allowed` from `app/security.py` | `identity.service.allowed(role, perm)`; same 403 "Missing permission: {perm}" |
+| app/services/procurement.py:58, 115 | admin skips the own-PO and vendor-limit checks on approval; only the creator or an admin may cancel | `identity.service.allowed(ctx.role, "*")` |
+| app/services/sales.py:24 | zero-price lines need an admin | `identity.service.allowed(ctx.role, "*")` |
+| app/routers/auth.py:87-88, 117 | role list for `POST /users` (422 text lists the roles) and the permission list in `GET /me` | inside identity: `identity.service.role_names()` and `permissions_for(role)`, same 422 text and same `/me` body |
+
 SQL that sits in routers today (same module after the split, moved into services in commit 0.1.5):
 `app/routers/auth.py:55-65, 75, 89-97, 102-110, 116`; `app/routers/masters.py:50-59, 64-113`;
 `app/routers/operations.py:66-85` (`_list`, `_one`); `app/routers/reports.py:16-22, 45-54, 60-63`.
@@ -201,7 +218,11 @@ SQL that sits in routers today (same module after the split, moved into services
 - Commit and flush points: `create_mo`, `release_mo` and `confirm_so` commit in the endpoint; `_create` is flush,
   audit, commit; `run_idempotent` commits once; imports flushes at the same three points.
 - Locks: `get_po`, `get_order` and `get_so` keep `FOR UPDATE` with `populate_existing`; the vendor lock in
-  `approve_po`; stock rows locked in item-id order.
+  `approve_po`; stock rows locked in exactly today's order (receipts by item id; production completion locks
+  components by item id, then the finished item). That last order can deadlock; it is fixed in 0.1b (risk R7),
+  not in this move.
+- Permissions: moving `PERMISSIONS` to identity changes no role's rights; every 403 text, the 422 role list of
+  `POST /users` and the permission list of `GET /me` stay identical.
 - Names that appear in the API: endpoint function names (operation ids), tags, prefixes, pydantic class names
   (OpenAPI components), with one shared `Line` and `PaymentIn`.
 - Import-time behaviour: `app.core.config` still refuses a weak `SECRET_KEY` on import; `DUMMY_HASH` is computed
@@ -256,7 +277,7 @@ Each commit passes the full checks in section 9. Use `git mv` where a whole file
 | 0.1.0 | `scripts/api_fingerprint.py` and the baseline files in `docs/refactor/baseline/` (no app change) |
 | 0.1.1 | Create `app/core/` (config, db with column helpers, security, deps, context, errors, ratelimit, types); update every import (app, alembic/env.py, scripts, redteam_probe.py, tests) |
 | 0.1.2 | Split `app/models.py` into the module models.py files and core audit, idempotency and numbering; add `app/registry.py`; delete `app/models.py` |
-| 0.1.3 | Split `app/services/` into module service.py files and core functions; `ensure_items` to catalog, `ensure_warehouse` to inventory; delete `app/services/` |
+| 0.1.3 | Split `app/services/` into module service.py files and core functions; `ensure_items` to catalog, `ensure_warehouse` to inventory; `PERMISSIONS` and `allowed` from `app/core/security.py` to `identity/service.py`; delete `app/services/` |
 | 0.1.4 | Split `app/routers/` into module router.py and schemas.py files, core http, schemas and router; main includes the new routers; delete `app/routers/`; update patch targets |
 | 0.1.5 | Move SQL out of routers into services (identity, catalog, partners, inventory, production, procurement, sales, finance, core audit) |
 | 0.1.6a-f | Replace cross-module table access (section 5) with service calls, one commit per consumer: core and identity, procurement, production, sales, imports, inventory stock report |
@@ -264,8 +285,10 @@ Each commit passes the full checks in section 9. Use `git mv` where a whole file
 | 0.1.8 | Add `tests/core/test_module_boundaries.py`: an AST scan that fails if module code imports another module's models, if a router imports query builders or `Session.execute` SQL, or if core imports a module (except `core.deps` -> `identity.service`) |
 | 0.1.9 | Update README (layout) and remove the transition notes |
 
-Recommended before 0.1.0: roadmap step 0.0, so the suite runs with the production triggers installed. Today 66
-of the 77 tests run on a `create_all` schema without them (`tests/conftest.py:19-20`).
+Before 0.1.0: step 0.0b (risk R1 in `docs/risks_register.md`), so the suite runs with the production triggers
+installed. Today 66 of the 77 tests run on a `create_all` schema without them (`tests/conftest.py:19-20`).
+Right after 0.1.9: step 0.1b fixes risks R2-R7 from the register, one commit each, each with a test that fails
+before the fix. They are kept out of 0.1 because they change behaviour.
 
 ## 9. Proof that nothing changed
 Captured once before 0.1.1 (on PostgreSQL, the production database) and compared after every commit.
@@ -293,10 +316,12 @@ Captured once before 0.1.1 (on PostgreSQL, the production database) and compared
    PostgreSQL and on SQLite.
 
 ## 10. Risks during the refactor and how they are handled
-- **Import cycles:** `core.deps` -> `identity.service` -> `core.audit` -> `Ctx`. `Ctx` lives in
-  `core/context.py`, which imports nothing. Module services import other modules' `service` only; the
-  dependency graph has no cycle: catalog, partners and finance at the bottom, then inventory, production,
-  procurement, sales, identity and imports.
+- **Import cycles:** `core.deps` -> `identity.service` -> `core.audit` -> `Ctx`, and `identity.service` ->
+  `finance.service` (chart of accounts on signup). `Ctx` lives in `core/context.py`, which imports nothing.
+  Services never import `core.deps` (only routers do), so nothing loops back to it. Module services import other
+  modules' `service` only; the dependency graph has no cycle: catalog, partners and finance at the bottom, then
+  inventory, production, procurement, sales, identity and imports. The boundary test from 0.1.8 also fails on
+  any service importing `core.deps`.
 - **Model registration:** forgetting a models.py in `app/registry.py` makes `alembic check` report tables to
   drop. Check 2 catches it.
 - **Tests that reach into internals:** the two monkeypatch targets, `ROOT` paths and the subprocess string in
