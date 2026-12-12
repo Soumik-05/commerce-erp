@@ -1,0 +1,86 @@
+# Step 0.1 baseline, commit fab34bf, PostgreSQL 16 (migrated template database per test)
+# pytest -q -p no:cacheprovider  (TEST_DATABASE_URL=postgresql+psycopg2://...)
+81 passed, 3 warnings in 296.08s (0:04:56)
+
+# pytest --collect-only -q: test ids (file::function[params])
+tests/test_concurrency_postgres.py::test_parallel_ship_of_same_order_only_ships_once
+tests/test_concurrency_postgres.py::test_concurrent_approvals_cannot_bypass_vendor_limit
+tests/test_erp.py::test_buy_make_sell_end_to_end
+tests/test_erp.py::test_cannot_ship_more_than_stock_and_state_is_rolled_back
+tests/test_erp.py::test_production_blocked_on_material_shortage
+tests/test_erp.py::test_idempotency_key_prevents_double_posting
+tests/test_erp.py::test_over_receipt_rejected
+tests/test_erp.py::test_weighted_average_cost
+tests/test_erp.py::test_tenant_isolation
+tests/test_erp.py::test_rbac_and_segregation_of_duties
+tests/test_erp.py::test_large_po_needs_admin
+tests/test_erp.py::test_audit_log_records_actions
+tests/test_erp.py::test_auth_rejects_bad_credentials_and_tokens
+tests/test_erp.py::test_shortage_report_flags_low_stock
+tests/test_import.py::test_template_is_admin_only_and_importable_shape
+tests/test_import.py::test_preview_writes_nothing
+tests/test_import.py::test_commit_loads_everything_and_reconciles
+tests/test_import.py::test_reimporting_the_same_file_changes_nothing
+tests/test_import.py::test_one_bad_row_means_nothing_is_saved_and_all_problems_are_listed
+tests/test_import.py::test_validation_messages[sheets0-Missing column]
+tests/test_import.py::test_validation_messages[sheets1-Unknown sheet]
+tests/test_import.py::test_validation_messages[sheets2-sale_price]
+tests/test_import.py::test_validation_messages[sheets3-sale_price]
+tests/test_import.py::test_validation_messages[sheets4-cannot contain itself]
+tests/test_import.py::test_opening_stock_conflicts_are_refused
+tests/test_import.py::test_bad_files_are_rejected_cleanly
+tests/test_import.py::test_import_is_tenant_scoped
+tests/test_maintenance.py::test_purge_removes_only_old_idempotency_keys
+tests/test_postgres_hardening.py::test_upgrade_downgrade_upgrade_and_models_match
+tests/test_postgres_hardening.py::test_migration_backfills_existing_data
+tests/test_postgres_hardening.py::test_migration_refuses_data_that_crosses_tenants_and_rolls_back
+tests/test_postgres_hardening.py::test_database_rejects_cross_tenant_reference
+tests/test_postgres_hardening.py::test_append_only_tables_cannot_be_changed_even_by_the_owner
+tests/test_postgres_hardening.py::test_unbalanced_journal_cannot_be_committed
+tests/test_postgres_hardening.py::test_hot_query_columns_are_indexed
+tests/test_postgres_hardening.py::test_runtime_role_is_least_privilege
+tests/test_postgres_hardening.py::test_backup_restore_verifies_good_data_and_catches_corruption
+tests/test_postgres_hardening.py::test_backup_retention_deletes_only_old_files
+tests/test_postgres_hardening.py::test_full_flow_on_migrated_db_as_least_privilege_role
+tests/test_security.py::test_cannot_reference_other_tenants_item_or_warehouse
+tests/test_security.py::test_app_refuses_weak_secret[env0]
+tests/test_security.py::test_app_refuses_weak_secret[env1]
+tests/test_security.py::test_app_refuses_weak_secret[env2]
+tests/test_security.py::test_forged_token_with_old_default_secret_is_rejected
+tests/test_security.py::test_login_lockout_after_repeated_failures
+tests/test_security.py::test_unknown_and_known_emails_take_similar_time
+tests/test_security.py::test_signup_is_rate_limited_and_can_be_disabled
+tests/test_security.py::test_long_password_rejected_cleanly_and_emails_are_case_insensitive
+tests/test_security.py::test_deactivated_user_loses_access_immediately
+tests/test_security.py::test_idempotency_key_rejects_different_body_or_user
+tests/test_security.py::test_splitting_pos_does_not_bypass_approval_limit
+tests/test_security.py::test_gl_inventory_always_equals_stock_valuation
+tests/test_security.py::test_line_limit_and_price_control_and_headers
+tests/test_security.py::test_docs_hidden_in_production
+tests/test_test_database.py::test_test_database_is_built_by_migrations
+tests/test_test_database.py::test_updating_a_stock_ledger_row_fails
+tests/test_test_database.py::test_deleting_a_journal_line_fails
+tests/test_test_database.py::test_posting_an_unbalanced_journal_entry_fails
+tests/test_workflow_api.py::test_out_of_range_numbers_are_422_not_500[1e20-1]
+tests/test_workflow_api.py::test_out_of_range_numbers_are_422_not_500[1-1e20]
+tests/test_workflow_api.py::test_out_of_range_numbers_are_422_not_500[1.123456789-1]
+tests/test_workflow_api.py::test_out_of_range_numbers_are_422_not_500[1-1.999]
+tests/test_workflow_api.py::test_out_of_range_numbers_are_422_not_500[1e14-1]
+tests/test_workflow_api.py::test_out_of_range_numbers_are_422_not_500[NaN-1]
+tests/test_workflow_api.py::test_out_of_range_numbers_are_422_not_500[1-Infinity]
+tests/test_workflow_api.py::test_huge_order_total_is_422
+tests/test_workflow_api.py::test_master_data_bounds
+tests/test_workflow_api.py::test_list_and_view_purchase_orders
+tests/test_workflow_api.py::test_lists_are_tenant_scoped_and_permissioned
+tests/test_workflow_api.py::test_list_sales_and_production_orders
+tests/test_workflow_api.py::test_reject_po
+tests/test_workflow_api.py::test_cancel_po_rules
+tests/test_workflow_api.py::test_cancelled_po_stops_counting_toward_vendor_limit
+tests/test_workflow_api.py::test_token_without_required_claims_is_401_not_500
+tests/test_workflow_api.py::test_unhandled_error_returns_json_500
+tests/test_workflow_api.py::test_request_id_is_generated_echoed_and_sanitised
+tests/test_workflow_api.py::test_supplier_payment_clears_accounts_payable
+tests/test_workflow_api.py::test_cannot_pay_for_goods_not_received_and_only_for_received_part
+tests/test_workflow_api.py::test_supplier_payment_permissions_and_idempotency
+tests/test_workflow_api.py::test_me_and_lookup_lists_for_the_ui
+tests/test_workflow_api.py::test_built_ui_is_served_from_app

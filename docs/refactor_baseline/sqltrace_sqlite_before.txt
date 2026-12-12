@@ -1,0 +1,714 @@
+SELECT 1  -- []
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["admin@acme.com"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id  -- [1, "1000", "Cash", "asset"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id  -- [1, "1100", "Accounts Receivable", "asset"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id  -- [1, "1200", "Inventory", "asset"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id  -- [1, "2000", "Accounts Payable", "liability"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id  -- [1, "2100", "GST Payable", "liability"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id  -- [1, "4000", "Sales", "income"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id  -- [1, "5000", "Cost of Goods Sold", "expense"]
+INSERT INTO tenants (name, po_approval_threshold, gst_rate) VALUES (?, ?, ?)  -- ["Acme", 100000.0, 18.0]
+INSERT INTO users (tenant_id, email, password_hash, role, active) VALUES (?, ?, ?, ?, ?)  -- [1, "admin@acme.com", "<bcrypt>", "admin", 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["admin@acme.com"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["admin@acme.com"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["admin@acme.com"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT tenants.id, tenants.name, tenants.po_approval_threshold, tenants.gst_rate FROM tenants WHERE tenants.id = ?  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 1, "item", 1, "create", "{}", "<time>"]
+INSERT INTO items (tenant_id, sku, name, kind, uom, reorder_level, sale_price) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, "STEEL", "Steel", "raw", "pcs", 500.0, 0.0]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 1, "item", 2, "create", "{}", "<time>"]
+INSERT INTO items (tenant_id, sku, name, kind, uom, reorder_level, sale_price) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, "BOLT", "Bolt", "raw", "pcs", 0.0, 0.0]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 1, "item", 3, "create", "{}", "<time>"]
+INSERT INTO items (tenant_id, sku, name, kind, uom, reorder_level, sale_price) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, "WIDGET", "Widget", "finished", "pcs", 0.0, 500.0]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+INSERT INTO items (tenant_id, sku, name, kind, uom, reorder_level, sale_price) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, "STEEL", "Steel again", "raw", "pcs", 0.0, 0.0]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 1, "warehouse", 1, "create", "{}", "<time>"]
+INSERT INTO warehouses (tenant_id, code, name) VALUES (?, ?, ?)  -- [1, "MAIN", "Main"]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+INSERT INTO warehouses (tenant_id, code, name) VALUES (?, ?, ?)  -- [1, "MAIN", "Main again"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 1, "partner", 1, "create", "{}", "<time>"]
+INSERT INTO partners (tenant_id, kind, name, gstin) VALUES (?, ?, ?, ?)  -- [1, "vendor", "SteelCo", "19ABCDE1234F1Z5"]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 1, "partner", 2, "create", "{}", "<time>"]
+INSERT INTO partners (tenant_id, kind, name, gstin) VALUES (?, ?, ?, ?)  -- [1, "customer", "BuyerCo", null]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.tenant_id = ? AND items.id IN (?, ?)  -- [1, 1, 2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.tenant_id = ? AND items.id IN (?, ?)  -- [1, 3, 999]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.tenant_id = ? AND items.id IN (?, ?, ?)  -- [1, 3, 1, 2]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 1, "bom", 1, "create", "{}", "<time>"]
+INSERT INTO bom_lines (tenant_id, bom_id, component_id, qty) VALUES (?, ?, ?, ?) RETURNING id  -- [1, 1, 1, 2.0]
+INSERT INTO bom_lines (tenant_id, bom_id, component_id, qty) VALUES (?, ?, ?, ?) RETURNING id  -- [1, 1, 2, 4.0]
+INSERT INTO boms (tenant_id, item_id, output_qty) VALUES (?, ?, ?)  -- [1, 3, 1.0]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.tenant_id = ? AND items.id IN (?, ?)  -- [1, 3, 1]
+INSERT INTO boms (tenant_id, item_id, output_qty) VALUES (?, ?, ?)  -- [1, 3, 1.0]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.tenant_id = ? ORDER BY items.sku  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.tenant_id = ? ORDER BY warehouses.code  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.tenant_id = ? ORDER BY partners.name  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.tenant_id = ? AND partners.kind = ? ORDER BY partners.name  -- [1, "vendor"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["p1@acme.com"]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 1, "user", 2, "create", "{\"role\": \"purchaser\"}", "<time>"]
+INSERT INTO users (tenant_id, email, password_hash, role, active) VALUES (?, ?, ?, ?, ?)  -- [1, "p1@acme.com", "<bcrypt>", "purchaser", 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["p2@acme.com"]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 1, "user", 3, "create", "{\"role\": \"purchaser\"}", "<time>"]
+INSERT INTO users (tenant_id, email, password_hash, role, active) VALUES (?, ?, ?, ?, ?)  -- [1, "p2@acme.com", "<bcrypt>", "purchaser", 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["w1@acme.com"]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 1, "user", 4, "create", "{\"role\": \"warehouse\"}", "<time>"]
+INSERT INTO users (tenant_id, email, password_hash, role, active) VALUES (?, ?, ?, ?, ?)  -- [1, "w1@acme.com", "<bcrypt>", "warehouse", 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["s1@acme.com"]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 1, "user", 5, "create", "{\"role\": \"sales\"}", "<time>"]
+INSERT INTO users (tenant_id, email, password_hash, role, active) VALUES (?, ?, ?, ?, ?)  -- [1, "s1@acme.com", "<bcrypt>", "sales", 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["acc@acme.com"]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 1, "user", 6, "create", "{\"role\": \"accountant\"}", "<time>"]
+INSERT INTO users (tenant_id, email, password_hash, role, active) VALUES (?, ?, ?, ?, ?)  -- [1, "acc@acme.com", "<bcrypt>", "accountant", 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["p1@acme.com"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["p1@acme.com"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["p2@acme.com"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["w1@acme.com"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["s1@acme.com"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["acc@acme.com"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT tenants.id, tenants.name, tenants.po_approval_threshold, tenants.gst_rate FROM tenants WHERE tenants.id = ?  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT idempotency_keys.id, idempotency_keys.tenant_id, idempotency_keys.scope, idempotency_keys."key", idempotency_keys.user_id, idempotency_keys.request_hash, idempotency_keys.response, idempotency_keys.created_at FROM idempotency_keys WHERE idempotency_keys.tenant_id = ? AND idempotency_keys.scope = ? AND idempotency_keys."key" = ?  -- [1, "po.create", "po-1"]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.id = ?  -- [1]
+SELECT items.id FROM items WHERE items.tenant_id = ? AND items.id IN (?, ?)  -- [1, 1, 2]
+SELECT doc_counters.id, doc_counters.tenant_id, doc_counters.prefix, doc_counters.last FROM doc_counters WHERE doc_counters.tenant_id = ? AND doc_counters.prefix = ?  -- [1, "PO"]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 2, "purchase_order", 1, "create", "{\"total\": \"1450.00\"}", "<time>"]
+INSERT INTO doc_counters (tenant_id, prefix, last) VALUES (?, ?, ?)  -- [1, "PO", 0]
+INSERT INTO idempotency_keys (tenant_id, scope, "key", user_id, request_hash, response, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, "po.create", "po-1", 2, "a321c8483158dee86daab069f8957b86fd76074d4d3aeac54e675ad280f60fc4", "{\"id\": 1, \"number\": \"PO-00001\", \"vendor_id\": 1, \"status\": \"draft\", \"total\": \"1450.00\", \"paid\": \"0\", \"created_by\": 2, \"approved_by\": null, \"approved_at\": null, \"lines\": [{\"id\": 1, \"item_id\": 1, \"qty\": \"100\", \"unit_price\": \"10.5\", \"received_qty\": \"0\"}, {\"id\": 2, \"item_id\": 2, \"qty\": \"400\", \"unit_price\": \"1\", \"received_qty\": \"0\"}]}", "<time>"]
+INSERT INTO po_lines (tenant_id, po_id, item_id, qty, unit_price, received_qty) VALUES (?, ?, ?, ?, ?, ?) RETURNING id  -- [1, 1, 1, 100.0, 10.5, 0.0]
+INSERT INTO po_lines (tenant_id, po_id, item_id, qty, unit_price, received_qty) VALUES (?, ?, ?, ?, ?, ?) RETURNING id  -- [1, 1, 2, 400.0, 1.0, 0.0]
+INSERT INTO purchase_orders (tenant_id, number, vendor_id, status, total, paid, created_by, approved_by, approved_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id  -- [1, "PO-00001", 1, "draft", 1450.0, 0.0, 2, null, null, "<time>"]
+UPDATE doc_counters SET last=? WHERE doc_counters.id = ?  -- [1, 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT idempotency_keys.id, idempotency_keys.tenant_id, idempotency_keys.scope, idempotency_keys."key", idempotency_keys.user_id, idempotency_keys.request_hash, idempotency_keys.response, idempotency_keys.created_at FROM idempotency_keys WHERE idempotency_keys.tenant_id = ? AND idempotency_keys.scope = ? AND idempotency_keys."key" = ?  -- [1, "po.create", "po-1"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT idempotency_keys.id, idempotency_keys.tenant_id, idempotency_keys.scope, idempotency_keys."key", idempotency_keys.user_id, idempotency_keys.request_hash, idempotency_keys.response, idempotency_keys.created_at FROM idempotency_keys WHERE idempotency_keys.tenant_id = ? AND idempotency_keys.scope = ? AND idempotency_keys."key" = ?  -- [1, "po.create", "po-1"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [3]
+SELECT idempotency_keys.id, idempotency_keys.tenant_id, idempotency_keys.scope, idempotency_keys."key", idempotency_keys.user_id, idempotency_keys.request_hash, idempotency_keys.response, idempotency_keys.created_at FROM idempotency_keys WHERE idempotency_keys.tenant_id = ? AND idempotency_keys.scope = ? AND idempotency_keys."key" = ?  -- [1, "po.create", "po-1"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.id = ?  -- [2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.id = ?  -- [1]
+SELECT items.id FROM items WHERE items.tenant_id = ? AND items.id IN (?)  -- [1, 999]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.tenant_id = ? ORDER BY purchase_orders.id DESC LIMIT ? OFFSET ?  -- [1, 50, 0]
+SELECT purchase_orders_1.id, po_lines.id, po_lines.tenant_id, po_lines.po_id, po_lines.item_id, po_lines.qty, po_lines.unit_price, po_lines.received_qty FROM purchase_orders AS purchase_orders_1 JOIN po_lines ON purchase_orders_1.tenant_id = po_lines.tenant_id AND purchase_orders_1.id = po_lines.po_id WHERE purchase_orders_1.id IN (?)  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.tenant_id = ? AND purchase_orders.status = ? AND purchase_orders.vendor_id = ? ORDER BY purchase_orders.id DESC LIMIT ? OFFSET ?  -- [1, "draft", 1, 5, 0]
+SELECT purchase_orders_1.id, po_lines.id, po_lines.tenant_id, po_lines.po_id, po_lines.item_id, po_lines.qty, po_lines.unit_price, po_lines.received_qty FROM purchase_orders AS purchase_orders_1 JOIN po_lines ON purchase_orders_1.tenant_id = po_lines.tenant_id AND purchase_orders_1.id = po_lines.po_id WHERE purchase_orders_1.id IN (?)  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [1, 1]
+SELECT purchase_orders_1.id, po_lines.id, po_lines.tenant_id, po_lines.po_id, po_lines.item_id, po_lines.qty, po_lines.unit_price, po_lines.received_qty FROM purchase_orders AS purchase_orders_1 JOIN po_lines ON purchase_orders_1.tenant_id = po_lines.tenant_id AND purchase_orders_1.id = po_lines.po_id WHERE purchase_orders_1.id IN (?)  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [999, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [1, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [3]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [1, 1]
+SELECT partners.id FROM partners WHERE partners.id = ? AND partners.tenant_id = ?  -- [1, 1]
+SELECT tenants.id, tenants.name, tenants.po_approval_threshold, tenants.gst_rate FROM tenants WHERE tenants.id = ?  -- [1]
+SELECT coalesce(sum(purchase_orders.total), ?) AS coalesce_1 FROM purchase_orders WHERE purchase_orders.tenant_id = ? AND purchase_orders.vendor_id = ? AND purchase_orders.approved_at >= ? AND purchase_orders.status != ?  -- [0, 1, 1, "<time>", "cancelled"]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 3, "purchase_order", 1, "approve", "{}", "<time>"]
+UPDATE purchase_orders SET status=?, approved_by=?, approved_at=? WHERE purchase_orders.id = ?  -- ["approved", 3, "<time>", 1]
+SELECT po_lines.id, po_lines.tenant_id, po_lines.po_id, po_lines.item_id, po_lines.qty, po_lines.unit_price, po_lines.received_qty FROM po_lines WHERE ? = po_lines.tenant_id AND ? = po_lines.po_id  -- [1, 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [1, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT idempotency_keys.id, idempotency_keys.tenant_id, idempotency_keys.scope, idempotency_keys."key", idempotency_keys.user_id, idempotency_keys.request_hash, idempotency_keys.response, idempotency_keys.created_at FROM idempotency_keys WHERE idempotency_keys.tenant_id = ? AND idempotency_keys.scope = ? AND idempotency_keys."key" = ?  -- [1, "po.receive.1", "rcv-1"]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [1, 1]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.id = ?  -- [1]
+SELECT po_lines.id, po_lines.tenant_id, po_lines.po_id, po_lines.item_id, po_lines.qty, po_lines.unit_price, po_lines.received_qty FROM po_lines WHERE ? = po_lines.tenant_id AND ? = po_lines.po_id  -- [1, 1]
+SELECT stock_balances.id, stock_balances.tenant_id, stock_balances.item_id, stock_balances.warehouse_id, stock_balances.qty, stock_balances.value FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 1, 1]
+INSERT INTO stock_balances (tenant_id, item_id, warehouse_id, qty, value) VALUES (?, ?, ?, ?, ?)  -- [1, 1, 1, 0.0, 0.0]
+INSERT INTO stock_ledger (tenant_id, item_id, warehouse_id, qty_delta, value_delta, ref_type, ref_id, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)  -- [1, 1, 1, 60.0, 630.0, "PO_RECEIPT", 1, 4, "<time>"]
+UPDATE po_lines SET received_qty=? WHERE po_lines.id = ?  -- [60.0, 1]
+UPDATE stock_balances SET qty=?, value=? WHERE stock_balances.id = ?  -- [60.0, 630.0, 1]
+SELECT accounts.id, accounts.tenant_id, accounts.code, accounts.name, accounts.type FROM accounts WHERE accounts.tenant_id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 4, "purchase_order", 1, "receive", "{\"value\": \"630.00\"}", "<time>"]
+INSERT INTO idempotency_keys (tenant_id, scope, "key", user_id, request_hash, response, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, "po.receive.1", "rcv-1", 4, "88e787b18f7737ee41df7d3f19edecefee054c59a4ed3523b4cede5894155c12", "{\"id\": 1, \"number\": \"PO-00001\", \"vendor_id\": 1, \"status\": \"partially_received\", \"total\": \"1450.00\", \"paid\": \"0.00\", \"created_by\": 2, \"approved_by\": 3, \"approved_at\": \"<time>\", \"lines\": [{\"id\": 1, \"item_id\": 1, \"qty\": \"100.0000\", \"unit_price\": \"10.50\", \"received_qty\": \"60.0000\"}, {\"id\": 2, \"item_id\": 2, \"qty\": \"400.0000\", \"unit_price\": \"1.00\", \"received_qty\": \"0.0000\"}]}", "<time>"]
+INSERT INTO journal_entries (tenant_id, ref_type, ref_id, memo, created_at) VALUES (?, ?, ?, ?, ?)  -- [1, "PO_RECEIPT", 1, "Goods received PO-00001", "<time>"]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 1, 3, 630.0, 0.0]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 1, 4, 0.0, 630.0]
+UPDATE purchase_orders SET status=? WHERE purchase_orders.id = ?  -- ["partially_received", 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT idempotency_keys.id, idempotency_keys.tenant_id, idempotency_keys.scope, idempotency_keys."key", idempotency_keys.user_id, idempotency_keys.request_hash, idempotency_keys.response, idempotency_keys.created_at FROM idempotency_keys WHERE idempotency_keys.tenant_id = ? AND idempotency_keys.scope = ? AND idempotency_keys."key" = ?  -- [1, "po.receive.1", "rcv-1"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [1, 1]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.id = ?  -- [1]
+SELECT po_lines.id, po_lines.tenant_id, po_lines.po_id, po_lines.item_id, po_lines.qty, po_lines.unit_price, po_lines.received_qty FROM po_lines WHERE ? = po_lines.tenant_id AND ? = po_lines.po_id  -- [1, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [1, 1]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.id = ?  -- [1]
+SELECT po_lines.id, po_lines.tenant_id, po_lines.po_id, po_lines.item_id, po_lines.qty, po_lines.unit_price, po_lines.received_qty FROM po_lines WHERE ? = po_lines.tenant_id AND ? = po_lines.po_id  -- [1, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [1, 1]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.id = ?  -- [1]
+SELECT po_lines.id, po_lines.tenant_id, po_lines.po_id, po_lines.item_id, po_lines.qty, po_lines.unit_price, po_lines.received_qty FROM po_lines WHERE ? = po_lines.tenant_id AND ? = po_lines.po_id  -- [1, 1]
+SELECT stock_balances.id, stock_balances.tenant_id, stock_balances.item_id, stock_balances.warehouse_id, stock_balances.qty, stock_balances.value FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 1, 1]
+INSERT INTO stock_ledger (tenant_id, item_id, warehouse_id, qty_delta, value_delta, ref_type, ref_id, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)  -- [1, 1, 1, 40.0, 420.0, "PO_RECEIPT", 1, 4, "<time>"]
+UPDATE po_lines SET received_qty=? WHERE po_lines.id = ?  -- [100.0, 1]
+UPDATE stock_balances SET qty=?, value=? WHERE stock_balances.id = ?  -- [100.0, 1050.0, 1]
+SELECT stock_balances.id, stock_balances.tenant_id, stock_balances.item_id, stock_balances.warehouse_id, stock_balances.qty, stock_balances.value FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 2, 1]
+INSERT INTO stock_balances (tenant_id, item_id, warehouse_id, qty, value) VALUES (?, ?, ?, ?, ?)  -- [1, 2, 1, 0.0, 0.0]
+INSERT INTO stock_ledger (tenant_id, item_id, warehouse_id, qty_delta, value_delta, ref_type, ref_id, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)  -- [1, 2, 1, 400.0, 400.0, "PO_RECEIPT", 1, 4, "<time>"]
+UPDATE po_lines SET received_qty=? WHERE po_lines.id = ?  -- [400.0, 2]
+UPDATE stock_balances SET qty=?, value=? WHERE stock_balances.id = ?  -- [400.0, 400.0, 2]
+SELECT accounts.id, accounts.tenant_id, accounts.code, accounts.name, accounts.type FROM accounts WHERE accounts.tenant_id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 4, "purchase_order", 1, "receive", "{\"value\": \"820.00\"}", "<time>"]
+INSERT INTO journal_entries (tenant_id, ref_type, ref_id, memo, created_at) VALUES (?, ?, ?, ?, ?)  -- [1, "PO_RECEIPT", 1, "Goods received PO-00001", "<time>"]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 2, 3, 820.0, 0.0]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 2, 4, 0.0, 820.0]
+UPDATE purchase_orders SET status=? WHERE purchase_orders.id = ?  -- ["received", 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [6]
+SELECT idempotency_keys.id, idempotency_keys.tenant_id, idempotency_keys.scope, idempotency_keys."key", idempotency_keys.user_id, idempotency_keys.request_hash, idempotency_keys.response, idempotency_keys.created_at FROM idempotency_keys WHERE idempotency_keys.tenant_id = ? AND idempotency_keys.scope = ? AND idempotency_keys."key" = ?  -- [1, "po.pay.1", "pay-1"]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [1, 1]
+SELECT coalesce(sum(stock_ledger.value_delta), ?) AS coalesce_1 FROM stock_ledger WHERE stock_ledger.tenant_id = ? AND stock_ledger.ref_type = ? AND stock_ledger.ref_id = ?  -- [0, 1, "PO_RECEIPT", 1]
+SELECT accounts.id, accounts.tenant_id, accounts.code, accounts.name, accounts.type FROM accounts WHERE accounts.tenant_id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 6, "purchase_order", 1, "payment", "{\"amount\": \"500\"}", "<time>"]
+INSERT INTO journal_entries (tenant_id, ref_type, ref_id, memo, created_at) VALUES (?, ?, ?, ?, ?)  -- [1, "SUPPLIER_PAYMENT", 1, "Supplier payment PO-00001", "<time>"]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 3, 1, 0.0, 500.0]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 3, 4, 500.0, 0.0]
+UPDATE purchase_orders SET paid=? WHERE purchase_orders.id = ?  -- [500.0, 1]
+SELECT po_lines.id, po_lines.tenant_id, po_lines.po_id, po_lines.item_id, po_lines.qty, po_lines.unit_price, po_lines.received_qty FROM po_lines WHERE ? = po_lines.tenant_id AND ? = po_lines.po_id  -- [1, 1]
+INSERT INTO idempotency_keys (tenant_id, scope, "key", user_id, request_hash, response, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, "po.pay.1", "pay-1", 6, "680104fb25e0ad89db6c2d0d2ac0cddd065c025988ff9363e31422f094b228f2", "{\"id\": 1, \"number\": \"PO-00001\", \"vendor_id\": 1, \"status\": \"received\", \"total\": \"1450.00\", \"paid\": \"500.00\", \"created_by\": 2, \"approved_by\": 3, \"approved_at\": \"<time>\", \"lines\": [{\"id\": 1, \"item_id\": 1, \"qty\": \"100.0000\", \"unit_price\": \"10.50\", \"received_qty\": \"100.0000\"}, {\"id\": 2, \"item_id\": 2, \"qty\": \"400.0000\", \"unit_price\": \"1.00\", \"received_qty\": \"400.0000\"}]}", "<time>"]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [6]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [1, 1]
+SELECT coalesce(sum(stock_ledger.value_delta), ?) AS coalesce_1 FROM stock_ledger WHERE stock_ledger.tenant_id = ? AND stock_ledger.ref_type = ? AND stock_ledger.ref_id = ?  -- [0, 1, "PO_RECEIPT", 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.id = ?  -- [1]
+SELECT items.id FROM items WHERE items.tenant_id = ? AND items.id IN (?)  -- [1, 1]
+SELECT doc_counters.id, doc_counters.tenant_id, doc_counters.prefix, doc_counters.last FROM doc_counters WHERE doc_counters.tenant_id = ? AND doc_counters.prefix = ?  -- [1, "PO"]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 2, "purchase_order", 2, "create", "{\"total\": \"1.00\"}", "<time>"]
+INSERT INTO po_lines (tenant_id, po_id, item_id, qty, unit_price, received_qty) VALUES (?, ?, ?, ?, ?, ?)  -- [1, 2, 1, 1.0, 1.0, 0.0]
+INSERT INTO purchase_orders (tenant_id, number, vendor_id, status, total, paid, created_by, approved_by, approved_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id  -- [1, "PO-00002", 1, "draft", 1.0, 0.0, 2, null, null, "<time>"]
+UPDATE doc_counters SET last=? WHERE doc_counters.id = ?  -- [2, 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [6]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [2, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [3]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [3]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [2, 1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 3, "purchase_order", 2, "reject", "{\"reason\": \"not needed\"}", "<time>"]
+UPDATE purchase_orders SET status=? WHERE purchase_orders.id = ?  -- ["rejected", 2]
+SELECT po_lines.id, po_lines.tenant_id, po_lines.po_id, po_lines.item_id, po_lines.qty, po_lines.unit_price, po_lines.received_qty FROM po_lines WHERE ? = po_lines.tenant_id AND ? = po_lines.po_id  -- [1, 2]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [3]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [2, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.id = ?  -- [1]
+SELECT items.id FROM items WHERE items.tenant_id = ? AND items.id IN (?)  -- [1, 2]
+SELECT doc_counters.id, doc_counters.tenant_id, doc_counters.prefix, doc_counters.last FROM doc_counters WHERE doc_counters.tenant_id = ? AND doc_counters.prefix = ?  -- [1, "PO"]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 2, "purchase_order", 3, "create", "{\"total\": \"10.00\"}", "<time>"]
+INSERT INTO po_lines (tenant_id, po_id, item_id, qty, unit_price, received_qty) VALUES (?, ?, ?, ?, ?, ?)  -- [1, 3, 2, 5.0, 2.0, 0.0]
+INSERT INTO purchase_orders (tenant_id, number, vendor_id, status, total, paid, created_by, approved_by, approved_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id  -- [1, "PO-00003", 1, "draft", 10.0, 0.0, 2, null, null, "<time>"]
+UPDATE doc_counters SET last=? WHERE doc_counters.id = ?  -- [3, 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [3]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [3, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [3, 1]
+SELECT po_lines.id, po_lines.tenant_id, po_lines.po_id, po_lines.item_id, po_lines.qty, po_lines.unit_price, po_lines.received_qty FROM po_lines WHERE ? = po_lines.tenant_id AND ? = po_lines.po_id  -- [1, 3]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 2, "purchase_order", 3, "cancel", "{\"reason\": \"changed mind\"}", "<time>"]
+UPDATE purchase_orders SET status=? WHERE purchase_orders.id = ?  -- ["cancelled", 3]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.id = ?  -- [1]
+SELECT items.id FROM items WHERE items.tenant_id = ? AND items.id IN (?)  -- [1, 1]
+SELECT doc_counters.id, doc_counters.tenant_id, doc_counters.prefix, doc_counters.last FROM doc_counters WHERE doc_counters.tenant_id = ? AND doc_counters.prefix = ?  -- [1, "PO"]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 2, "purchase_order", 4, "create", "{\"total\": \"200000.00\"}", "<time>"]
+INSERT INTO po_lines (tenant_id, po_id, item_id, qty, unit_price, received_qty) VALUES (?, ?, ?, ?, ?, ?)  -- [1, 4, 1, 20000.0, 10.0, 0.0]
+INSERT INTO purchase_orders (tenant_id, number, vendor_id, status, total, paid, created_by, approved_by, approved_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id  -- [1, "PO-00004", 1, "draft", 200000.0, 0.0, 2, null, null, "<time>"]
+UPDATE doc_counters SET last=? WHERE doc_counters.id = ?  -- [4, 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [3]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [4, 1]
+SELECT partners.id FROM partners WHERE partners.id = ? AND partners.tenant_id = ?  -- [1, 1]
+SELECT tenants.id, tenants.name, tenants.po_approval_threshold, tenants.gst_rate FROM tenants WHERE tenants.id = ?  -- [1]
+SELECT coalesce(sum(purchase_orders.total), ?) AS coalesce_1 FROM purchase_orders WHERE purchase_orders.tenant_id = ? AND purchase_orders.vendor_id = ? AND purchase_orders.approved_at >= ? AND purchase_orders.status != ?  -- [0, 1, 1, "<time>", "cancelled"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.id = ?  -- [3]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.id = ?  -- [1]
+SELECT doc_counters.id, doc_counters.tenant_id, doc_counters.prefix, doc_counters.last FROM doc_counters WHERE doc_counters.tenant_id = ? AND doc_counters.prefix = ?  -- [1, "MO"]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 4, "production_order", 1, "create", "{}", "<time>"]
+INSERT INTO doc_counters (tenant_id, prefix, last) VALUES (?, ?, ?)  -- [1, "MO", 0]
+INSERT INTO production_orders (tenant_id, number, item_id, warehouse_id, qty, status, cost, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)  -- [1, "MO-00001", 3, 1, 5.0, "draft", 0.0, "<time>"]
+UPDATE doc_counters SET last=? WHERE doc_counters.id = ?  -- [1, 2]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.id = ?  -- [1]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.id = ?  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.id = ?  -- [3]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.id = ?  -- [999]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT production_orders.id, production_orders.tenant_id, production_orders.number, production_orders.item_id, production_orders.warehouse_id, production_orders.qty, production_orders.status, production_orders.cost, production_orders.created_at FROM production_orders WHERE production_orders.id = ? AND production_orders.tenant_id = ?  -- [1, 1]
+SELECT boms.id, boms.tenant_id, boms.item_id, boms.output_qty FROM boms WHERE boms.tenant_id = ? AND boms.item_id = ?  -- [1, 3]
+SELECT bom_lines.id, bom_lines.tenant_id, bom_lines.bom_id, bom_lines.component_id, bom_lines.qty FROM bom_lines WHERE ? = bom_lines.tenant_id AND ? = bom_lines.bom_id  -- [1, 1]
+SELECT stock_balances.qty FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 1, 1]
+SELECT stock_balances.qty FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 2, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT production_orders.id, production_orders.tenant_id, production_orders.number, production_orders.item_id, production_orders.warehouse_id, production_orders.qty, production_orders.status, production_orders.cost, production_orders.created_at FROM production_orders WHERE production_orders.id = ? AND production_orders.tenant_id = ?  -- [1, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT production_orders.id, production_orders.tenant_id, production_orders.number, production_orders.item_id, production_orders.warehouse_id, production_orders.qty, production_orders.status, production_orders.cost, production_orders.created_at FROM production_orders WHERE production_orders.id = ? AND production_orders.tenant_id = ?  -- [1, 1]
+SELECT boms.id, boms.tenant_id, boms.item_id, boms.output_qty FROM boms WHERE boms.tenant_id = ? AND boms.item_id = ?  -- [1, 3]
+SELECT bom_lines.id, bom_lines.tenant_id, bom_lines.bom_id, bom_lines.component_id, bom_lines.qty FROM bom_lines WHERE ? = bom_lines.tenant_id AND ? = bom_lines.bom_id  -- [1, 1]
+SELECT stock_balances.qty FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 1, 1]
+SELECT stock_balances.qty FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 2, 1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 4, "production_order", 1, "release", "{}", "<time>"]
+UPDATE production_orders SET status=? WHERE production_orders.id = ?  -- ["released", 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT idempotency_keys.id, idempotency_keys.tenant_id, idempotency_keys.scope, idempotency_keys."key", idempotency_keys.user_id, idempotency_keys.request_hash, idempotency_keys.response, idempotency_keys.created_at FROM idempotency_keys WHERE idempotency_keys.tenant_id = ? AND idempotency_keys.scope = ? AND idempotency_keys."key" = ?  -- [1, "mo.complete.1", "mo-1"]
+SELECT production_orders.id, production_orders.tenant_id, production_orders.number, production_orders.item_id, production_orders.warehouse_id, production_orders.qty, production_orders.status, production_orders.cost, production_orders.created_at FROM production_orders WHERE production_orders.id = ? AND production_orders.tenant_id = ?  -- [1, 1]
+SELECT boms.id, boms.tenant_id, boms.item_id, boms.output_qty FROM boms WHERE boms.tenant_id = ? AND boms.item_id = ?  -- [1, 3]
+SELECT bom_lines.id, bom_lines.tenant_id, bom_lines.bom_id, bom_lines.component_id, bom_lines.qty FROM bom_lines WHERE ? = bom_lines.tenant_id AND ? = bom_lines.bom_id  -- [1, 1]
+SELECT stock_balances.qty FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 1, 1]
+SELECT stock_balances.qty FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 2, 1]
+SELECT stock_balances.id, stock_balances.tenant_id, stock_balances.item_id, stock_balances.warehouse_id, stock_balances.qty, stock_balances.value FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 1, 1]
+INSERT INTO stock_ledger (tenant_id, item_id, warehouse_id, qty_delta, value_delta, ref_type, ref_id, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)  -- [1, 1, 1, -10.0, -105.0, "MO_CONSUME", 1, 4, "<time>"]
+UPDATE stock_balances SET qty=?, value=? WHERE stock_balances.id = ?  -- [90.0, 945.0, 1]
+SELECT stock_balances.id, stock_balances.tenant_id, stock_balances.item_id, stock_balances.warehouse_id, stock_balances.qty, stock_balances.value FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 2, 1]
+INSERT INTO stock_ledger (tenant_id, item_id, warehouse_id, qty_delta, value_delta, ref_type, ref_id, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)  -- [1, 2, 1, -20.0, -20.0, "MO_CONSUME", 1, 4, "<time>"]
+UPDATE stock_balances SET qty=?, value=? WHERE stock_balances.id = ?  -- [380.0, 380.0, 2]
+SELECT stock_balances.id, stock_balances.tenant_id, stock_balances.item_id, stock_balances.warehouse_id, stock_balances.qty, stock_balances.value FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 3, 1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 4, "production_order", 1, "complete", "{\"cost\": \"125.00\"}", "<time>"]
+INSERT INTO idempotency_keys (tenant_id, scope, "key", user_id, request_hash, response, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, "mo.complete.1", "mo-1", 4, "084e1a905b1da8eba135358a0ce5b22f1720c2999516c9b128c9bbe2d06c5cfd", "{\"id\": 1, \"number\": \"MO-00001\", \"item_id\": 3, \"qty\": \"5.0000\", \"status\": \"completed\", \"cost\": \"125.00\"}", "<time>"]
+INSERT INTO stock_balances (tenant_id, item_id, warehouse_id, qty, value) VALUES (?, ?, ?, ?, ?)  -- [1, 3, 1, 0.0, 0.0]
+INSERT INTO stock_ledger (tenant_id, item_id, warehouse_id, qty_delta, value_delta, ref_type, ref_id, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)  -- [1, 3, 1, 5.0, 125.0, "MO_OUTPUT", 1, 4, "<time>"]
+UPDATE production_orders SET status=?, cost=? WHERE production_orders.id = ?  -- ["completed", 125.0, 1]
+UPDATE stock_balances SET qty=?, value=? WHERE stock_balances.id = ?  -- [5.0, 125.0, 3]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT idempotency_keys.id, idempotency_keys.tenant_id, idempotency_keys.scope, idempotency_keys."key", idempotency_keys.user_id, idempotency_keys.request_hash, idempotency_keys.response, idempotency_keys.created_at FROM idempotency_keys WHERE idempotency_keys.tenant_id = ? AND idempotency_keys.scope = ? AND idempotency_keys."key" = ?  -- [1, "mo.complete.1", "mo-1"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT production_orders.id, production_orders.tenant_id, production_orders.number, production_orders.item_id, production_orders.warehouse_id, production_orders.qty, production_orders.status, production_orders.cost, production_orders.created_at FROM production_orders WHERE production_orders.id = ? AND production_orders.tenant_id = ?  -- [1, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.id = ?  -- [3]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.id = ?  -- [1]
+SELECT doc_counters.id, doc_counters.tenant_id, doc_counters.prefix, doc_counters.last FROM doc_counters WHERE doc_counters.tenant_id = ? AND doc_counters.prefix = ?  -- [1, "MO"]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 4, "production_order", 2, "create", "{}", "<time>"]
+INSERT INTO production_orders (tenant_id, number, item_id, warehouse_id, qty, status, cost, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)  -- [1, "MO-00002", 3, 1, 1000.0, "draft", 0.0, "<time>"]
+UPDATE doc_counters SET last=? WHERE doc_counters.id = ?  -- [2, 2]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT production_orders.id, production_orders.tenant_id, production_orders.number, production_orders.item_id, production_orders.warehouse_id, production_orders.qty, production_orders.status, production_orders.cost, production_orders.created_at FROM production_orders WHERE production_orders.id = ? AND production_orders.tenant_id = ?  -- [2, 1]
+SELECT boms.id, boms.tenant_id, boms.item_id, boms.output_qty FROM boms WHERE boms.tenant_id = ? AND boms.item_id = ?  -- [1, 3]
+SELECT bom_lines.id, bom_lines.tenant_id, bom_lines.bom_id, bom_lines.component_id, bom_lines.qty FROM bom_lines WHERE ? = bom_lines.tenant_id AND ? = bom_lines.bom_id  -- [1, 1]
+SELECT stock_balances.qty FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 1, 1]
+SELECT stock_balances.qty FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 2, 1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 4, "production_order", 2, "release", "{}", "<time>"]
+UPDATE production_orders SET status=? WHERE production_orders.id = ?  -- ["released", 2]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [4]
+SELECT production_orders.id, production_orders.tenant_id, production_orders.number, production_orders.item_id, production_orders.warehouse_id, production_orders.qty, production_orders.status, production_orders.cost, production_orders.created_at FROM production_orders WHERE production_orders.id = ? AND production_orders.tenant_id = ?  -- [2, 1]
+SELECT boms.id, boms.tenant_id, boms.item_id, boms.output_qty FROM boms WHERE boms.tenant_id = ? AND boms.item_id = ?  -- [1, 3]
+SELECT bom_lines.id, bom_lines.tenant_id, bom_lines.bom_id, bom_lines.component_id, bom_lines.qty FROM bom_lines WHERE ? = bom_lines.tenant_id AND ? = bom_lines.bom_id  -- [1, 1]
+SELECT stock_balances.qty FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 1, 1]
+SELECT stock_balances.qty FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 2, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [6]
+SELECT production_orders.id, production_orders.tenant_id, production_orders.number, production_orders.item_id, production_orders.warehouse_id, production_orders.qty, production_orders.status, production_orders.cost, production_orders.created_at FROM production_orders WHERE production_orders.tenant_id = ? ORDER BY production_orders.id DESC LIMIT ? OFFSET ?  -- [1, 50, 0]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [6]
+SELECT production_orders.id, production_orders.tenant_id, production_orders.number, production_orders.item_id, production_orders.warehouse_id, production_orders.qty, production_orders.status, production_orders.cost, production_orders.created_at FROM production_orders WHERE production_orders.tenant_id = ? AND production_orders.status = ? ORDER BY production_orders.id DESC LIMIT ? OFFSET ?  -- [1, "completed", 50, 0]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [6]
+SELECT production_orders.id, production_orders.tenant_id, production_orders.number, production_orders.item_id, production_orders.warehouse_id, production_orders.qty, production_orders.status, production_orders.cost, production_orders.created_at FROM production_orders WHERE production_orders.id = ? AND production_orders.tenant_id = ?  -- [1, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [6]
+SELECT production_orders.id, production_orders.tenant_id, production_orders.number, production_orders.item_id, production_orders.warehouse_id, production_orders.qty, production_orders.status, production_orders.cost, production_orders.created_at FROM production_orders WHERE production_orders.id = ? AND production_orders.tenant_id = ?  -- [999, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [6]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT idempotency_keys.id, idempotency_keys.tenant_id, idempotency_keys.scope, idempotency_keys."key", idempotency_keys.user_id, idempotency_keys.request_hash, idempotency_keys.response, idempotency_keys.created_at FROM idempotency_keys WHERE idempotency_keys.tenant_id = ? AND idempotency_keys.scope = ? AND idempotency_keys."key" = ?  -- [1, "so.create", "so-1"]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.id = ?  -- [2]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.id = ?  -- [1]
+SELECT items.id FROM items WHERE items.tenant_id = ? AND items.id IN (?)  -- [1, 3]
+SELECT doc_counters.id, doc_counters.tenant_id, doc_counters.prefix, doc_counters.last FROM doc_counters WHERE doc_counters.tenant_id = ? AND doc_counters.prefix = ?  -- [1, "SO"]
+INSERT INTO doc_counters (tenant_id, prefix, last) VALUES (?, ?, ?)  -- [1, "SO", 0]
+UPDATE doc_counters SET last=? WHERE doc_counters.id = ?  -- [1, 3]
+SELECT tenants.id, tenants.name, tenants.po_approval_threshold, tenants.gst_rate FROM tenants WHERE tenants.id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 5, "sales_order", 1, "create", "{\"net\": \"999.99\"}", "<time>"]
+INSERT INTO idempotency_keys (tenant_id, scope, "key", user_id, request_hash, response, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, "so.create", "so-1", 5, "00acca95b6da732cbc244468474c135d80aa7c510e2fc0703ece09bb53e56b89", "{\"id\": 1, \"number\": \"SO-00001\", \"customer_id\": 2, \"status\": \"draft\", \"net_total\": \"999.99\", \"tax_total\": \"180.00\", \"paid\": \"0\", \"lines\": [{\"item_id\": 3, \"qty\": \"3\", \"unit_price\": \"333.33\"}]}", "<time>"]
+INSERT INTO sales_orders (tenant_id, number, customer_id, warehouse_id, status, net_total, tax_total, paid, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)  -- [1, "SO-00001", 2, 1, "draft", 999.99, 180.0, 0.0, "<time>"]
+INSERT INTO so_lines (tenant_id, so_id, item_id, qty, unit_price) VALUES (?, ?, ?, ?, ?)  -- [1, 1, 3, 3.0, 333.33]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT idempotency_keys.id, idempotency_keys.tenant_id, idempotency_keys.scope, idempotency_keys."key", idempotency_keys.user_id, idempotency_keys.request_hash, idempotency_keys.response, idempotency_keys.created_at FROM idempotency_keys WHERE idempotency_keys.tenant_id = ? AND idempotency_keys.scope = ? AND idempotency_keys."key" = ?  -- [1, "so.create", "so-1"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.id = ?  -- [1]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.id = ?  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.id = ?  -- [2]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.id = ?  -- [999]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.id = ?  -- [2]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.id = ?  -- [1]
+SELECT items.id FROM items WHERE items.tenant_id = ? AND items.id IN (?)  -- [1, 3]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT sales_orders.id, sales_orders.tenant_id, sales_orders.number, sales_orders.customer_id, sales_orders.warehouse_id, sales_orders.status, sales_orders.net_total, sales_orders.tax_total, sales_orders.paid, sales_orders.created_at FROM sales_orders WHERE sales_orders.id = ? AND sales_orders.tenant_id = ?  -- [1, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT sales_orders.id, sales_orders.tenant_id, sales_orders.number, sales_orders.customer_id, sales_orders.warehouse_id, sales_orders.status, sales_orders.net_total, sales_orders.tax_total, sales_orders.paid, sales_orders.created_at FROM sales_orders WHERE sales_orders.id = ? AND sales_orders.tenant_id = ?  -- [1, 1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 5, "sales_order", 1, "confirm", "{}", "<time>"]
+UPDATE sales_orders SET status=? WHERE sales_orders.id = ?  -- ["confirmed", 1]
+-- COMMIT
+SELECT so_lines.id, so_lines.tenant_id, so_lines.so_id, so_lines.item_id, so_lines.qty, so_lines.unit_price FROM so_lines WHERE ? = so_lines.tenant_id AND ? = so_lines.so_id  -- [1, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT idempotency_keys.id, idempotency_keys.tenant_id, idempotency_keys.scope, idempotency_keys."key", idempotency_keys.user_id, idempotency_keys.request_hash, idempotency_keys.response, idempotency_keys.created_at FROM idempotency_keys WHERE idempotency_keys.tenant_id = ? AND idempotency_keys.scope = ? AND idempotency_keys."key" = ?  -- [1, "so.ship.1", "ship-1"]
+SELECT sales_orders.id, sales_orders.tenant_id, sales_orders.number, sales_orders.customer_id, sales_orders.warehouse_id, sales_orders.status, sales_orders.net_total, sales_orders.tax_total, sales_orders.paid, sales_orders.created_at FROM sales_orders WHERE sales_orders.id = ? AND sales_orders.tenant_id = ?  -- [1, 1]
+UPDATE sales_orders SET status=? WHERE sales_orders.id = ?  -- ["shipped", 1]
+SELECT so_lines.id, so_lines.tenant_id, so_lines.so_id, so_lines.item_id, so_lines.qty, so_lines.unit_price FROM so_lines WHERE ? = so_lines.tenant_id AND ? = so_lines.so_id  -- [1, 1]
+SELECT stock_balances.id, stock_balances.tenant_id, stock_balances.item_id, stock_balances.warehouse_id, stock_balances.qty, stock_balances.value FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 3, 1]
+INSERT INTO stock_ledger (tenant_id, item_id, warehouse_id, qty_delta, value_delta, ref_type, ref_id, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)  -- [1, 3, 1, -3.0, -75.0, "SO_SHIP", 1, 5, "<time>"]
+UPDATE stock_balances SET qty=?, value=? WHERE stock_balances.id = ?  -- [2.0, 50.0, 3]
+SELECT accounts.id, accounts.tenant_id, accounts.code, accounts.name, accounts.type FROM accounts WHERE accounts.tenant_id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 5, "sales_order", 1, "ship", "{\"cogs\": \"75.00\"}", "<time>"]
+INSERT INTO idempotency_keys (tenant_id, scope, "key", user_id, request_hash, response, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, "so.ship.1", "ship-1", 5, "8463b437bfbb06008c376b064fc83408536ca0ed49a15ad76f4e94a6b9258235", "{\"id\": 1, \"number\": \"SO-00001\", \"customer_id\": 2, \"status\": \"shipped\", \"net_total\": \"999.99\", \"tax_total\": \"180.00\", \"paid\": \"0.00\", \"lines\": [{\"item_id\": 3, \"qty\": \"3.0000\", \"unit_price\": \"333.33\"}]}", "<time>"]
+INSERT INTO journal_entries (tenant_id, ref_type, ref_id, memo, created_at) VALUES (?, ?, ?, ?, ?)  -- [1, "SO_SHIP", 1, "Shipped SO-00001", "<time>"]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 4, 3, 0.0, 75.0]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 4, 7, 75.0, 0.0]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT sales_orders.id, sales_orders.tenant_id, sales_orders.number, sales_orders.customer_id, sales_orders.warehouse_id, sales_orders.status, sales_orders.net_total, sales_orders.tax_total, sales_orders.paid, sales_orders.created_at FROM sales_orders WHERE sales_orders.id = ? AND sales_orders.tenant_id = ?  -- [1, 1]
+UPDATE sales_orders SET status=? WHERE sales_orders.id = ?  -- ["invoiced", 1]
+SELECT accounts.id, accounts.tenant_id, accounts.code, accounts.name, accounts.type FROM accounts WHERE accounts.tenant_id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 5, "sales_order", 1, "invoice", "{\"gross\": \"1179.99\"}", "<time>"]
+INSERT INTO journal_entries (tenant_id, ref_type, ref_id, memo, created_at) VALUES (?, ?, ?, ?, ?)  -- [1, "INVOICE", 1, "Invoice SO-00001", "<time>"]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 5, 2, 1179.99, 0.0]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 5, 5, 0.0, 180.0]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 5, 6, 0.0, 999.99]
+SELECT so_lines.id, so_lines.tenant_id, so_lines.so_id, so_lines.item_id, so_lines.qty, so_lines.unit_price FROM so_lines WHERE ? = so_lines.tenant_id AND ? = so_lines.so_id  -- [1, 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [6]
+SELECT sales_orders.id, sales_orders.tenant_id, sales_orders.number, sales_orders.customer_id, sales_orders.warehouse_id, sales_orders.status, sales_orders.net_total, sales_orders.tax_total, sales_orders.paid, sales_orders.created_at FROM sales_orders WHERE sales_orders.id = ? AND sales_orders.tenant_id = ?  -- [1, 1]
+SELECT accounts.id, accounts.tenant_id, accounts.code, accounts.name, accounts.type FROM accounts WHERE accounts.tenant_id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 6, "sales_order", 1, "payment", "{\"amount\": \"100\"}", "<time>"]
+INSERT INTO journal_entries (tenant_id, ref_type, ref_id, memo, created_at) VALUES (?, ?, ?, ?, ?)  -- [1, "PAYMENT", 1, "Payment SO-00001", "<time>"]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 6, 1, 100.0, 0.0]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 6, 2, 0.0, 100.0]
+UPDATE sales_orders SET paid=? WHERE sales_orders.id = ?  -- [100.0, 1]
+SELECT so_lines.id, so_lines.tenant_id, so_lines.so_id, so_lines.item_id, so_lines.qty, so_lines.unit_price FROM so_lines WHERE ? = so_lines.tenant_id AND ? = so_lines.so_id  -- [1, 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [6]
+SELECT sales_orders.id, sales_orders.tenant_id, sales_orders.number, sales_orders.customer_id, sales_orders.warehouse_id, sales_orders.status, sales_orders.net_total, sales_orders.tax_total, sales_orders.paid, sales_orders.created_at FROM sales_orders WHERE sales_orders.id = ? AND sales_orders.tenant_id = ?  -- [1, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [6]
+SELECT sales_orders.id, sales_orders.tenant_id, sales_orders.number, sales_orders.customer_id, sales_orders.warehouse_id, sales_orders.status, sales_orders.net_total, sales_orders.tax_total, sales_orders.paid, sales_orders.created_at FROM sales_orders WHERE sales_orders.id = ? AND sales_orders.tenant_id = ?  -- [1, 1]
+SELECT accounts.id, accounts.tenant_id, accounts.code, accounts.name, accounts.type FROM accounts WHERE accounts.tenant_id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 6, "sales_order", 1, "payment", "{\"amount\": \"1079.99\"}", "<time>"]
+INSERT INTO journal_entries (tenant_id, ref_type, ref_id, memo, created_at) VALUES (?, ?, ?, ?, ?)  -- [1, "PAYMENT", 1, "Payment SO-00001", "<time>"]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 7, 1, 1079.99, 0.0]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [1, 7, 2, 0.0, 1079.99]
+UPDATE sales_orders SET status=?, paid=? WHERE sales_orders.id = ?  -- ["paid", 1179.99, 1]
+SELECT so_lines.id, so_lines.tenant_id, so_lines.so_id, so_lines.item_id, so_lines.qty, so_lines.unit_price FROM so_lines WHERE ? = so_lines.tenant_id AND ? = so_lines.so_id  -- [1, 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.id = ?  -- [2]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.id = ?  -- [1]
+SELECT items.id FROM items WHERE items.tenant_id = ? AND items.id IN (?)  -- [1, 3]
+SELECT doc_counters.id, doc_counters.tenant_id, doc_counters.prefix, doc_counters.last FROM doc_counters WHERE doc_counters.tenant_id = ? AND doc_counters.prefix = ?  -- [1, "SO"]
+UPDATE doc_counters SET last=? WHERE doc_counters.id = ?  -- [2, 3]
+SELECT tenants.id, tenants.name, tenants.po_approval_threshold, tenants.gst_rate FROM tenants WHERE tenants.id = ?  -- [1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 5, "sales_order", 2, "create", "{\"net\": \"50.00\"}", "<time>"]
+INSERT INTO sales_orders (tenant_id, number, customer_id, warehouse_id, status, net_total, tax_total, paid, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)  -- [1, "SO-00002", 2, 1, "draft", 50.0, 9.0, 0.0, "<time>"]
+INSERT INTO so_lines (tenant_id, so_id, item_id, qty, unit_price) VALUES (?, ?, ?, ?, ?)  -- [1, 2, 3, 50.0, 1.0]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT sales_orders.id, sales_orders.tenant_id, sales_orders.number, sales_orders.customer_id, sales_orders.warehouse_id, sales_orders.status, sales_orders.net_total, sales_orders.tax_total, sales_orders.paid, sales_orders.created_at FROM sales_orders WHERE sales_orders.id = ? AND sales_orders.tenant_id = ?  -- [2, 1]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 5, "sales_order", 2, "confirm", "{}", "<time>"]
+UPDATE sales_orders SET status=? WHERE sales_orders.id = ?  -- ["confirmed", 2]
+-- COMMIT
+SELECT so_lines.id, so_lines.tenant_id, so_lines.so_id, so_lines.item_id, so_lines.qty, so_lines.unit_price FROM so_lines WHERE ? = so_lines.tenant_id AND ? = so_lines.so_id  -- [1, 2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT sales_orders.id, sales_orders.tenant_id, sales_orders.number, sales_orders.customer_id, sales_orders.warehouse_id, sales_orders.status, sales_orders.net_total, sales_orders.tax_total, sales_orders.paid, sales_orders.created_at FROM sales_orders WHERE sales_orders.id = ? AND sales_orders.tenant_id = ?  -- [2, 1]
+UPDATE sales_orders SET status=? WHERE sales_orders.id = ?  -- ["shipped", 2]
+SELECT so_lines.id, so_lines.tenant_id, so_lines.so_id, so_lines.item_id, so_lines.qty, so_lines.unit_price FROM so_lines WHERE ? = so_lines.tenant_id AND ? = so_lines.so_id  -- [1, 2]
+SELECT stock_balances.id, stock_balances.tenant_id, stock_balances.item_id, stock_balances.warehouse_id, stock_balances.qty, stock_balances.value FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [1, 3, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT sales_orders.id, sales_orders.tenant_id, sales_orders.number, sales_orders.customer_id, sales_orders.warehouse_id, sales_orders.status, sales_orders.net_total, sales_orders.tax_total, sales_orders.paid, sales_orders.created_at FROM sales_orders WHERE sales_orders.tenant_id = ? ORDER BY sales_orders.id DESC LIMIT ? OFFSET ?  -- [1, 50, 0]
+SELECT sales_orders_1.id, so_lines.id, so_lines.tenant_id, so_lines.so_id, so_lines.item_id, so_lines.qty, so_lines.unit_price FROM sales_orders AS sales_orders_1 JOIN so_lines ON sales_orders_1.tenant_id = so_lines.tenant_id AND sales_orders_1.id = so_lines.so_id WHERE sales_orders_1.id IN (?, ?)  -- [2, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT sales_orders.id, sales_orders.tenant_id, sales_orders.number, sales_orders.customer_id, sales_orders.warehouse_id, sales_orders.status, sales_orders.net_total, sales_orders.tax_total, sales_orders.paid, sales_orders.created_at FROM sales_orders WHERE sales_orders.tenant_id = ? AND sales_orders.status = ? AND sales_orders.customer_id = ? ORDER BY sales_orders.id DESC LIMIT ? OFFSET ?  -- [1, "paid", 2, 50, 0]
+SELECT sales_orders_1.id, so_lines.id, so_lines.tenant_id, so_lines.so_id, so_lines.item_id, so_lines.qty, so_lines.unit_price FROM sales_orders AS sales_orders_1 JOIN so_lines ON sales_orders_1.tenant_id = so_lines.tenant_id AND sales_orders_1.id = so_lines.so_id WHERE sales_orders_1.id IN (?)  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT sales_orders.id, sales_orders.tenant_id, sales_orders.number, sales_orders.customer_id, sales_orders.warehouse_id, sales_orders.status, sales_orders.net_total, sales_orders.tax_total, sales_orders.paid, sales_orders.created_at FROM sales_orders WHERE sales_orders.id = ? AND sales_orders.tenant_id = ?  -- [1, 1]
+SELECT sales_orders_1.id, so_lines.id, so_lines.tenant_id, so_lines.so_id, so_lines.item_id, so_lines.qty, so_lines.unit_price FROM sales_orders AS sales_orders_1 JOIN so_lines ON sales_orders_1.tenant_id = so_lines.tenant_id AND sales_orders_1.id = so_lines.so_id WHERE sales_orders_1.id IN (?)  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+SELECT sales_orders.id, sales_orders.tenant_id, sales_orders.number, sales_orders.customer_id, sales_orders.warehouse_id, sales_orders.status, sales_orders.net_total, sales_orders.tax_total, sales_orders.paid, sales_orders.created_at FROM sales_orders WHERE sales_orders.id = ? AND sales_orders.tenant_id = ?  -- [999, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT items.id, items.sku, items.name, items.reorder_level, coalesce(sum(stock_balances.qty), ?) AS coalesce_1, coalesce(sum(stock_balances.value), ?) AS coalesce_3 FROM items LEFT OUTER JOIN stock_balances ON stock_balances.item_id = items.id AND stock_balances.tenant_id = items.tenant_id WHERE items.tenant_id = ? GROUP BY items.id ORDER BY items.sku  -- [0, 0, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT items.id, items.sku, items.name, items.reorder_level, coalesce(sum(stock_balances.qty), ?) AS coalesce_1, coalesce(sum(stock_balances.value), ?) AS coalesce_3 FROM items LEFT OUTER JOIN stock_balances ON stock_balances.item_id = items.id AND stock_balances.tenant_id = items.tenant_id WHERE items.tenant_id = ? GROUP BY items.id ORDER BY items.sku  -- [0, 0, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT accounts.code, accounts.name, accounts.type, coalesce(sum(journal_lines.debit), ?) AS coalesce_1, coalesce(sum(journal_lines.credit), ?) AS coalesce_3 FROM accounts LEFT OUTER JOIN journal_lines ON journal_lines.account_id = accounts.id WHERE accounts.tenant_id = ? GROUP BY accounts.id ORDER BY accounts.code  -- [0, 0, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT accounts.code, accounts.name, accounts.type, coalesce(sum(journal_lines.debit), ?) AS coalesce_1, coalesce(sum(journal_lines.credit), ?) AS coalesce_3 FROM accounts LEFT OUTER JOIN journal_lines ON journal_lines.account_id = accounts.id WHERE accounts.tenant_id = ? GROUP BY accounts.id ORDER BY accounts.code  -- [0, 0, 1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT stock_ledger.item_id, stock_ledger.warehouse_id, sum(stock_ledger.qty_delta) AS sum_1, sum(stock_ledger.value_delta) AS sum_2 FROM stock_ledger WHERE stock_ledger.tenant_id = ? GROUP BY stock_ledger.item_id, stock_ledger.warehouse_id  -- [1]
+SELECT stock_balances.id, stock_balances.tenant_id, stock_balances.item_id, stock_balances.warehouse_id, stock_balances.qty, stock_balances.value FROM stock_balances WHERE stock_balances.tenant_id = ?  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT audit_log.id, audit_log.tenant_id, audit_log.user_id, audit_log.entity, audit_log.entity_id, audit_log.action, audit_log.detail, audit_log.created_at FROM audit_log WHERE audit_log.tenant_id = ? ORDER BY audit_log.id DESC LIMIT ? OFFSET ?  -- [1, 200, 0]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [6]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["admin@bravo.com"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id  -- [2, "1000", "Cash", "asset"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id  -- [2, "1100", "Accounts Receivable", "asset"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id  -- [2, "1200", "Inventory", "asset"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id  -- [2, "2000", "Accounts Payable", "liability"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id  -- [2, "2100", "GST Payable", "liability"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id  -- [2, "4000", "Sales", "income"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id  -- [2, "5000", "Cost of Goods Sold", "expense"]
+INSERT INTO tenants (name, po_approval_threshold, gst_rate) VALUES (?, ?, ?)  -- ["Bravo", 100000.0, 18.0]
+INSERT INTO users (tenant_id, email, password_hash, role, active) VALUES (?, ?, ?, ?, ?)  -- [2, "admin@bravo.com", "<bcrypt>", "admin", 1]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["admin@bravo.com"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.tenant_id = ? ORDER BY items.sku  -- [2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT purchase_orders.id, purchase_orders.tenant_id, purchase_orders.number, purchase_orders.vendor_id, purchase_orders.status, purchase_orders.total, purchase_orders.paid, purchase_orders.created_by, purchase_orders.approved_by, purchase_orders.approved_at, purchase_orders.created_at FROM purchase_orders WHERE purchase_orders.id = ? AND purchase_orders.tenant_id = ?  -- [1, 2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.id = ?  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT sales_orders.id, sales_orders.tenant_id, sales_orders.number, sales_orders.customer_id, sales_orders.warehouse_id, sales_orders.status, sales_orders.net_total, sales_orders.tax_total, sales_orders.paid, sales_orders.created_at FROM sales_orders WHERE sales_orders.id = ? AND sales_orders.tenant_id = ?  -- [1, 2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT items.id, items.sku, items.name, items.reorder_level, coalesce(sum(stock_balances.qty), ?) AS coalesce_1, coalesce(sum(stock_balances.value), ?) AS coalesce_3 FROM items LEFT OUTER JOIN stock_balances ON stock_balances.item_id = items.id AND stock_balances.tenant_id = items.tenant_id WHERE items.tenant_id = ? GROUP BY items.id ORDER BY items.sku  -- [0, 0, 2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.tenant_id = ?  -- [2]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.tenant_id = ?  -- [2]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.tenant_id = ?  -- [2]
+SELECT boms.id, boms.tenant_id, boms.item_id, boms.output_qty FROM boms WHERE boms.tenant_id = ?  -- [2]
+SELECT stock_ledger.item_id, stock_ledger.warehouse_id, sum(stock_ledger.qty_delta) AS sum_1 FROM stock_ledger WHERE stock_ledger.tenant_id = ? AND stock_ledger.ref_type = ? GROUP BY stock_ledger.item_id, stock_ledger.warehouse_id  -- [2, "OPENING"]
+SELECT DISTINCT stock_ledger.item_id, stock_ledger.warehouse_id FROM stock_ledger WHERE stock_ledger.tenant_id = ? AND stock_ledger.ref_type != ?  -- [2, "OPENING"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.tenant_id = ?  -- [2]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.tenant_id = ?  -- [2]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.tenant_id = ?  -- [2]
+SELECT boms.id, boms.tenant_id, boms.item_id, boms.output_qty FROM boms WHERE boms.tenant_id = ?  -- [2]
+SELECT stock_ledger.item_id, stock_ledger.warehouse_id, sum(stock_ledger.qty_delta) AS sum_1 FROM stock_ledger WHERE stock_ledger.tenant_id = ? AND stock_ledger.ref_type = ? GROUP BY stock_ledger.item_id, stock_ledger.warehouse_id  -- [2, "OPENING"]
+SELECT DISTINCT stock_ledger.item_id, stock_ledger.warehouse_id FROM stock_ledger WHERE stock_ledger.tenant_id = ? AND stock_ledger.ref_type != ?  -- [2, "OPENING"]
+INSERT INTO bom_lines (tenant_id, bom_id, component_id, qty) VALUES (?, ?, ?, ?) RETURNING id  -- [2, 2, 4, 2.0]
+INSERT INTO bom_lines (tenant_id, bom_id, component_id, qty) VALUES (?, ?, ?, ?) RETURNING id  -- [2, 2, 5, 0.5]
+INSERT INTO boms (tenant_id, item_id, output_qty) VALUES (?, ?, ?)  -- [2, 6, 10.0]
+INSERT INTO items (tenant_id, sku, name, kind, uom, reorder_level, sale_price) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id  -- [2, "OIL", "Oil", "raw", "l", 0.0, 0.0]
+INSERT INTO items (tenant_id, sku, name, kind, uom, reorder_level, sale_price) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id  -- [2, "RICE", "Rice", "raw", "kg", 50.0, 0.0]
+INSERT INTO items (tenant_id, sku, name, kind, uom, reorder_level, sale_price) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id  -- [2, "SNACK", "Snack", "finished", "pcs", 0.0, 20.5]
+INSERT INTO partners (tenant_id, kind, name, gstin) VALUES (?, ?, ?, ?) RETURNING id  -- [2, "customer", "Shop Co", "19ABCDE1234F1Z5"]
+INSERT INTO partners (tenant_id, kind, name, gstin) VALUES (?, ?, ?, ?) RETURNING id  -- [2, "vendor", "Farm Co", null]
+INSERT INTO warehouses (tenant_id, code, name) VALUES (?, ?, ?)  -- [2, "W1", "Godown"]
+SELECT stock_balances.id, stock_balances.tenant_id, stock_balances.item_id, stock_balances.warehouse_id, stock_balances.qty, stock_balances.value FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [2, 4, 2]
+INSERT INTO stock_balances (tenant_id, item_id, warehouse_id, qty, value) VALUES (?, ?, ?, ?, ?)  -- [2, 4, 2, 0.0, 0.0]
+INSERT INTO stock_ledger (tenant_id, item_id, warehouse_id, qty_delta, value_delta, ref_type, ref_id, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)  -- [2, 4, 2, 100.0, 4000.0, "OPENING", 4, 7, "<time>"]
+UPDATE stock_balances SET qty=?, value=? WHERE stock_balances.id = ?  -- [100.0, 4000.0, 4]
+SELECT stock_balances.id, stock_balances.tenant_id, stock_balances.item_id, stock_balances.warehouse_id, stock_balances.qty, stock_balances.value FROM stock_balances WHERE stock_balances.tenant_id = ? AND stock_balances.item_id = ? AND stock_balances.warehouse_id = ?  -- [2, 5, 2]
+INSERT INTO stock_balances (tenant_id, item_id, warehouse_id, qty, value) VALUES (?, ?, ?, ?, ?)  -- [2, 5, 2, 0.0, 0.0]
+INSERT INTO stock_ledger (tenant_id, item_id, warehouse_id, qty_delta, value_delta, ref_type, ref_id, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)  -- [2, 5, 2, 20.0, 2402.5, "OPENING", 5, 7, "<time>"]
+UPDATE stock_balances SET qty=?, value=? WHERE stock_balances.id = ?  -- [20.0, 2402.5, 5]
+SELECT accounts.id FROM accounts WHERE accounts.tenant_id = ? AND accounts.code = ?  -- [2, "3000"]
+INSERT INTO accounts (tenant_id, code, name, type) VALUES (?, ?, ?, ?)  -- [2, "3000", "Opening Balance Equity", "equity"]
+SELECT accounts.id, accounts.tenant_id, accounts.code, accounts.name, accounts.type FROM accounts WHERE accounts.tenant_id = ?  -- [2]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [2, 7, "import", 0, "commit", "{\"Items\": 3, \"Partners\": 2, \"Warehouses\": 1, \"BOMs\": 1, \"OpeningStock\": 2}", "<time>"]
+INSERT INTO journal_entries (tenant_id, ref_type, ref_id, memo, created_at) VALUES (?, ?, ?, ?, ?)  -- [2, "OPENING", 0, "Opening stock", "<time>"]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [2, 8, 10, 6402.5, 0.0]
+INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (?, ?, ?, ?, ?) RETURNING id  -- [2, 8, 15, 0.0, 6402.5]
+SELECT coalesce(sum(stock_balances.value), ?) AS coalesce_1 FROM stock_balances WHERE stock_balances.tenant_id = ?  -- [0, 2]
+SELECT accounts.code, accounts.name, accounts.type, coalesce(sum(journal_lines.debit), ?) AS coalesce_1, coalesce(sum(journal_lines.credit), ?) AS coalesce_3 FROM accounts LEFT OUTER JOIN journal_lines ON journal_lines.account_id = accounts.id WHERE accounts.tenant_id = ? GROUP BY accounts.id ORDER BY accounts.code  -- [0, 0, 2]
+SELECT warehouses.code, count(stock_balances.id) AS count_1, coalesce(sum(stock_balances.qty), ?) AS coalesce_1, coalesce(sum(stock_balances.value), ?) AS coalesce_3 FROM warehouses JOIN stock_balances ON stock_balances.warehouse_id = warehouses.id WHERE warehouses.tenant_id = ? GROUP BY warehouses.code ORDER BY warehouses.code  -- [0, 0, 2]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.tenant_id = ?  -- [2]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.tenant_id = ?  -- [2]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.tenant_id = ?  -- [2]
+SELECT boms.id, boms.tenant_id, boms.item_id, boms.output_qty FROM boms WHERE boms.tenant_id = ?  -- [2]
+SELECT stock_ledger.item_id, stock_ledger.warehouse_id, sum(stock_ledger.qty_delta) AS sum_1 FROM stock_ledger WHERE stock_ledger.tenant_id = ? AND stock_ledger.ref_type = ? GROUP BY stock_ledger.item_id, stock_ledger.warehouse_id  -- [2, "OPENING"]
+SELECT DISTINCT stock_ledger.item_id, stock_ledger.warehouse_id FROM stock_ledger WHERE stock_ledger.tenant_id = ? AND stock_ledger.ref_type != ?  -- [2, "OPENING"]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [2, 7, "import", 0, "commit", "{\"Items\": 0, \"Partners\": 0, \"Warehouses\": 0, \"BOMs\": 0, \"OpeningStock\": 0}", "<time>"]
+SELECT coalesce(sum(stock_balances.value), ?) AS coalesce_1 FROM stock_balances WHERE stock_balances.tenant_id = ?  -- [0, 2]
+SELECT accounts.code, accounts.name, accounts.type, coalesce(sum(journal_lines.debit), ?) AS coalesce_1, coalesce(sum(journal_lines.credit), ?) AS coalesce_3 FROM accounts LEFT OUTER JOIN journal_lines ON journal_lines.account_id = accounts.id WHERE accounts.tenant_id = ? GROUP BY accounts.id ORDER BY accounts.code  -- [0, 0, 2]
+SELECT warehouses.code, count(stock_balances.id) AS count_1, coalesce(sum(stock_balances.qty), ?) AS coalesce_1, coalesce(sum(stock_balances.value), ?) AS coalesce_3 FROM warehouses JOIN stock_balances ON stock_balances.warehouse_id = warehouses.id WHERE warehouses.tenant_id = ? GROUP BY warehouses.code ORDER BY warehouses.code  -- [0, 0, 2]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.tenant_id = ?  -- [2]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.tenant_id = ?  -- [2]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.tenant_id = ?  -- [2]
+SELECT boms.id, boms.tenant_id, boms.item_id, boms.output_qty FROM boms WHERE boms.tenant_id = ?  -- [2]
+SELECT stock_ledger.item_id, stock_ledger.warehouse_id, sum(stock_ledger.qty_delta) AS sum_1 FROM stock_ledger WHERE stock_ledger.tenant_id = ? AND stock_ledger.ref_type = ? GROUP BY stock_ledger.item_id, stock_ledger.warehouse_id  -- [2, "OPENING"]
+SELECT DISTINCT stock_ledger.item_id, stock_ledger.warehouse_id FROM stock_ledger WHERE stock_ledger.tenant_id = ? AND stock_ledger.ref_type != ?  -- [2, "OPENING"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [5]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT items.id, items.tenant_id, items.sku, items.name, items.kind, items.uom, items.reorder_level, items.sale_price FROM items WHERE items.tenant_id = ? ORDER BY items.sku  -- [2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT partners.id, partners.tenant_id, partners.kind, partners.name, partners.gstin FROM partners WHERE partners.tenant_id = ? ORDER BY partners.name  -- [2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT warehouses.id, warehouses.tenant_id, warehouses.code, warehouses.name FROM warehouses WHERE warehouses.tenant_id = ? ORDER BY warehouses.code  -- [2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT items.id, items.sku, items.name, items.reorder_level, coalesce(sum(stock_balances.qty), ?) AS coalesce_1, coalesce(sum(stock_balances.value), ?) AS coalesce_3 FROM items LEFT OUTER JOIN stock_balances ON stock_balances.item_id = items.id AND stock_balances.tenant_id = items.tenant_id WHERE items.tenant_id = ? GROUP BY items.id ORDER BY items.sku  -- [0, 0, 2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT accounts.code, accounts.name, accounts.type, coalesce(sum(journal_lines.debit), ?) AS coalesce_1, coalesce(sum(journal_lines.credit), ?) AS coalesce_3 FROM accounts LEFT OUTER JOIN journal_lines ON journal_lines.account_id = accounts.id WHERE accounts.tenant_id = ? GROUP BY accounts.id ORDER BY accounts.code  -- [0, 0, 2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [7]
+SELECT stock_ledger.item_id, stock_ledger.warehouse_id, sum(stock_ledger.qty_delta) AS sum_1, sum(stock_ledger.value_delta) AS sum_2 FROM stock_ledger WHERE stock_ledger.tenant_id = ? GROUP BY stock_ledger.item_id, stock_ledger.warehouse_id  -- [2]
+SELECT stock_balances.id, stock_balances.tenant_id, stock_balances.item_id, stock_balances.warehouse_id, stock_balances.qty, stock_balances.value FROM stock_balances WHERE stock_balances.tenant_id = ?  -- [2]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT tenants.id, tenants.name, tenants.po_approval_threshold, tenants.gst_rate FROM tenants WHERE tenants.id = ?  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [999]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [3]
+INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)  -- [1, 1, "user", 3, "deactivate", "{}", "<time>"]
+UPDATE users SET active=? WHERE users.id = ?  -- [0, 3]
+-- COMMIT
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [3]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.email = ?  -- ["p2@acme.com"]
+-- ROLLBACK
+SELECT users.id, users.tenant_id, users.email, users.password_hash, users.role, users.active FROM users WHERE users.id = ?  -- [1]
+SELECT audit_log.id, audit_log.tenant_id, audit_log.user_id, audit_log.entity, audit_log.entity_id, audit_log.action, audit_log.detail, audit_log.created_at FROM audit_log WHERE audit_log.tenant_id = ? ORDER BY audit_log.id DESC LIMIT ? OFFSET ?  -- [1, 50, 0]
+-- ROLLBACK

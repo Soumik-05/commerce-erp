@@ -1,0 +1,43 @@
+GET /health | perm=(public) | idempotency-key=no | op=health_health_get | tags= | status=None
+GET /imports/template | perm=import.write | idempotency-key=no | op=template_imports_template_get | tags=import | status=None
+GET /items | perm=master.read | idempotency-key=no | op=list_items_items_get | tags=master data | status=None
+GET /me | perm=(logged in) | idempotency-key=no | op=me_me_get | tags=auth | status=None
+GET /partners | perm=master.read | idempotency-key=no | op=list_partners_partners_get | tags=master data | status=None
+GET /production-orders | perm=production.read | idempotency-key=no | op=list_mos_production_orders_get | tags=operations | status=None
+GET /production-orders/{order_id} | perm=production.read | idempotency-key=no | op=get_mo_production_orders__order_id__get | tags=operations | status=None
+GET /production-orders/{order_id}/requirements | perm=production.write | idempotency-key=no | op=mo_requirements_production_orders__order_id__requirements_get | tags=operations | status=None
+GET /purchase-orders | perm=purchase.read | idempotency-key=no | op=list_pos_purchase_orders_get | tags=operations | status=None
+GET /purchase-orders/{po_id} | perm=purchase.read | idempotency-key=no | op=get_po_purchase_orders__po_id__get | tags=operations | status=None
+GET /reports/audit | perm=users.write | idempotency-key=no | op=audit_log_reports_audit_get | tags=reports | status=None
+GET /reports/profit-and-loss | perm=reports.read | idempotency-key=no | op=pnl_reports_profit_and_loss_get | tags=reports | status=None
+GET /reports/shortages | perm=inventory.read | idempotency-key=no | op=shortages_reports_shortages_get | tags=reports | status=None
+GET /reports/stock | perm=inventory.read | idempotency-key=no | op=stock_reports_stock_get | tags=reports | status=None
+GET /reports/stock-ledger/reconcile | perm=reports.read | idempotency-key=no | op=reconcile_reports_stock_ledger_reconcile_get | tags=reports | status=None
+GET /reports/trial-balance | perm=reports.read | idempotency-key=no | op=trial_balance_reports_trial_balance_get | tags=reports | status=None
+GET /sales-orders | perm=sales.read | idempotency-key=no | op=list_sos_sales_orders_get | tags=operations | status=None
+GET /sales-orders/{so_id} | perm=sales.read | idempotency-key=no | op=get_so_sales_orders__so_id__get | tags=operations | status=None
+GET /warehouses | perm=master.read | idempotency-key=no | op=list_warehouses_warehouses_get | tags=master data | status=None
+POST /auth/login | perm=(public) | idempotency-key=no | op=login_auth_login_post | tags=auth | status=None
+POST /auth/register-tenant | perm=(public) | idempotency-key=no | op=register_tenant_auth_register_tenant_post | tags=auth | status=201
+POST /boms | perm=master.write | idempotency-key=no | op=create_bom_boms_post | tags=master data | status=201
+POST /imports/commit | perm=import.write | idempotency-key=no | op=commit_imports_commit_post | tags=import | status=None
+POST /imports/preview | perm=import.write | idempotency-key=no | op=preview_imports_preview_post | tags=import | status=None
+POST /items | perm=master.write | idempotency-key=no | op=create_item_items_post | tags=master data | status=201
+POST /partners | perm=master.write | idempotency-key=no | op=create_partner_partners_post | tags=master data | status=201
+POST /production-orders | perm=production.write | idempotency-key=no | op=create_mo_production_orders_post | tags=operations | status=201
+POST /production-orders/{order_id}/complete | perm=production.write | idempotency-key=yes | op=complete_mo_production_orders__order_id__complete_post | tags=operations | status=None
+POST /production-orders/{order_id}/release | perm=production.write | idempotency-key=no | op=release_mo_production_orders__order_id__release_post | tags=operations | status=None
+POST /purchase-orders | perm=purchase.write | idempotency-key=yes | op=create_po_purchase_orders_post | tags=operations | status=201
+POST /purchase-orders/{po_id}/approve | perm=purchase.write | idempotency-key=yes | op=approve_po_purchase_orders__po_id__approve_post | tags=operations | status=None
+POST /purchase-orders/{po_id}/cancel | perm=purchase.write | idempotency-key=yes | op=cancel_po_purchase_orders__po_id__cancel_post | tags=operations | status=None
+POST /purchase-orders/{po_id}/payments | perm=finance.write | idempotency-key=yes | op=pay_po_purchase_orders__po_id__payments_post | tags=operations | status=None
+POST /purchase-orders/{po_id}/receive | perm=purchase.receive | idempotency-key=yes | op=receive_po_purchase_orders__po_id__receive_post | tags=operations | status=None
+POST /purchase-orders/{po_id}/reject | perm=purchase.write | idempotency-key=yes | op=reject_po_purchase_orders__po_id__reject_post | tags=operations | status=None
+POST /sales-orders | perm=sales.write | idempotency-key=yes | op=create_so_sales_orders_post | tags=operations | status=201
+POST /sales-orders/{so_id}/confirm | perm=sales.write | idempotency-key=no | op=confirm_so_sales_orders__so_id__confirm_post | tags=operations | status=None
+POST /sales-orders/{so_id}/invoice | perm=sales.write | idempotency-key=yes | op=invoice_so_sales_orders__so_id__invoice_post | tags=operations | status=None
+POST /sales-orders/{so_id}/payments | perm=finance.write | idempotency-key=yes | op=pay_so_sales_orders__so_id__payments_post | tags=operations | status=None
+POST /sales-orders/{so_id}/ship | perm=sales.write | idempotency-key=yes | op=ship_so_sales_orders__so_id__ship_post | tags=operations | status=None
+POST /users | perm=users.write | idempotency-key=no | op=create_user_users_post | tags=auth | status=201
+POST /users/{user_id}/deactivate | perm=users.write | idempotency-key=no | op=deactivate_user_users__user_id__deactivate_post | tags=auth | status=None
+POST /warehouses | perm=master.write | idempotency-key=no | op=create_warehouse_warehouses_post | tags=master data | status=201

@@ -1,0 +1,3073 @@
+[
+ {
+  "body": {
+   "status": "ok"
+  },
+  "call": "GET /health",
+  "status": 200,
+  "step": "health"
+ },
+ {
+  "body": {
+   "detail": "Not authenticated"
+  },
+  "call": "GET /items",
+  "status": 401,
+  "step": "no token"
+ },
+ {
+  "body": {
+   "detail": "Invalid or expired token"
+  },
+  "call": "GET /items",
+  "status": 401,
+  "step": "bad token"
+ },
+ {
+  "body": {
+   "tenant_id": 1,
+   "user_id": 1
+  },
+  "call": "POST /auth/register-tenant",
+  "status": 201,
+  "step": "signup A"
+ },
+ {
+  "body": {
+   "detail": "Email already registered"
+  },
+  "call": "POST /auth/register-tenant",
+  "status": 409,
+  "step": "signup duplicate"
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "ctx": {
+      "error": {}
+     },
+     "input": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+     "loc": [
+      "body",
+      "password"
+     ],
+     "msg": "Value error, Password must be at most 72 bytes",
+     "type": "value_error"
+    }
+   ]
+  },
+  "call": "POST /auth/register-tenant",
+  "status": 422,
+  "step": "signup long password"
+ },
+ {
+  "body": {
+   "detail": "Incorrect email or password"
+  },
+  "call": "POST /auth/login",
+  "status": 401,
+  "step": "login wrong password"
+ },
+ {
+  "body": {
+   "access_token": "<token>",
+   "token_type": "bearer"
+  },
+  "call": "POST /auth/login",
+  "status": 200,
+  "step": "login admin@acme.com"
+ },
+ {
+  "body": {
+   "company": "Acme",
+   "email": "admin@acme.com",
+   "id": 1,
+   "permissions": [
+    "*"
+   ],
+   "role": "admin"
+  },
+  "call": "GET /me",
+  "status": 200,
+  "step": "me"
+ },
+ {
+  "body": {
+   "id": 1,
+   "sku": "STEEL"
+  },
+  "call": "POST /items",
+  "status": 201,
+  "step": "item steel"
+ },
+ {
+  "body": {
+   "id": 2,
+   "sku": "BOLT"
+  },
+  "call": "POST /items",
+  "status": 201,
+  "step": "item bolt"
+ },
+ {
+  "body": {
+   "id": 3,
+   "sku": "WIDGET"
+  },
+  "call": "POST /items",
+  "status": 201,
+  "step": "item widget"
+ },
+ {
+  "body": {
+   "detail": "item already exists"
+  },
+  "call": "POST /items",
+  "status": 409,
+  "step": "item duplicate"
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "ctx": {
+      "pattern": "^(raw|finished)$"
+     },
+     "input": "liquid",
+     "loc": [
+      "body",
+      "kind"
+     ],
+     "msg": "String should match pattern '^(raw|finished)$'",
+     "type": "string_pattern_mismatch"
+    }
+   ]
+  },
+  "call": "POST /items",
+  "status": 422,
+  "step": "item bad kind"
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "ctx": {
+      "max_digits": 14
+     },
+     "input": "1e20",
+     "loc": [
+      "body",
+      "sale_price"
+     ],
+     "msg": "Decimal input should have no more than 14 digits in total",
+     "type": "decimal_max_digits"
+    }
+   ]
+  },
+  "call": "POST /items",
+  "status": 422,
+  "step": "item out of range"
+ },
+ {
+  "body": {
+   "id": 1
+  },
+  "call": "POST /warehouses",
+  "status": 201,
+  "step": "warehouse"
+ },
+ {
+  "body": {
+   "detail": "warehouse already exists"
+  },
+  "call": "POST /warehouses",
+  "status": 409,
+  "step": "warehouse duplicate"
+ },
+ {
+  "body": {
+   "id": 1
+  },
+  "call": "POST /partners",
+  "status": 201,
+  "step": "vendor"
+ },
+ {
+  "body": {
+   "id": 2
+  },
+  "call": "POST /partners",
+  "status": 201,
+  "step": "customer"
+ },
+ {
+  "body": {
+   "detail": "BOM must be for a finished item and cannot contain itself"
+  },
+  "call": "POST /boms",
+  "status": 422,
+  "step": "bom bad: raw item"
+ },
+ {
+  "body": {
+   "detail": "Item or component not found"
+  },
+  "call": "POST /boms",
+  "status": 404,
+  "step": "bom bad: missing item"
+ },
+ {
+  "body": {
+   "id": 1
+  },
+  "call": "POST /boms",
+  "status": 201,
+  "step": "bom"
+ },
+ {
+  "body": {
+   "detail": "bom already exists"
+  },
+  "call": "POST /boms",
+  "status": 409,
+  "step": "bom duplicate"
+ },
+ {
+  "body": [
+   {
+    "id": 2,
+    "kind": "raw",
+    "name": "Bolt",
+    "reorder_level": "0.0000",
+    "sale_price": "0.00",
+    "sku": "BOLT",
+    "uom": "pcs"
+   },
+   {
+    "id": 1,
+    "kind": "raw",
+    "name": "Steel",
+    "reorder_level": "500.0000",
+    "sale_price": "0.00",
+    "sku": "STEEL",
+    "uom": "pcs"
+   },
+   {
+    "id": 3,
+    "kind": "finished",
+    "name": "Widget",
+    "reorder_level": "0.0000",
+    "sale_price": "500.00",
+    "sku": "WIDGET",
+    "uom": "pcs"
+   }
+  ],
+  "call": "GET /items",
+  "status": 200,
+  "step": "list /items"
+ },
+ {
+  "body": [
+   {
+    "code": "MAIN",
+    "id": 1,
+    "name": "Main"
+   }
+  ],
+  "call": "GET /warehouses",
+  "status": 200,
+  "step": "list /warehouses"
+ },
+ {
+  "body": [
+   {
+    "gstin": null,
+    "id": 2,
+    "kind": "customer",
+    "name": "BuyerCo"
+   },
+   {
+    "gstin": "19ABCDE1234F1Z5",
+    "id": 1,
+    "kind": "vendor",
+    "name": "SteelCo"
+   }
+  ],
+  "call": "GET /partners",
+  "status": 200,
+  "step": "list /partners"
+ },
+ {
+  "body": [
+   {
+    "gstin": "19ABCDE1234F1Z5",
+    "id": 1,
+    "kind": "vendor",
+    "name": "SteelCo"
+   }
+  ],
+  "call": "GET /partners?kind=vendor",
+  "status": 200,
+  "step": "list /partners?kind=vendor"
+ },
+ {
+  "body": {
+   "email": "p1@acme.com",
+   "id": 2,
+   "role": "purchaser"
+  },
+  "call": "POST /users",
+  "status": 201,
+  "step": "user purchaser"
+ },
+ {
+  "body": {
+   "email": "p2@acme.com",
+   "id": 3,
+   "role": "purchaser"
+  },
+  "call": "POST /users",
+  "status": 201,
+  "step": "user purchaser"
+ },
+ {
+  "body": {
+   "email": "w1@acme.com",
+   "id": 4,
+   "role": "warehouse"
+  },
+  "call": "POST /users",
+  "status": 201,
+  "step": "user warehouse"
+ },
+ {
+  "body": {
+   "email": "s1@acme.com",
+   "id": 5,
+   "role": "sales"
+  },
+  "call": "POST /users",
+  "status": 201,
+  "step": "user sales"
+ },
+ {
+  "body": {
+   "email": "acc@acme.com",
+   "id": 6,
+   "role": "accountant"
+  },
+  "call": "POST /users",
+  "status": 201,
+  "step": "user accountant"
+ },
+ {
+  "body": {
+   "detail": "Role must be one of ['accountant', 'admin', 'purchaser', 'sales', 'warehouse']"
+  },
+  "call": "POST /users",
+  "status": 422,
+  "step": "user bad role"
+ },
+ {
+  "body": {
+   "detail": "Email already registered"
+  },
+  "call": "POST /users",
+  "status": 409,
+  "step": "user duplicate"
+ },
+ {
+  "body": {
+   "access_token": "<token>",
+   "token_type": "bearer"
+  },
+  "call": "POST /auth/login",
+  "status": 200,
+  "step": "login p1@acme.com"
+ },
+ {
+  "body": {
+   "access_token": "<token>",
+   "token_type": "bearer"
+  },
+  "call": "POST /auth/login",
+  "status": 200,
+  "step": "login p2@acme.com"
+ },
+ {
+  "body": {
+   "access_token": "<token>",
+   "token_type": "bearer"
+  },
+  "call": "POST /auth/login",
+  "status": 200,
+  "step": "login w1@acme.com"
+ },
+ {
+  "body": {
+   "access_token": "<token>",
+   "token_type": "bearer"
+  },
+  "call": "POST /auth/login",
+  "status": 200,
+  "step": "login s1@acme.com"
+ },
+ {
+  "body": {
+   "access_token": "<token>",
+   "token_type": "bearer"
+  },
+  "call": "POST /auth/login",
+  "status": 200,
+  "step": "login acc@acme.com"
+ },
+ {
+  "body": {
+   "company": "Acme",
+   "email": "p1@acme.com",
+   "id": 2,
+   "permissions": [
+    "inventory.read",
+    "master.read",
+    "purchase.read",
+    "purchase.write"
+   ],
+   "role": "purchaser"
+  },
+  "call": "GET /me",
+  "status": 200,
+  "step": "me purchaser"
+ },
+ {
+  "body": {
+   "detail": "Missing permission: master.write"
+  },
+  "call": "POST /items",
+  "status": 403,
+  "step": "purchaser cannot create items"
+ },
+ {
+  "body": {
+   "approved_at": null,
+   "approved_by": null,
+   "created_by": 2,
+   "id": 1,
+   "lines": [
+    {
+     "id": 1,
+     "item_id": 1,
+     "qty": "100",
+     "received_qty": "0",
+     "unit_price": "10.5"
+    },
+    {
+     "id": 2,
+     "item_id": 2,
+     "qty": "400",
+     "received_qty": "0",
+     "unit_price": "1"
+    }
+   ],
+   "number": "PO-00001",
+   "paid": "0",
+   "status": "draft",
+   "total": "1450.00",
+   "vendor_id": 1
+  },
+  "call": "POST /purchase-orders",
+  "status": 201,
+  "step": "po create"
+ },
+ {
+  "body": {
+   "approved_at": null,
+   "approved_by": null,
+   "created_by": 2,
+   "id": 1,
+   "lines": [
+    {
+     "id": 1,
+     "item_id": 1,
+     "qty": "100",
+     "received_qty": "0",
+     "unit_price": "10.5"
+    },
+    {
+     "id": 2,
+     "item_id": 2,
+     "qty": "400",
+     "received_qty": "0",
+     "unit_price": "1"
+    }
+   ],
+   "number": "PO-00001",
+   "paid": "0",
+   "status": "draft",
+   "total": "1450.00",
+   "vendor_id": 1
+  },
+  "call": "POST /purchase-orders",
+  "status": 201,
+  "step": "po create retry"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Idempotency-Key was already used for a different request"
+  },
+  "call": "POST /purchase-orders",
+  "status": 422,
+  "step": "po key reused, other body"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Idempotency-Key was already used for a different request"
+  },
+  "call": "POST /purchase-orders",
+  "status": 422,
+  "step": "po key reused, other user"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Vendor not found"
+  },
+  "call": "POST /purchase-orders",
+  "status": 404,
+  "step": "po bad vendor"
+ },
+ {
+  "body": {
+   "detail": {
+    "item_ids": [
+     999
+    ]
+   },
+   "error": "Item not found"
+  },
+  "call": "POST /purchase-orders",
+  "status": 404,
+  "step": "po bad item"
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "ctx": {
+      "gt": 0
+     },
+     "input": "0",
+     "loc": [
+      "body",
+      "lines",
+      0,
+      "qty"
+     ],
+     "msg": "Input should be greater than 0",
+     "type": "greater_than"
+    }
+   ]
+  },
+  "call": "POST /purchase-orders",
+  "status": 422,
+  "step": "po qty out of range"
+ },
+ {
+  "body": [
+   {
+    "approved_at": null,
+    "approved_by": null,
+    "created_by": 2,
+    "id": 1,
+    "lines": [
+     {
+      "id": 1,
+      "item_id": 1,
+      "qty": "100.0000",
+      "received_qty": "0.0000",
+      "unit_price": "10.50"
+     },
+     {
+      "id": 2,
+      "item_id": 2,
+      "qty": "400.0000",
+      "received_qty": "0.0000",
+      "unit_price": "1.00"
+     }
+    ],
+    "number": "PO-00001",
+    "paid": "0.00",
+    "status": "draft",
+    "total": "1450.00",
+    "vendor_id": 1
+   }
+  ],
+  "call": "GET /purchase-orders",
+  "status": 200,
+  "step": "po list"
+ },
+ {
+  "body": [
+   {
+    "approved_at": null,
+    "approved_by": null,
+    "created_by": 2,
+    "id": 1,
+    "lines": [
+     {
+      "id": 1,
+      "item_id": 1,
+      "qty": "100.0000",
+      "received_qty": "0.0000",
+      "unit_price": "10.50"
+     },
+     {
+      "id": 2,
+      "item_id": 2,
+      "qty": "400.0000",
+      "received_qty": "0.0000",
+      "unit_price": "1.00"
+     }
+    ],
+    "number": "PO-00001",
+    "paid": "0.00",
+    "status": "draft",
+    "total": "1450.00",
+    "vendor_id": 1
+   }
+  ],
+  "call": "GET /purchase-orders?status=draft&vendor_id=1&limit=5&offset=0",
+  "status": 200,
+  "step": "po list filtered"
+ },
+ {
+  "body": {
+   "approved_at": null,
+   "approved_by": null,
+   "created_by": 2,
+   "id": 1,
+   "lines": [
+    {
+     "id": 1,
+     "item_id": 1,
+     "qty": "100.0000",
+     "received_qty": "0.0000",
+     "unit_price": "10.50"
+    },
+    {
+     "id": 2,
+     "item_id": 2,
+     "qty": "400.0000",
+     "received_qty": "0.0000",
+     "unit_price": "1.00"
+    }
+   ],
+   "number": "PO-00001",
+   "paid": "0.00",
+   "status": "draft",
+   "total": "1450.00",
+   "vendor_id": 1
+  },
+  "call": "GET /purchase-orders/1",
+  "status": 200,
+  "step": "po get"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Purchase order not found"
+  },
+  "call": "GET /purchase-orders/999",
+  "status": 404,
+  "step": "po get missing"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "You cannot approve your own PO"
+  },
+  "call": "POST /purchase-orders/1/approve",
+  "status": 403,
+  "step": "po approve own"
+ },
+ {
+  "body": {
+   "approved_at": "<time>",
+   "approved_by": 3,
+   "created_by": 2,
+   "id": 1,
+   "lines": [
+    {
+     "id": 1,
+     "item_id": 1,
+     "qty": "100.0000",
+     "received_qty": "0.0000",
+     "unit_price": "10.50"
+    },
+    {
+     "id": 2,
+     "item_id": 2,
+     "qty": "400.0000",
+     "received_qty": "0.0000",
+     "unit_price": "1.00"
+    }
+   ],
+   "number": "PO-00001",
+   "paid": "0.00",
+   "status": "approved",
+   "total": "1450.00",
+   "vendor_id": 1
+  },
+  "call": "POST /purchase-orders/1/approve",
+  "status": 200,
+  "step": "po approve by other purchaser"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Cannot approve a PO in status approved"
+  },
+  "call": "POST /purchase-orders/1/approve",
+  "status": 409,
+  "step": "po approve again"
+ },
+ {
+  "body": {
+   "detail": "Missing permission: purchase.receive"
+  },
+  "call": "POST /purchase-orders/1/receive",
+  "status": 403,
+  "step": "po receive by purchaser"
+ },
+ {
+  "body": {
+   "approved_at": "<time>",
+   "approved_by": 3,
+   "created_by": 2,
+   "id": 1,
+   "lines": [
+    {
+     "id": 1,
+     "item_id": 1,
+     "qty": "100.0000",
+     "received_qty": "60.0000",
+     "unit_price": "10.50"
+    },
+    {
+     "id": 2,
+     "item_id": 2,
+     "qty": "400.0000",
+     "received_qty": "0.0000",
+     "unit_price": "1.00"
+    }
+   ],
+   "number": "PO-00001",
+   "paid": "0.00",
+   "status": "partially_received",
+   "total": "1450.00",
+   "vendor_id": 1
+  },
+  "call": "POST /purchase-orders/1/receive",
+  "status": 200,
+  "step": "po receive partial"
+ },
+ {
+  "body": {
+   "approved_at": "<time>",
+   "approved_by": 3,
+   "created_by": 2,
+   "id": 1,
+   "lines": [
+    {
+     "id": 1,
+     "item_id": 1,
+     "qty": "100.0000",
+     "received_qty": "60.0000",
+     "unit_price": "10.50"
+    },
+    {
+     "id": 2,
+     "item_id": 2,
+     "qty": "400.0000",
+     "received_qty": "0.0000",
+     "unit_price": "1.00"
+    }
+   ],
+   "number": "PO-00001",
+   "paid": "0.00",
+   "status": "partially_received",
+   "total": "1450.00",
+   "vendor_id": 1
+  },
+  "call": "POST /purchase-orders/1/receive",
+  "status": 200,
+  "step": "po receive retry"
+ },
+ {
+  "body": {
+   "detail": {
+    "line_id": 1
+   },
+   "error": "Receipt exceeds ordered quantity"
+  },
+  "call": "POST /purchase-orders/1/receive",
+  "status": 409,
+  "step": "po over-receipt"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Line 999 is not on this PO"
+  },
+  "call": "POST /purchase-orders/1/receive",
+  "status": 422,
+  "step": "po receive unknown line"
+ },
+ {
+  "body": {
+   "approved_at": "<time>",
+   "approved_by": 3,
+   "created_by": 2,
+   "id": 1,
+   "lines": [
+    {
+     "id": 1,
+     "item_id": 1,
+     "qty": "100.0000",
+     "received_qty": "100.0000",
+     "unit_price": "10.50"
+    },
+    {
+     "id": 2,
+     "item_id": 2,
+     "qty": "400.0000",
+     "received_qty": "400.0000",
+     "unit_price": "1.00"
+    }
+   ],
+   "number": "PO-00001",
+   "paid": "0.00",
+   "status": "received",
+   "total": "1450.00",
+   "vendor_id": 1
+  },
+  "call": "POST /purchase-orders/1/receive",
+  "status": 200,
+  "step": "po receive rest"
+ },
+ {
+  "body": {
+   "detail": "Missing permission: finance.write"
+  },
+  "call": "POST /purchase-orders/1/payments",
+  "status": 403,
+  "step": "po pay by purchaser"
+ },
+ {
+  "body": {
+   "approved_at": "<time>",
+   "approved_by": 3,
+   "created_by": 2,
+   "id": 1,
+   "lines": [
+    {
+     "id": 1,
+     "item_id": 1,
+     "qty": "100.0000",
+     "received_qty": "100.0000",
+     "unit_price": "10.50"
+    },
+    {
+     "id": 2,
+     "item_id": 2,
+     "qty": "400.0000",
+     "received_qty": "400.0000",
+     "unit_price": "1.00"
+    }
+   ],
+   "number": "PO-00001",
+   "paid": "500.00",
+   "status": "received",
+   "total": "1450.00",
+   "vendor_id": 1
+  },
+  "call": "POST /purchase-orders/1/payments",
+  "status": 200,
+  "step": "po pay partial"
+ },
+ {
+  "body": {
+   "detail": {
+    "due": "950.00"
+   },
+   "error": "Payment must be positive and not exceed the amount due"
+  },
+  "call": "POST /purchase-orders/1/payments",
+  "status": 409,
+  "step": "po pay too much"
+ },
+ {
+  "body": {
+   "approved_at": null,
+   "approved_by": null,
+   "created_by": 2,
+   "id": 2,
+   "lines": [
+    {
+     "id": 3,
+     "item_id": 1,
+     "qty": "1",
+     "received_qty": "0",
+     "unit_price": "1"
+    }
+   ],
+   "number": "PO-00002",
+   "paid": "0",
+   "status": "draft",
+   "total": "1.00",
+   "vendor_id": 1
+  },
+  "call": "POST /purchase-orders",
+  "status": 201,
+  "step": "po2 create"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Nothing to pay: PO is draft"
+  },
+  "call": "POST /purchase-orders/2/payments",
+  "status": 409,
+  "step": "po2 pay before receipt"
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "ctx": {
+      "min_length": 3
+     },
+     "input": "no",
+     "loc": [
+      "body",
+      "reason"
+     ],
+     "msg": "String should have at least 3 characters",
+     "type": "string_too_short"
+    }
+   ]
+  },
+  "call": "POST /purchase-orders/2/reject",
+  "status": 422,
+  "step": "po2 reject short reason"
+ },
+ {
+  "body": {
+   "approved_at": null,
+   "approved_by": null,
+   "created_by": 2,
+   "id": 2,
+   "lines": [
+    {
+     "id": 3,
+     "item_id": 1,
+     "qty": "1.0000",
+     "received_qty": "0.0000",
+     "unit_price": "1.00"
+    }
+   ],
+   "number": "PO-00002",
+   "paid": "0.00",
+   "status": "rejected",
+   "total": "1.00",
+   "vendor_id": 1
+  },
+  "call": "POST /purchase-orders/2/reject",
+  "status": 200,
+  "step": "po2 reject"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Only draft POs can be rejected (this one is rejected)"
+  },
+  "call": "POST /purchase-orders/2/reject",
+  "status": 409,
+  "step": "po2 reject again"
+ },
+ {
+  "body": {
+   "approved_at": null,
+   "approved_by": null,
+   "created_by": 2,
+   "id": 3,
+   "lines": [
+    {
+     "id": 4,
+     "item_id": 2,
+     "qty": "5",
+     "received_qty": "0",
+     "unit_price": "2"
+    }
+   ],
+   "number": "PO-00003",
+   "paid": "0",
+   "status": "draft",
+   "total": "10.00",
+   "vendor_id": 1
+  },
+  "call": "POST /purchase-orders",
+  "status": 201,
+  "step": "po3 create"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Only the creator or an admin can cancel a PO"
+  },
+  "call": "POST /purchase-orders/3/cancel",
+  "status": 403,
+  "step": "po3 cancel by other purchaser"
+ },
+ {
+  "body": {
+   "approved_at": null,
+   "approved_by": null,
+   "created_by": 2,
+   "id": 3,
+   "lines": [
+    {
+     "id": 4,
+     "item_id": 2,
+     "qty": "5.0000",
+     "received_qty": "0.0000",
+     "unit_price": "2.00"
+    }
+   ],
+   "number": "PO-00003",
+   "paid": "0.00",
+   "status": "cancelled",
+   "total": "10.00",
+   "vendor_id": 1
+  },
+  "call": "POST /purchase-orders/3/cancel",
+  "status": 200,
+  "step": "po3 cancel"
+ },
+ {
+  "body": {
+   "approved_at": null,
+   "approved_by": null,
+   "created_by": 2,
+   "id": 4,
+   "lines": [
+    {
+     "id": 5,
+     "item_id": 1,
+     "qty": "20000",
+     "received_qty": "0",
+     "unit_price": "10"
+    }
+   ],
+   "number": "PO-00004",
+   "paid": "0",
+   "status": "draft",
+   "total": "200000.00",
+   "vendor_id": 1
+  },
+  "call": "POST /purchase-orders",
+  "status": 201,
+  "step": "po4 over limit"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Approval limit exceeded for this vendor (24h cumulative); needs an admin"
+  },
+  "call": "POST /purchase-orders/4/approve",
+  "status": 403,
+  "step": "po4 approve over limit"
+ },
+ {
+  "body": {
+   "cost": "0",
+   "id": 1,
+   "item_id": 3,
+   "number": "MO-00001",
+   "qty": "5",
+   "status": "draft"
+  },
+  "call": "POST /production-orders",
+  "status": 201,
+  "step": "mo create"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Finished item not found"
+  },
+  "call": "POST /production-orders",
+  "status": 404,
+  "step": "mo create raw item"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Warehouse not found"
+  },
+  "call": "POST /production-orders",
+  "status": 404,
+  "step": "mo create bad warehouse"
+ },
+ {
+  "body": [
+   {
+    "item_id": 1,
+    "on_hand": "100.0000",
+    "required": "10.0000",
+    "shortage": "0"
+   },
+   {
+    "item_id": 2,
+    "on_hand": "400.0000",
+    "required": "20.0000",
+    "shortage": "0"
+   }
+  ],
+  "call": "GET /production-orders/1/requirements",
+  "status": 200,
+  "step": "mo requirements"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Cannot complete an order in status draft"
+  },
+  "call": "POST /production-orders/1/complete",
+  "status": 409,
+  "step": "mo complete before release"
+ },
+ {
+  "body": {
+   "cost": "0.00",
+   "id": 1,
+   "item_id": 3,
+   "number": "MO-00001",
+   "qty": "5.0000",
+   "status": "released"
+  },
+  "call": "POST /production-orders/1/release",
+  "status": 200,
+  "step": "mo release"
+ },
+ {
+  "body": {
+   "cost": "125.00",
+   "id": 1,
+   "item_id": 3,
+   "number": "MO-00001",
+   "qty": "5.0000",
+   "status": "completed"
+  },
+  "call": "POST /production-orders/1/complete",
+  "status": 200,
+  "step": "mo complete"
+ },
+ {
+  "body": {
+   "cost": "125.00",
+   "id": 1,
+   "item_id": 3,
+   "number": "MO-00001",
+   "qty": "5.0000",
+   "status": "completed"
+  },
+  "call": "POST /production-orders/1/complete",
+  "status": 200,
+  "step": "mo complete retry"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Cannot complete an order in status completed"
+  },
+  "call": "POST /production-orders/1/complete",
+  "status": 409,
+  "step": "mo complete again"
+ },
+ {
+  "body": {
+   "cost": "0",
+   "id": 2,
+   "item_id": 3,
+   "number": "MO-00002",
+   "qty": "1000",
+   "status": "draft"
+  },
+  "call": "POST /production-orders",
+  "status": 201,
+  "step": "mo2 create"
+ },
+ {
+  "body": {
+   "cost": "0.00",
+   "id": 2,
+   "item_id": 3,
+   "number": "MO-00002",
+   "qty": "1000.0000",
+   "status": "released"
+  },
+  "call": "POST /production-orders/2/release",
+  "status": 200,
+  "step": "mo2 release"
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "item_id": "1",
+     "on_hand": "90.0000",
+     "required": "2000.0000",
+     "shortage": "1910.0000"
+    },
+    {
+     "item_id": "2",
+     "on_hand": "380.0000",
+     "required": "4000.0000",
+     "shortage": "3620.0000"
+    }
+   ],
+   "error": "Material shortage"
+  },
+  "call": "POST /production-orders/2/complete",
+  "status": 409,
+  "step": "mo2 complete short"
+ },
+ {
+  "body": [
+   {
+    "cost": "0.00",
+    "id": 2,
+    "item_id": 3,
+    "number": "MO-00002",
+    "qty": "1000.0000",
+    "status": "released"
+   },
+   {
+    "cost": "125.00",
+    "id": 1,
+    "item_id": 3,
+    "number": "MO-00001",
+    "qty": "5.0000",
+    "status": "completed"
+   }
+  ],
+  "call": "GET /production-orders",
+  "status": 200,
+  "step": "mo list"
+ },
+ {
+  "body": [
+   {
+    "cost": "125.00",
+    "id": 1,
+    "item_id": 3,
+    "number": "MO-00001",
+    "qty": "5.0000",
+    "status": "completed"
+   }
+  ],
+  "call": "GET /production-orders?status=completed",
+  "status": 200,
+  "step": "mo list filtered"
+ },
+ {
+  "body": {
+   "cost": "125.00",
+   "id": 1,
+   "item_id": 3,
+   "number": "MO-00001",
+   "qty": "5.0000",
+   "status": "completed"
+  },
+  "call": "GET /production-orders/1",
+  "status": 200,
+  "step": "mo get"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Production order not found"
+  },
+  "call": "GET /production-orders/999",
+  "status": 404,
+  "step": "mo get missing"
+ },
+ {
+  "body": {
+   "detail": "Missing permission: production.write"
+  },
+  "call": "GET /production-orders/1/requirements",
+  "status": 403,
+  "step": "mo requirements by accountant"
+ },
+ {
+  "body": {
+   "customer_id": 2,
+   "id": 1,
+   "lines": [
+    {
+     "item_id": 3,
+     "qty": "3",
+     "unit_price": "333.33"
+    }
+   ],
+   "net_total": "999.99",
+   "number": "SO-00001",
+   "paid": "0",
+   "status": "draft",
+   "tax_total": "180.00"
+  },
+  "call": "POST /sales-orders",
+  "status": 201,
+  "step": "so create"
+ },
+ {
+  "body": {
+   "customer_id": 2,
+   "id": 1,
+   "lines": [
+    {
+     "item_id": 3,
+     "qty": "3",
+     "unit_price": "333.33"
+    }
+   ],
+   "net_total": "999.99",
+   "number": "SO-00001",
+   "paid": "0",
+   "status": "draft",
+   "tax_total": "180.00"
+  },
+  "call": "POST /sales-orders",
+  "status": 201,
+  "step": "so create retry"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Customer not found"
+  },
+  "call": "POST /sales-orders",
+  "status": 404,
+  "step": "so bad customer"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Warehouse not found"
+  },
+  "call": "POST /sales-orders",
+  "status": 404,
+  "step": "so bad warehouse"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Zero-price lines need an admin"
+  },
+  "call": "POST /sales-orders",
+  "status": 422,
+  "step": "so zero price by sales"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Order is draft, expected confirmed"
+  },
+  "call": "POST /sales-orders/1/ship",
+  "status": 409,
+  "step": "so ship before confirm"
+ },
+ {
+  "body": {
+   "customer_id": 2,
+   "id": 1,
+   "lines": [
+    {
+     "item_id": 3,
+     "qty": "3.0000",
+     "unit_price": "333.33"
+    }
+   ],
+   "net_total": "999.99",
+   "number": "SO-00001",
+   "paid": "0.00",
+   "status": "confirmed",
+   "tax_total": "180.00"
+  },
+  "call": "POST /sales-orders/1/confirm",
+  "status": 200,
+  "step": "so confirm"
+ },
+ {
+  "body": {
+   "customer_id": 2,
+   "id": 1,
+   "lines": [
+    {
+     "item_id": 3,
+     "qty": "3.0000",
+     "unit_price": "333.33"
+    }
+   ],
+   "net_total": "999.99",
+   "number": "SO-00001",
+   "paid": "0.00",
+   "status": "shipped",
+   "tax_total": "180.00"
+  },
+  "call": "POST /sales-orders/1/ship",
+  "status": 200,
+  "step": "so ship"
+ },
+ {
+  "body": {
+   "customer_id": 2,
+   "id": 1,
+   "lines": [
+    {
+     "item_id": 3,
+     "qty": "3.0000",
+     "unit_price": "333.33"
+    }
+   ],
+   "net_total": "999.99",
+   "number": "SO-00001",
+   "paid": "0.00",
+   "status": "invoiced",
+   "tax_total": "180.00"
+  },
+  "call": "POST /sales-orders/1/invoice",
+  "status": 200,
+  "step": "so invoice"
+ },
+ {
+  "body": {
+   "customer_id": 2,
+   "id": 1,
+   "lines": [
+    {
+     "item_id": 3,
+     "qty": "3.0000",
+     "unit_price": "333.33"
+    }
+   ],
+   "net_total": "999.99",
+   "number": "SO-00001",
+   "paid": "100.00",
+   "status": "invoiced",
+   "tax_total": "180.00"
+  },
+  "call": "POST /sales-orders/1/payments",
+  "status": 200,
+  "step": "so pay partial"
+ },
+ {
+  "body": {
+   "detail": {
+    "due": "1079.99"
+   },
+   "error": "Payment must be positive and not exceed the amount due"
+  },
+  "call": "POST /sales-orders/1/payments",
+  "status": 409,
+  "step": "so pay too much"
+ },
+ {
+  "body": {
+   "customer_id": 2,
+   "id": 1,
+   "lines": [
+    {
+     "item_id": 3,
+     "qty": "3.0000",
+     "unit_price": "333.33"
+    }
+   ],
+   "net_total": "999.99",
+   "number": "SO-00001",
+   "paid": "1179.99",
+   "status": "paid",
+   "tax_total": "180.00"
+  },
+  "call": "POST /sales-orders/1/payments",
+  "status": 200,
+  "step": "so pay rest"
+ },
+ {
+  "body": {
+   "customer_id": 2,
+   "id": 2,
+   "lines": [
+    {
+     "item_id": 3,
+     "qty": "50",
+     "unit_price": "1"
+    }
+   ],
+   "net_total": "50.00",
+   "number": "SO-00002",
+   "paid": "0",
+   "status": "draft",
+   "tax_total": "9.00"
+  },
+  "call": "POST /sales-orders",
+  "status": 201,
+  "step": "so2 too many"
+ },
+ {
+  "body": {
+   "customer_id": 2,
+   "id": 2,
+   "lines": [
+    {
+     "item_id": 3,
+     "qty": "50.0000",
+     "unit_price": "1.00"
+    }
+   ],
+   "net_total": "50.00",
+   "number": "SO-00002",
+   "paid": "0.00",
+   "status": "confirmed",
+   "tax_total": "9.00"
+  },
+  "call": "POST /sales-orders/2/confirm",
+  "status": 200,
+  "step": "so2 confirm"
+ },
+ {
+  "body": {
+   "detail": {
+    "available": "2.0000",
+    "item_id": 3,
+    "required": "50.0000"
+   },
+   "error": "Insufficient stock"
+  },
+  "call": "POST /sales-orders/2/ship",
+  "status": 409,
+  "step": "so2 ship short"
+ },
+ {
+  "body": [
+   {
+    "customer_id": 2,
+    "id": 2,
+    "lines": [
+     {
+      "item_id": 3,
+      "qty": "50.0000",
+      "unit_price": "1.00"
+     }
+    ],
+    "net_total": "50.00",
+    "number": "SO-00002",
+    "paid": "0.00",
+    "status": "confirmed",
+    "tax_total": "9.00"
+   },
+   {
+    "customer_id": 2,
+    "id": 1,
+    "lines": [
+     {
+      "item_id": 3,
+      "qty": "3.0000",
+      "unit_price": "333.33"
+     }
+    ],
+    "net_total": "999.99",
+    "number": "SO-00001",
+    "paid": "1179.99",
+    "status": "paid",
+    "tax_total": "180.00"
+   }
+  ],
+  "call": "GET /sales-orders",
+  "status": 200,
+  "step": "so list"
+ },
+ {
+  "body": [
+   {
+    "customer_id": 2,
+    "id": 1,
+    "lines": [
+     {
+      "item_id": 3,
+      "qty": "3.0000",
+      "unit_price": "333.33"
+     }
+    ],
+    "net_total": "999.99",
+    "number": "SO-00001",
+    "paid": "1179.99",
+    "status": "paid",
+    "tax_total": "180.00"
+   }
+  ],
+  "call": "GET /sales-orders?status=paid&customer_id=2",
+  "status": 200,
+  "step": "so list filtered"
+ },
+ {
+  "body": {
+   "customer_id": 2,
+   "id": 1,
+   "lines": [
+    {
+     "item_id": 3,
+     "qty": "3.0000",
+     "unit_price": "333.33"
+    }
+   ],
+   "net_total": "999.99",
+   "number": "SO-00001",
+   "paid": "1179.99",
+   "status": "paid",
+   "tax_total": "180.00"
+  },
+  "call": "GET /sales-orders/1",
+  "status": 200,
+  "step": "so get"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Sales order not found"
+  },
+  "call": "GET /sales-orders/999",
+  "status": 404,
+  "step": "so get missing"
+ },
+ {
+  "body": [
+   {
+    "below_reorder": false,
+    "item_id": 2,
+    "name": "Bolt",
+    "qty": "380.0000",
+    "reorder_level": "0.0000",
+    "sku": "BOLT",
+    "value": "380.00"
+   },
+   {
+    "below_reorder": true,
+    "item_id": 1,
+    "name": "Steel",
+    "qty": "90.0000",
+    "reorder_level": "500.0000",
+    "sku": "STEEL",
+    "value": "945.00"
+   },
+   {
+    "below_reorder": false,
+    "item_id": 3,
+    "name": "Widget",
+    "qty": "2.0000",
+    "reorder_level": "0.0000",
+    "sku": "WIDGET",
+    "value": "50.00"
+   }
+  ],
+  "call": "GET /reports/stock",
+  "status": 200,
+  "step": "report /reports/stock"
+ },
+ {
+  "body": [
+   {
+    "below_reorder": true,
+    "item_id": 1,
+    "name": "Steel",
+    "qty": "90.0000",
+    "reorder_level": "500.0000",
+    "sku": "STEEL",
+    "value": "945.00"
+   }
+  ],
+  "call": "GET /reports/shortages",
+  "status": 200,
+  "step": "report /reports/shortages"
+ },
+ {
+  "body": {
+   "accounts": [
+    {
+     "balance": "679.99",
+     "code": "1000",
+     "credit": "500.00",
+     "debit": "1179.99",
+     "name": "Cash",
+     "type": "asset"
+    },
+    {
+     "balance": "0.00",
+     "code": "1100",
+     "credit": "1179.99",
+     "debit": "1179.99",
+     "name": "Accounts Receivable",
+     "type": "asset"
+    },
+    {
+     "balance": "1375.00",
+     "code": "1200",
+     "credit": "75.00",
+     "debit": "1450.00",
+     "name": "Inventory",
+     "type": "asset"
+    },
+    {
+     "balance": "-950.00",
+     "code": "2000",
+     "credit": "1450.00",
+     "debit": "500.00",
+     "name": "Accounts Payable",
+     "type": "liability"
+    },
+    {
+     "balance": "-180.00",
+     "code": "2100",
+     "credit": "180.00",
+     "debit": "0.00",
+     "name": "GST Payable",
+     "type": "liability"
+    },
+    {
+     "balance": "-999.99",
+     "code": "4000",
+     "credit": "999.99",
+     "debit": "0.00",
+     "name": "Sales",
+     "type": "income"
+    },
+    {
+     "balance": "75.00",
+     "code": "5000",
+     "credit": "0.00",
+     "debit": "75.00",
+     "name": "Cost of Goods Sold",
+     "type": "expense"
+    }
+   ],
+   "total_credit": "4384.98",
+   "total_debit": "4384.98"
+  },
+  "call": "GET /reports/trial-balance",
+  "status": 200,
+  "step": "report /reports/trial-balance"
+ },
+ {
+  "body": {
+   "expense": "75.00",
+   "income": "999.99",
+   "net_profit": "924.99"
+  },
+  "call": "GET /reports/profit-and-loss",
+  "status": 200,
+  "step": "report /reports/profit-and-loss"
+ },
+ {
+  "body": {
+   "consistent": true,
+   "mismatches": []
+  },
+  "call": "GET /reports/stock-ledger/reconcile",
+  "status": 200,
+  "step": "report /reports/stock-ledger/reconcile"
+ },
+ {
+  "body": [
+   {
+    "action": "confirm",
+    "at": "<time>",
+    "detail": {},
+    "entity": "sales_order",
+    "entity_id": 2,
+    "id": 35,
+    "user_id": 5
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "net": "50.00"
+    },
+    "entity": "sales_order",
+    "entity_id": 2,
+    "id": 34,
+    "user_id": 5
+   },
+   {
+    "action": "payment",
+    "at": "<time>",
+    "detail": {
+     "amount": "1079.99"
+    },
+    "entity": "sales_order",
+    "entity_id": 1,
+    "id": 33,
+    "user_id": 6
+   },
+   {
+    "action": "payment",
+    "at": "<time>",
+    "detail": {
+     "amount": "100"
+    },
+    "entity": "sales_order",
+    "entity_id": 1,
+    "id": 32,
+    "user_id": 6
+   },
+   {
+    "action": "invoice",
+    "at": "<time>",
+    "detail": {
+     "gross": "1179.99"
+    },
+    "entity": "sales_order",
+    "entity_id": 1,
+    "id": 31,
+    "user_id": 5
+   },
+   {
+    "action": "ship",
+    "at": "<time>",
+    "detail": {
+     "cogs": "75.00"
+    },
+    "entity": "sales_order",
+    "entity_id": 1,
+    "id": 30,
+    "user_id": 5
+   },
+   {
+    "action": "confirm",
+    "at": "<time>",
+    "detail": {},
+    "entity": "sales_order",
+    "entity_id": 1,
+    "id": 29,
+    "user_id": 5
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "net": "999.99"
+    },
+    "entity": "sales_order",
+    "entity_id": 1,
+    "id": 28,
+    "user_id": 5
+   },
+   {
+    "action": "release",
+    "at": "<time>",
+    "detail": {},
+    "entity": "production_order",
+    "entity_id": 2,
+    "id": 27,
+    "user_id": 4
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "production_order",
+    "entity_id": 2,
+    "id": 26,
+    "user_id": 4
+   },
+   {
+    "action": "complete",
+    "at": "<time>",
+    "detail": {
+     "cost": "125.00"
+    },
+    "entity": "production_order",
+    "entity_id": 1,
+    "id": 25,
+    "user_id": 4
+   },
+   {
+    "action": "release",
+    "at": "<time>",
+    "detail": {},
+    "entity": "production_order",
+    "entity_id": 1,
+    "id": 24,
+    "user_id": 4
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "production_order",
+    "entity_id": 1,
+    "id": 23,
+    "user_id": 4
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "total": "200000.00"
+    },
+    "entity": "purchase_order",
+    "entity_id": 4,
+    "id": 22,
+    "user_id": 2
+   },
+   {
+    "action": "cancel",
+    "at": "<time>",
+    "detail": {
+     "reason": "changed mind"
+    },
+    "entity": "purchase_order",
+    "entity_id": 3,
+    "id": 21,
+    "user_id": 2
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "total": "10.00"
+    },
+    "entity": "purchase_order",
+    "entity_id": 3,
+    "id": 20,
+    "user_id": 2
+   },
+   {
+    "action": "reject",
+    "at": "<time>",
+    "detail": {
+     "reason": "not needed"
+    },
+    "entity": "purchase_order",
+    "entity_id": 2,
+    "id": 19,
+    "user_id": 3
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "total": "1.00"
+    },
+    "entity": "purchase_order",
+    "entity_id": 2,
+    "id": 18,
+    "user_id": 2
+   },
+   {
+    "action": "payment",
+    "at": "<time>",
+    "detail": {
+     "amount": "500"
+    },
+    "entity": "purchase_order",
+    "entity_id": 1,
+    "id": 17,
+    "user_id": 6
+   },
+   {
+    "action": "receive",
+    "at": "<time>",
+    "detail": {
+     "value": "820.00"
+    },
+    "entity": "purchase_order",
+    "entity_id": 1,
+    "id": 16,
+    "user_id": 4
+   },
+   {
+    "action": "receive",
+    "at": "<time>",
+    "detail": {
+     "value": "630.00"
+    },
+    "entity": "purchase_order",
+    "entity_id": 1,
+    "id": 15,
+    "user_id": 4
+   },
+   {
+    "action": "approve",
+    "at": "<time>",
+    "detail": {},
+    "entity": "purchase_order",
+    "entity_id": 1,
+    "id": 14,
+    "user_id": 3
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "total": "1450.00"
+    },
+    "entity": "purchase_order",
+    "entity_id": 1,
+    "id": 13,
+    "user_id": 2
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "role": "accountant"
+    },
+    "entity": "user",
+    "entity_id": 6,
+    "id": 12,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "role": "sales"
+    },
+    "entity": "user",
+    "entity_id": 5,
+    "id": 11,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "role": "warehouse"
+    },
+    "entity": "user",
+    "entity_id": 4,
+    "id": 10,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "role": "purchaser"
+    },
+    "entity": "user",
+    "entity_id": 3,
+    "id": 9,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "role": "purchaser"
+    },
+    "entity": "user",
+    "entity_id": 2,
+    "id": 8,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "bom",
+    "entity_id": 1,
+    "id": 7,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "partner",
+    "entity_id": 2,
+    "id": 6,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "partner",
+    "entity_id": 1,
+    "id": 5,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "warehouse",
+    "entity_id": 1,
+    "id": 4,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "item",
+    "entity_id": 3,
+    "id": 3,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "item",
+    "entity_id": 2,
+    "id": 2,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "item",
+    "entity_id": 1,
+    "id": 1,
+    "user_id": 1
+   }
+  ],
+  "call": "GET /reports/audit?limit=200",
+  "status": 200,
+  "step": "report /reports/audit?limit=200"
+ },
+ {
+  "body": {
+   "detail": "Missing permission: reports.read"
+  },
+  "call": "GET /reports/trial-balance",
+  "status": 403,
+  "step": "report forbidden"
+ },
+ {
+  "body": {
+   "detail": "Missing permission: users.write"
+  },
+  "call": "GET /reports/audit",
+  "status": 403,
+  "step": "audit forbidden"
+ },
+ {
+  "body": {
+   "tenant_id": 2,
+   "user_id": 7
+  },
+  "call": "POST /auth/register-tenant",
+  "status": 201,
+  "step": "signup B"
+ },
+ {
+  "body": {
+   "access_token": "<token>",
+   "token_type": "bearer"
+  },
+  "call": "POST /auth/login",
+  "status": 200,
+  "step": "login admin@bravo.com"
+ },
+ {
+  "body": [],
+  "call": "GET /items",
+  "status": 200,
+  "step": "B sees no items"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Purchase order not found"
+  },
+  "call": "GET /purchase-orders/1",
+  "status": 404,
+  "step": "B cannot read A's PO"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Vendor not found"
+  },
+  "call": "POST /purchase-orders",
+  "status": 404,
+  "step": "B cannot use A's vendor"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Sales order not found"
+  },
+  "call": "POST /sales-orders/1/ship",
+  "status": 404,
+  "step": "B cannot ship A's SO"
+ },
+ {
+  "body": {
+   "detail": "User not found"
+  },
+  "call": "POST /users/2/deactivate",
+  "status": 404,
+  "step": "B cannot deactivate A's user"
+ },
+ {
+  "body": [],
+  "call": "GET /reports/stock",
+  "status": 200,
+  "step": "B stock report"
+ },
+ {
+  "body": {
+   "bytes": true,
+   "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  },
+  "call": "GET /imports/template",
+  "status": 200,
+  "step": "import template"
+ },
+ {
+  "body": {
+   "committed": false,
+   "errors": [],
+   "errors_truncated": false,
+   "ok": true,
+   "opening_stock_value": "6402.50",
+   "sheets": {
+    "BOMs": {
+     "create": 1,
+     "rows": 2,
+     "unchanged": 0
+    },
+    "Items": {
+     "create": 3,
+     "rows": 3,
+     "unchanged": 0
+    },
+    "OpeningStock": {
+     "create": 2,
+     "rows": 2,
+     "unchanged": 0
+    },
+    "Partners": {
+     "create": 2,
+     "rows": 2,
+     "unchanged": 0
+    },
+    "Warehouses": {
+     "create": 1,
+     "rows": 1,
+     "unchanged": 0
+    }
+   }
+  },
+  "call": "POST /imports/preview",
+  "status": 200,
+  "step": "import preview"
+ },
+ {
+  "body": {
+   "committed": true,
+   "errors": [],
+   "errors_truncated": false,
+   "ok": true,
+   "opening_stock_value": "6402.50",
+   "reconciliation": {
+    "by_warehouse": [
+     {
+      "items": 2,
+      "qty": "120.0000",
+      "value": "6402.50",
+      "warehouse": "W1"
+     }
+    ],
+    "gl_inventory": "6402.50",
+    "matches": true,
+    "stock_value": "6402.50"
+   },
+   "sheets": {
+    "BOMs": {
+     "create": 1,
+     "rows": 2,
+     "unchanged": 0
+    },
+    "Items": {
+     "create": 3,
+     "rows": 3,
+     "unchanged": 0
+    },
+    "OpeningStock": {
+     "create": 2,
+     "rows": 2,
+     "unchanged": 0
+    },
+    "Partners": {
+     "create": 2,
+     "rows": 2,
+     "unchanged": 0
+    },
+    "Warehouses": {
+     "create": 1,
+     "rows": 1,
+     "unchanged": 0
+    }
+   }
+  },
+  "call": "POST /imports/commit",
+  "status": 200,
+  "step": "import commit"
+ },
+ {
+  "body": {
+   "committed": true,
+   "errors": [],
+   "errors_truncated": false,
+   "ok": true,
+   "opening_stock_value": "0",
+   "reconciliation": {
+    "by_warehouse": [
+     {
+      "items": 2,
+      "qty": "120.0000",
+      "value": "6402.50",
+      "warehouse": "W1"
+     }
+    ],
+    "gl_inventory": "6402.50",
+    "matches": true,
+    "stock_value": "6402.50"
+   },
+   "sheets": {
+    "BOMs": {
+     "create": 0,
+     "rows": 2,
+     "unchanged": 1
+    },
+    "Items": {
+     "create": 0,
+     "rows": 3,
+     "unchanged": 3
+    },
+    "OpeningStock": {
+     "create": 0,
+     "rows": 2,
+     "unchanged": 2
+    },
+    "Partners": {
+     "create": 0,
+     "rows": 2,
+     "unchanged": 2
+    },
+    "Warehouses": {
+     "create": 0,
+     "rows": 1,
+     "unchanged": 1
+    }
+   }
+  },
+  "call": "POST /imports/commit",
+  "status": 200,
+  "step": "import again"
+ },
+ {
+  "body": {
+   "committed": false,
+   "errors": [
+    {
+     "message": "Missing column(s): uom, reorder_level, sale_price",
+     "row": 1,
+     "sheet": "Items"
+    },
+    {
+     "message": "Unknown sheet. Expected: Items, Partners, Warehouses, BOMs, OpeningStock",
+     "row": 0,
+     "sheet": "Mystery"
+    },
+    {
+     "message": "NOPE is not an item; W9 is not a warehouse; qty must be a positive number; unit_cost must be a number with up to 4 decimals",
+     "row": 2,
+     "sheet": "OpeningStock"
+    }
+   ],
+   "errors_truncated": false,
+   "ok": false,
+   "opening_stock_value": "0",
+   "sheets": {
+    "BOMs": {
+     "create": 0,
+     "rows": 0,
+     "unchanged": 0
+    },
+    "Items": {
+     "create": 0,
+     "rows": 0,
+     "unchanged": 0
+    },
+    "OpeningStock": {
+     "create": 0,
+     "rows": 1,
+     "unchanged": 0
+    },
+    "Partners": {
+     "create": 0,
+     "rows": 0,
+     "unchanged": 0
+    },
+    "Warehouses": {
+     "create": 0,
+     "rows": 0,
+     "unchanged": 0
+    }
+   }
+  },
+  "call": "POST /imports/commit",
+  "status": 200,
+  "step": "import with errors"
+ },
+ {
+  "body": {
+   "detail": null,
+   "error": "Please upload an Excel .xlsx file"
+  },
+  "call": "POST /imports/preview",
+  "status": 422,
+  "step": "import not excel"
+ },
+ {
+  "body": {
+   "detail": "Missing permission: import.write"
+  },
+  "call": "POST /imports/preview",
+  "status": 403,
+  "step": "import forbidden"
+ },
+ {
+  "body": [
+   {
+    "id": 6,
+    "kind": "raw",
+    "name": "Oil",
+    "reorder_level": "0.0000",
+    "sale_price": "0.00",
+    "sku": "OIL",
+    "uom": "l"
+   },
+   {
+    "id": 5,
+    "kind": "raw",
+    "name": "Rice",
+    "reorder_level": "50.0000",
+    "sale_price": "0.00",
+    "sku": "RICE",
+    "uom": "kg"
+   },
+   {
+    "id": 7,
+    "kind": "finished",
+    "name": "Snack",
+    "reorder_level": "0.0000",
+    "sale_price": "20.50",
+    "sku": "SNACK",
+    "uom": "pcs"
+   }
+  ],
+  "call": "GET /items",
+  "status": 200,
+  "step": "B after import /items"
+ },
+ {
+  "body": [
+   {
+    "gstin": null,
+    "id": 3,
+    "kind": "vendor",
+    "name": "Farm Co"
+   },
+   {
+    "gstin": "19ABCDE1234F1Z5",
+    "id": 4,
+    "kind": "customer",
+    "name": "Shop Co"
+   }
+  ],
+  "call": "GET /partners",
+  "status": 200,
+  "step": "B after import /partners"
+ },
+ {
+  "body": [
+   {
+    "code": "W1",
+    "id": 3,
+    "name": "Godown"
+   }
+  ],
+  "call": "GET /warehouses",
+  "status": 200,
+  "step": "B after import /warehouses"
+ },
+ {
+  "body": [
+   {
+    "below_reorder": false,
+    "item_id": 6,
+    "name": "Oil",
+    "qty": "20.0000",
+    "reorder_level": "0.0000",
+    "sku": "OIL",
+    "value": "2402.50"
+   },
+   {
+    "below_reorder": false,
+    "item_id": 5,
+    "name": "Rice",
+    "qty": "100.0000",
+    "reorder_level": "50.0000",
+    "sku": "RICE",
+    "value": "4000.00"
+   },
+   {
+    "below_reorder": false,
+    "item_id": 7,
+    "name": "Snack",
+    "qty": "0",
+    "reorder_level": "0.0000",
+    "sku": "SNACK",
+    "value": "0"
+   }
+  ],
+  "call": "GET /reports/stock",
+  "status": 200,
+  "step": "B after import /reports/stock"
+ },
+ {
+  "body": {
+   "accounts": [
+    {
+     "balance": "0",
+     "code": "1000",
+     "credit": "0",
+     "debit": "0",
+     "name": "Cash",
+     "type": "asset"
+    },
+    {
+     "balance": "0",
+     "code": "1100",
+     "credit": "0",
+     "debit": "0",
+     "name": "Accounts Receivable",
+     "type": "asset"
+    },
+    {
+     "balance": "6402.50",
+     "code": "1200",
+     "credit": "0.00",
+     "debit": "6402.50",
+     "name": "Inventory",
+     "type": "asset"
+    },
+    {
+     "balance": "0",
+     "code": "2000",
+     "credit": "0",
+     "debit": "0",
+     "name": "Accounts Payable",
+     "type": "liability"
+    },
+    {
+     "balance": "0",
+     "code": "2100",
+     "credit": "0",
+     "debit": "0",
+     "name": "GST Payable",
+     "type": "liability"
+    },
+    {
+     "balance": "-6402.50",
+     "code": "3000",
+     "credit": "6402.50",
+     "debit": "0.00",
+     "name": "Opening Balance Equity",
+     "type": "equity"
+    },
+    {
+     "balance": "0",
+     "code": "4000",
+     "credit": "0",
+     "debit": "0",
+     "name": "Sales",
+     "type": "income"
+    },
+    {
+     "balance": "0",
+     "code": "5000",
+     "credit": "0",
+     "debit": "0",
+     "name": "Cost of Goods Sold",
+     "type": "expense"
+    }
+   ],
+   "total_credit": "6402.50",
+   "total_debit": "6402.50"
+  },
+  "call": "GET /reports/trial-balance",
+  "status": 200,
+  "step": "B after import /reports/trial-balance"
+ },
+ {
+  "body": {
+   "consistent": true,
+   "mismatches": []
+  },
+  "call": "GET /reports/stock-ledger/reconcile",
+  "status": 200,
+  "step": "B after import /reports/stock-ledger/reconcile"
+ },
+ {
+  "body": {
+   "company": "Acme",
+   "email": "admin@acme.com",
+   "id": 1,
+   "permissions": [
+    "*"
+   ],
+   "role": "admin"
+  },
+  "call": "GET /me",
+  "status": 200,
+  "step": "me again"
+ },
+ {
+  "body": {
+   "detail": "You cannot deactivate yourself"
+  },
+  "call": "POST /users/1/deactivate",
+  "status": 409,
+  "step": "deactivate self"
+ },
+ {
+  "body": {
+   "detail": "User not found"
+  },
+  "call": "POST /users/999/deactivate",
+  "status": 404,
+  "step": "deactivate missing"
+ },
+ {
+  "body": {
+   "active": false,
+   "id": 3
+  },
+  "call": "POST /users/3/deactivate",
+  "status": 200,
+  "step": "deactivate p2"
+ },
+ {
+  "body": {
+   "detail": "User not found or inactive"
+  },
+  "call": "GET /me",
+  "status": 401,
+  "step": "deactivated user"
+ },
+ {
+  "body": {
+   "detail": "Incorrect email or password"
+  },
+  "call": "POST /auth/login",
+  "status": 401,
+  "step": "deactivated login"
+ },
+ {
+  "body": [
+   {
+    "action": "deactivate",
+    "at": "<time>",
+    "detail": {},
+    "entity": "user",
+    "entity_id": 3,
+    "id": 38,
+    "user_id": 1
+   },
+   {
+    "action": "confirm",
+    "at": "<time>",
+    "detail": {},
+    "entity": "sales_order",
+    "entity_id": 2,
+    "id": 35,
+    "user_id": 5
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "net": "50.00"
+    },
+    "entity": "sales_order",
+    "entity_id": 2,
+    "id": 34,
+    "user_id": 5
+   },
+   {
+    "action": "payment",
+    "at": "<time>",
+    "detail": {
+     "amount": "1079.99"
+    },
+    "entity": "sales_order",
+    "entity_id": 1,
+    "id": 33,
+    "user_id": 6
+   },
+   {
+    "action": "payment",
+    "at": "<time>",
+    "detail": {
+     "amount": "100"
+    },
+    "entity": "sales_order",
+    "entity_id": 1,
+    "id": 32,
+    "user_id": 6
+   },
+   {
+    "action": "invoice",
+    "at": "<time>",
+    "detail": {
+     "gross": "1179.99"
+    },
+    "entity": "sales_order",
+    "entity_id": 1,
+    "id": 31,
+    "user_id": 5
+   },
+   {
+    "action": "ship",
+    "at": "<time>",
+    "detail": {
+     "cogs": "75.00"
+    },
+    "entity": "sales_order",
+    "entity_id": 1,
+    "id": 30,
+    "user_id": 5
+   },
+   {
+    "action": "confirm",
+    "at": "<time>",
+    "detail": {},
+    "entity": "sales_order",
+    "entity_id": 1,
+    "id": 29,
+    "user_id": 5
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "net": "999.99"
+    },
+    "entity": "sales_order",
+    "entity_id": 1,
+    "id": 28,
+    "user_id": 5
+   },
+   {
+    "action": "release",
+    "at": "<time>",
+    "detail": {},
+    "entity": "production_order",
+    "entity_id": 2,
+    "id": 27,
+    "user_id": 4
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "production_order",
+    "entity_id": 2,
+    "id": 26,
+    "user_id": 4
+   },
+   {
+    "action": "complete",
+    "at": "<time>",
+    "detail": {
+     "cost": "125.00"
+    },
+    "entity": "production_order",
+    "entity_id": 1,
+    "id": 25,
+    "user_id": 4
+   },
+   {
+    "action": "release",
+    "at": "<time>",
+    "detail": {},
+    "entity": "production_order",
+    "entity_id": 1,
+    "id": 24,
+    "user_id": 4
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "production_order",
+    "entity_id": 1,
+    "id": 23,
+    "user_id": 4
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "total": "200000.00"
+    },
+    "entity": "purchase_order",
+    "entity_id": 4,
+    "id": 22,
+    "user_id": 2
+   },
+   {
+    "action": "cancel",
+    "at": "<time>",
+    "detail": {
+     "reason": "changed mind"
+    },
+    "entity": "purchase_order",
+    "entity_id": 3,
+    "id": 21,
+    "user_id": 2
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "total": "10.00"
+    },
+    "entity": "purchase_order",
+    "entity_id": 3,
+    "id": 20,
+    "user_id": 2
+   },
+   {
+    "action": "reject",
+    "at": "<time>",
+    "detail": {
+     "reason": "not needed"
+    },
+    "entity": "purchase_order",
+    "entity_id": 2,
+    "id": 19,
+    "user_id": 3
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "total": "1.00"
+    },
+    "entity": "purchase_order",
+    "entity_id": 2,
+    "id": 18,
+    "user_id": 2
+   },
+   {
+    "action": "payment",
+    "at": "<time>",
+    "detail": {
+     "amount": "500"
+    },
+    "entity": "purchase_order",
+    "entity_id": 1,
+    "id": 17,
+    "user_id": 6
+   },
+   {
+    "action": "receive",
+    "at": "<time>",
+    "detail": {
+     "value": "820.00"
+    },
+    "entity": "purchase_order",
+    "entity_id": 1,
+    "id": 16,
+    "user_id": 4
+   },
+   {
+    "action": "receive",
+    "at": "<time>",
+    "detail": {
+     "value": "630.00"
+    },
+    "entity": "purchase_order",
+    "entity_id": 1,
+    "id": 15,
+    "user_id": 4
+   },
+   {
+    "action": "approve",
+    "at": "<time>",
+    "detail": {},
+    "entity": "purchase_order",
+    "entity_id": 1,
+    "id": 14,
+    "user_id": 3
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "total": "1450.00"
+    },
+    "entity": "purchase_order",
+    "entity_id": 1,
+    "id": 13,
+    "user_id": 2
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "role": "accountant"
+    },
+    "entity": "user",
+    "entity_id": 6,
+    "id": 12,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "role": "sales"
+    },
+    "entity": "user",
+    "entity_id": 5,
+    "id": 11,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "role": "warehouse"
+    },
+    "entity": "user",
+    "entity_id": 4,
+    "id": 10,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "role": "purchaser"
+    },
+    "entity": "user",
+    "entity_id": 3,
+    "id": 9,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {
+     "role": "purchaser"
+    },
+    "entity": "user",
+    "entity_id": 2,
+    "id": 8,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "bom",
+    "entity_id": 1,
+    "id": 7,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "partner",
+    "entity_id": 2,
+    "id": 6,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "partner",
+    "entity_id": 1,
+    "id": 5,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "warehouse",
+    "entity_id": 1,
+    "id": 4,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "item",
+    "entity_id": 3,
+    "id": 3,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "item",
+    "entity_id": 2,
+    "id": 2,
+    "user_id": 1
+   },
+   {
+    "action": "create",
+    "at": "<time>",
+    "detail": {},
+    "entity": "item",
+    "entity_id": 1,
+    "id": 1,
+    "user_id": 1
+   }
+  ],
+  "call": "GET /reports/audit",
+  "status": 200,
+  "step": "audit after all"
+ }
+]

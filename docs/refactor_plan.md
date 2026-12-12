@@ -1,6 +1,7 @@
 # Step 0.1: modular refactor plan (pure move, zero behaviour change)
 
-Baseline: commit e3a8e59, 77 tests passing on PostgreSQL 16, 43 API operations, 21 tables.
+Baseline: commit fab34bf, 81 tests passing on PostgreSQL 16 (migrated template database per test), 43 API
+operations, 21 tables.
 Nothing in this step changes what the API accepts, returns, stores or locks. Code moves; cross-module table access
 becomes service calls that run the same SQL.
 
@@ -205,7 +206,7 @@ Permission checks that become `identity.service` calls (identity owns the role -
 | app/services/sales.py:24 | zero-price lines need an admin | `identity.service.allowed(ctx.role, "*")` |
 | app/routers/auth.py:87-88, 117 | role list for `POST /users` (422 text lists the roles) and the permission list in `GET /me` | inside identity: `identity.service.role_names()` and `permissions_for(role)`, same 422 text and same `/me` body |
 
-SQL that sits in routers today (same module after the split, moved into services in commit 0.1.5):
+SQL that sits in routers today (moved into its own module's service in that module's stage):
 `app/routers/auth.py:55-65, 75, 89-97, 102-110, 116`; `app/routers/masters.py:50-59, 64-113`;
 `app/routers/operations.py:66-85` (`_list`, `_one`); `app/routers/reports.py:16-22, 45-54, 60-63`.
 
@@ -232,7 +233,7 @@ SQL that sits in routers today (same module after the split, moved into services
 - Commands: `python -m app.bootstrap`, `python -m app.maintenance`, `uvicorn app.main:app`, `scripts/smoke_e2e.py`
   and `redteam_probe.py` keep working (CI runs all of them).
 
-## 7. Tests: old -> new (77 tests)
+## 7. Tests: old -> new (81 tests)
 Only imports, `ROOT` paths (one level deeper: `Path(__file__).resolve().parents[2]`), monkeypatch targets and the
 `import app.config` string change. No assertion changes. `tests/conftest.py` stays where it is; tests import
 `from tests.conftest import ...`.
@@ -262,48 +263,57 @@ Only imports, `ROOT` paths (one level deeper: `Path(__file__).resolve().parents[
 | tests/imports/test_excel_import.py | all 9 functions of test_import.py (test_validation_messages x5) | 13 |
 | tests/flows/test_end_to_end.py | test_buy_make_sell_end_to_end (erp); test_gl_inventory_always_equals_stock_valuation, test_line_limit_and_price_control_and_headers (security); test_list_sales_and_production_orders (workflow_api) | 4 |
 | tests/db/test_postgres_hardening.py | all 11 tests of test_postgres_hardening.py | 11 |
-| **Total** | | **77** |
+| tests/db/test_test_database.py | all 4 tests of test_test_database.py (step 0.0b) | 4 |
+| **Total** | | **81** |
 
 Changed patch targets: `app.routers.auth.settings` -> `app.modules.identity.router.settings` (the signup check
-stays in the router); `app.routers.masters.select` -> `app.modules.catalog.router.select` in 0.1.4, then
-`app.modules.catalog.service.select` in 0.1.5. catalog, partners and finance have no tests of their own yet
+stays in the router); `app.routers.masters.select` -> `app.modules.catalog.service.select` (0.1.3, where the
+`GET /items` query moves into the catalog service). catalog, partners and finance have no tests of their own yet
 (they are covered through flows); adding them belongs to later steps, not to this pure move.
 
 ## 8. Commit sequence
-Each commit passes the full checks in section 9. Use `git mv` where a whole file moves, to keep its history.
+One stage per commit, in this order. Each commit passes the full checks in section 9. Use `git mv` where a whole
+file moves, to keep its history. A module's stage moves its models, service, router and schemas, moves the SQL in
+its router into its service, and turns every other place that touches its tables (section 5) into a call to its
+service, so after the stage no code outside the module imports its models. Until a code path's own module moves,
+it stays in the old files (`app/models.py`, `app/services/`, `app/routers/`), which shrink stage by stage and are
+deleted when empty; no re-export shims.
 
 | Commit | Content |
 |---|---|
-| 0.1.0 | `scripts/api_fingerprint.py` and the baseline files in `docs/refactor/baseline/` (no app change) |
-| 0.1.1 | Create `app/core/` (config, db with column helpers, security, deps, context, errors, ratelimit, types); update every import (app, alembic/env.py, scripts, redteam_probe.py, tests) |
-| 0.1.2 | Split `app/models.py` into the module models.py files and core audit, idempotency and numbering; add `app/registry.py`; delete `app/models.py` |
-| 0.1.3 | Split `app/services/` into module service.py files and core functions; `ensure_items` to catalog, `ensure_warehouse` to inventory; `PERMISSIONS` and `allowed` from `app/core/security.py` to `identity/service.py`; delete `app/services/` |
-| 0.1.4 | Split `app/routers/` into module router.py and schemas.py files, core http, schemas and router; main includes the new routers; delete `app/routers/`; update patch targets |
-| 0.1.5 | Move SQL out of routers into services (identity, catalog, partners, inventory, production, procurement, sales, finance, core audit) |
-| 0.1.6a-f | Replace cross-module table access (section 5) with service calls, one commit per consumer: core and identity, procurement, production, sales, imports, inventory stock report |
-| 0.1.7 | Move tests to `tests/<module>/` per section 7 |
-| 0.1.8 | Add `tests/core/test_module_boundaries.py`: an AST scan that fails if module code imports another module's models, if a router imports query builders or `Session.execute` SQL, or if core imports a module (except `core.deps` -> `identity.service`) |
-| 0.1.9 | Update README (layout) and remove the transition notes |
+| 0.1.0 | `scripts/api_fingerprint.py` and the baseline files in `docs/refactor_baseline/` (no app change) |
+| 0.1.1 | `app/core/`: config, db with column helpers, security (hashing and JWT only), deps, context, errors, ratelimit, types, audit, idempotency, numbering, http, schemas, router (`GET /reports/audit`); `PERMISSIONS` and `allowed` stay in `app/security.py` until 0.1.2 |
+| 0.1.2 | identity (tenants, users, `PERMISSIONS`, `allowed`, signup, login, users admin, `/me`; `core.deps` and `bootstrap` go through `identity.service`) |
+| 0.1.3 | catalog (items; `ensure_items`) |
+| 0.1.4 | partners |
+| 0.1.5 | inventory (warehouses, stock balances, stock ledger; `ensure_warehouse`; stock reports) |
+| 0.1.6 | procurement |
+| 0.1.7 | production (BOMs and production orders) |
+| 0.1.8 | sales |
+| 0.1.9 | finance (accounts, journals, trial balance, P&L) |
+| 0.1.10 | imports |
+| 0.1.11 | tests moved to `tests/<module>/` per section 7; `tests/core/test_module_boundaries.py` (an AST scan that fails if module code imports another module's models, if core imports a module other than `core.deps` -> `identity.service`, if a service imports `core.deps`, or if a router runs SQL); `main.py` reduced to wiring; README layout |
 
-Before 0.1.0: step 0.0b (risk R1 in `docs/risks_register.md`), so the suite runs with the production triggers
-installed. Today 66 of the 77 tests run on a `create_all` schema without them (`tests/conftest.py:19-20`).
-Right after 0.1.9: step 0.1b fixes risks R2-R7 from the register, one commit each, each with a test that fails
+Before 0.1.0: step 0.0b (risk R1 in `docs/risks_register.md`, done in fab34bf), so the suite runs with the
+production triggers installed.
+Right after 0.1.11: step 0.1b fixes risks R2-R7 from the register, one commit each, each with a test that fails
 before the fix. They are kept out of 0.1 because they change behaviour.
 
 ## 9. Proof that nothing changed
 Captured once before 0.1.1 (on PostgreSQL, the production database) and compared after every commit.
 
-1. **Tests:** `pytest -q` on PostgreSQL gives 77 passed. `pytest --collect-only -q` is saved; after the move the
+1. **Tests:** `pytest -q` on PostgreSQL gives 81 passed. `pytest --collect-only -q` is saved; after the move the
    set of `function[parameters]` names is identical (paths differ) and all pass. The boundary test from 0.1.8 is
    the only addition.
 2. **Schema:** on a fresh database, `alembic upgrade head` then `alembic check` reports
    "No new upgrade operations detected". In addition, `api_fingerprint.py ddl` compiles `CREATE TABLE` and
    `CREATE INDEX` for every table in `Base.metadata` (PostgreSQL dialect, sorted) to
-   `docs/refactor/baseline/schema.sql`; it must be byte-identical. This also catches changes `alembic check`
+   `docs/refactor_baseline/schema_before.sql`; it must be byte-identical. This also catches changes `alembic check`
    ignores.
-3. **Route list:** `api_fingerprint.py routes` writes one sorted line per operation: method, path, required
+3. **Route list:** `api_fingerprint.py routes` writes one sorted `METHOD PATH` line per operation and the OpenAPI
+   sha256 to `docs/refactor_baseline/routes_before.txt`; `api_fingerprint.py api` adds, per operation, the required
    permission (read from the `require(...)` dependency) and whether it takes `Idempotency-Key`, to
-   `docs/refactor/baseline/routes.txt`. After: `git diff --no-index` shows nothing. (On FastAPI 0.165 the route
+   `docs/refactor_baseline/api_before.txt`. After: `git diff --no-index` shows nothing. (On FastAPI 0.165 the route
    walk must go through `_IncludedRouter.original_router`; the method and path list is cross-checked against
    `app.openapi()`.)
 4. **OpenAPI:** the full document from `app.openapi()` (dev mode, keys sorted) must be identical. This covers
@@ -314,6 +324,9 @@ Captured once before 0.1.1 (on PostgreSQL, the production database) and compared
    failures, cross-tenant 404s, idempotent retries and a key reused with another body. Status codes and bodies
    are saved with volatile fields masked (tokens, request ids, timestamps). They must be identical, on
    PostgreSQL and on SQLite.
+6. **SQL trace:** `api_fingerprint.py sqltrace` records every statement the transcript runs, with parameters, in
+   order. `SELECT ... FOR UPDATE` statements keep their exact order (lock order); statements inside one flush are
+   sorted, because SQLAlchemy orders unrelated tables in a flush by `module.Class` name, which the move changes.
 
 ## 10. Risks during the refactor and how they are handled
 - **Import cycles:** `core.deps` -> `identity.service` -> `core.audit` -> `Ctx`, and `identity.service` ->
