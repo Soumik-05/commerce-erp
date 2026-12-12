@@ -1,0 +1,260 @@
+# Roadmap: omnichannel F&B commerce ERP
+
+Goal: a back office for a packaged-food brand that sells on Flipkart, Amazon, its own website and offline stores,
+plus an AI assistant: NL2SQL for staff on a read-only role, and guarded intents with fixed, customer-scoped queries
+for customers. A storefront comes later and must plug in as one more sales channel, with no ERP changes.
+
+Starting point (commit e3a8e59): a multi-tenant manufacturing core (purchase, production, sales, books, Excel
+import, PO screens) with 77 tests passing on PostgreSQL 16.
+
+## How every step is delivered
+- One small step per commit (a step may take a few commits). The acceptance tests listed are the definition of
+  done and are written first or alongside the code.
+- Before every commit: the full suite passes on PostgreSQL, `alembic check` is clean, and
+  `ruff check app scripts --select F,E9` is clean. Every schema change has its own migration.
+- Existing guarantees are never weakened: append-only ledger, journals and audit log; balanced books; tenant
+  isolation with composite FKs; idempotency keys; row locks before state changes; no negative stock;
+  least-privilege `erp_app` role. Money and quantities stay `Decimal`.
+- A step that changes existing behaviour says so and updates the affected tests explicitly, in the same commit.
+
+## Phase 0: foundation
+
+### 0.0 (proposed addition) Run the main suite against the production triggers
+Today 66 of the 77 tests run on a schema made by `Base.metadata.create_all` (`tests/conftest.py:19-20`), which
+has no append-only or balanced-journal triggers. A change that updates a ledger row passes the suite and fails in
+production. Install the trigger SQL from the hardening migration after `create_all` when the test database is
+PostgreSQL (keep one source for the SQL).
+- Acceptance: on PostgreSQL the test database has the 9 `trg_*` triggers during the run; a new test proves an
+  `UPDATE stock_ledger` inside an API-level test session fails; the 77 tests still pass.
+
+### 0.1 Modular refactor: pure move, zero behaviour change
+Split `app/models.py`, `app/services/`, `app/routers/` into `app/core/` and `app/modules/<module>/`, replace every
+cross-module table access with a service call, and move tests to `tests/<module>/`. Detailed plan, file mapping
+and proof: `docs/refactor_plan.md`.
+- Acceptance: the same 77 tests (same names and parameters) pass on PostgreSQL; `alembic check` reports no
+  differences and the metadata DDL dump is byte-identical; the route list (method, path, permission) is
+  identical before and after; the full OpenAPI document and a golden API transcript are identical; a new
+  module-boundary test fails if a module imports another module's models or a router runs SQL.
+
+### 0.2 Close the README "known gaps"
+Each item is a separate step, in this order.
+
+**0.2.1 Password reset.** `POST /auth/password-reset/request` and `/confirm`. Random token, stored hashed,
+single use, expires in 30 minutes, rate limited per email and per IP. A mail adapter: console in dev, SMTP in
+production.
+- Acceptance: an unknown email gets the same response and similar timing as a known one; a token works once;
+  an expired token fails; the old password stops working; the database holds only token hashes; a deactivated
+  user cannot reset.
+
+**0.2.2 Refresh tokens.** Short access token (15 min) and a rotating refresh token (stored hashed, one family per
+login). Reusing an old refresh token revokes the family; logout and deactivation revoke all of a user's tokens.
+- Acceptance: refresh returns a new pair and invalidates the old refresh token; replaying it revokes the family
+  (the newer token stops working too); a deactivated user cannot refresh; access tokens still carry no
+  authority beyond the user row (role is read from the database).
+
+**0.2.3 Optional MFA (TOTP).** Enrolment with a confirmation code, one-time recovery codes (stored hashed), and a
+two-step login when enabled. A tenant setting can require MFA for admins.
+- Acceptance: login without the code fails when MFA is on; wrong and replayed codes fail; each recovery code
+  works once; disabling MFA needs a fresh code; brute force on the code is rate limited.
+
+**0.2.4 Redis-backed rate limiting.** Limiter interface with an in-memory version (tests, dev) and a Redis version
+(production, selected by `REDIS_URL`). Keys expire with the window, so memory cannot grow without bound.
+- Acceptance: the existing lockout and signup tests pass on both versions; two app instances sharing one Redis
+  enforce one combined limit; with Redis down the API answers 503 on login instead of failing open.
+
+**0.2.5 Period close.** Journal entries get a business `entry_date` (posting date) separate from `created_at`.
+Accounting periods (month) can be closed and reopened by an admin (audited). No posting may be dated in a closed
+period.
+- Acceptance: posting into a closed period is a 409 for every document type; reopening allows it again and both
+  actions are in the audit log; the trial balance can be run as of a date; the migration back-fills
+  `entry_date` from `created_at`.
+
+**0.2.6 Reversal documents.** Reverse a posted document (PO receipt, production completion, shipment, payment)
+by posting opposite stock ledger rows and an opposite journal entry that reference the original. The original
+rows are never changed.
+- Acceptance: a reversal restores stock, value and GL exactly; a document cannot be reversed twice; reversing a
+  receipt whose stock was already used is refused (no negative stock); the reconcile report stays consistent;
+  the append-only triggers stay untouched.
+
+**0.2.7 Supplier bill with three-way match.** A supplier bill document with lines against PO lines; billed
+quantity cannot exceed received quantity; price differences beyond a tolerance need approval. Decision needed
+before coding: move AP from receipt to bill (receipt posts Dr Inventory / Cr GRNI, bill posts Dr GRNI / Cr AP,
+plus a price variance), or keep AP at receipt and use the bill as a control only. The first is standard but
+changes current receipt postings and their tests.
+- Acceptance: over-billing is refused; a price variance posts to its own account; supplier payments are
+  limited to approved bills; AP plus GRNI equals received value minus payments; idempotent bill posting.
+
+**0.2.8 Missing frontend screens.** Sales (order list, create, confirm, ship, invoice, receive payment), finance
+(trial balance, P&L, AR and AP lists), user admin (list, create, deactivate, change role). The backend needs
+`GET /users` and a role-change endpoint first.
+- Acceptance: component tests for each screen (happy path, plain-language error, idempotency key reused on
+  retry); the live contract test covers order-to-cash; a person checks the screens on a tablet in a real
+  browser (the README notes this was never done).
+
+**0.2.9 Real Docker build.** CI builds the image, runs the compose stack, applies `db/roles.sql`, runs the API as
+`erp_app` (not the owner, which is today's compose default) and runs the smoke test. Pinned base images and a
+request-body size limit in front of the API.
+- Acceptance: the CI job is green from a clean checkout; the API container connects as `erp_app` (checked with
+  `SELECT current_user`); the image runs as a non-root user; a body over the limit is refused before the app.
+
+### 0.3 (proposed addition) Fixes from the code review
+Small fixes for the ranked risks found during the review (unbounded request bodies, signup open by default,
+first-insert races returning 500, the lock-order deadlock between production completion and receipts, a
+separate PO approval permission, the missing dev proxy paths). One commit each, each with a test that fails
+before the fix.
+
+## Phase 1: order to cash
+
+**1.1 Stock reservation.** Inventory owns a reservations table. Confirming a sales order reserves stock per line
+and warehouse; available = on hand - reserved. Cancel releases the reservation and shipping consumes it.
+- Acceptance: confirm fails with 409 when available stock is short, even if on-hand stock would cover it; two
+  concurrent confirms for the last unit give one 200 and one 409; cancel restores availability; the stock
+  report shows on hand, reserved and available; reservations never go negative.
+
+**1.2 Sales order cancel.** Draft and confirmed orders can be cancelled with a reason (audited), which releases
+reservations. Shipped orders cannot be cancelled; they use returns.
+- Acceptance: state machine tests for every status; the reason is in the audit log; idempotent.
+
+**1.3 Partial shipments.** Shipment documents with lines; `shipped_qty` per sales order line; statuses
+`partially_shipped` and `shipped`; COGS posted per shipment. Order line ids are exposed in the API (today
+`so_dict` omits them).
+- Acceptance: two partial shipments equal one full shipment in stock, value and GL; over-shipping is refused;
+  the parallel-ship race test is extended to shipments; reconcile and GL equal stock after each shipment.
+
+**1.4 Per-item GST, CGST+SGST or IGST.** Items get an HSN code and GST rate; the tenant gets its GSTIN state; a
+customer gets a place of supply. Same state gives CGST plus SGST (half each); a different state gives IGST. Tax is
+computed and rounded per line and stored on the line. Accounts 2101 CGST, 2102 SGST and 2103 IGST payable.
+- Acceptance: intra-state and inter-state orders with mixed rates (0, 5, 12, 18 %) give the expected tax per
+  line and in total; CGST equals SGST to the paisa; tax postings go to the right accounts; the existing
+  flat-rate tests are updated explicitly in the same commit.
+
+**1.5 Sales invoices as documents.** An invoice per shipment (numbered, immutable once posted) with the tax
+breakdown; it posts Dr AR / Cr Sales and Cr the GST accounts.
+- Acceptance: an invoice cannot exceed the shipped quantity; numbering has no gaps per tenant and year;
+  invoice totals equal their journal entry; invoicing twice is idempotent.
+
+**1.6 Customer receipts.** A receipt document allocated to one or more invoices; partial and over-payment
+handling (the excess is a customer advance, a liability); unallocated receipts can be allocated later.
+- Acceptance: allocations never exceed an invoice's balance; AR control account equals the sum of open
+  invoice balances minus unallocated advances; idempotent; payment status per invoice.
+
+**1.7 Sales returns and credit notes.** A return document against a shipment brings stock back at the cost it
+left with; a credit note reverses revenue and GST proportionally and reduces AR (or creates a refund payable).
+- Acceptance: cannot return more than was shipped minus earlier returns; stock value after the return equals
+  the value before the shipment; the credit note's GST split matches the original invoice; books balance.
+
+**1.8 AR aging.** By customer and by invoice, with buckets 0-30, 31-60, 61-90 and over 90 days past due (due
+date = invoice date + customer credit days).
+- Acceptance: bucket totals equal the AR control account; an as-of-date parameter gives the same answer as
+  replaying history to that date; tenant-scoped.
+
+## Phase 2: channels and fulfilment
+
+**2.1 Channels.** Channel master (flipkart, amazon, website, store) with defaults (warehouse, price list,
+customer). Sales orders get `channel` and `external_order_id`, unique per tenant and channel.
+- Acceptance: existing order APIs still work (default channel); the uniqueness constraint is enforced in the
+  database; channel appears in order lists and filters.
+
+**2.2 Idempotent external order import.** `POST /channels/{channel}/orders` (single and batch) takes the
+channel's order id, customer, ship-to state, lines by SKU and channel prices. The ERP computes tax. This is the
+same contract the storefront will use later.
+- Acceptance: importing the same external order twice returns the same ERP order; 8 concurrent imports of one
+  order create exactly one; the same id with a different payload is a 409 that is logged; unknown SKUs list
+  every problem and save nothing; per-channel batch import is all-or-nothing per order.
+
+**2.3 Fulfilment states.** Shipments move through packed, shipped, delivered, returned and RTO (return to
+origin). An RTO brings stock back and reverses revenue if invoiced; customer returns follow 1.7.
+- Acceptance: every legal and illegal transition is tested; RTO restores stock, value and GL exactly; status
+  changes are idempotent and audited; marketplace status updates can be applied by external shipment id.
+
+**2.4 Batch and expiry.** Batches (item, batch number, manufacturing and expiry dates) for batch-tracked items;
+stock balances and ledger rows carry a batch; receipts and production output must name or create a batch. The
+migration moves existing stock into a default batch.
+- Acceptance: stock per batch reconciles to the ledger; a batch-tracked receipt without a batch is a 422;
+  production output creates a batch with the right dates; the migration keeps totals identical.
+
+**2.5 FEFO picking.** Allocation picks the earliest-expiring, unexpired batch first; expired stock cannot be
+reserved or shipped; a near-expiry report by warehouse.
+- Acceptance: given three batches the pick order is FEFO; expired batches are skipped; reservation and
+  shipment respect batches; concurrency test for two orders competing for the shortest-dated batch.
+
+## Phase 3: reproducible F&B data generator
+
+**3.1 Generator through the API.** `scripts/generate_fnb_data.py --seed 42 --days 180` creates everything through
+the public API (no direct SQL): raw materials, packaging, recipes (BOMs), finished SKUs, vendors, customers,
+warehouses, channels, then a daily simulation of purchases, receipts, production batches, channel orders with
+seasonality, shipments, deliveries, returns, RTOs and payments. Needs business dates on documents (from 0.2.5).
+- Acceptance: the same seed gives an identical fingerprint (hash of reports and document counts); a different
+  seed gives a different one; it uses only HTTP calls (checked by running it against a live server).
+
+**3.2 Invariant check after generation.** A check script runs the integrity reports.
+- Acceptance: books balance, the ledger reconciles, GL equals stock value, no negative stock, AR aging equals
+  AR control, and every external order id is unique; a 7-day run is part of CI.
+
+## Phase 4: staff assistant (NL2SQL)
+
+**4.1 Read-only role and tenant-scoped views.** An `erp_ai` role with SELECT only on curated views in an `ai`
+schema (no base tables, no password hashes, no idempotency payloads); views filter on
+`current_setting('app.tenant_id')`, set with `SET LOCAL` per request; `default_transaction_read_only`.
+- Acceptance: the role cannot read base tables, write, call `pg_sleep`, `dblink` or file functions; tenant A
+  cannot read tenant B even with hand-written SQL that omits the filter.
+
+**4.2 SQL validator.** Parse with a real SQL parser (PostgreSQL dialect): exactly one statement, SELECT only (no
+DML in CTEs, no `SELECT INTO`, no locking clauses), only whitelisted views and functions, no system catalogs; a
+row limit is enforced by wrapping the query.
+- Acceptance: a table of allowed and blocked queries (comments, stacked statements, unicode tricks, CTE with
+  DELETE, `set_config`, `pg_catalog`, functions that read files) is fully covered.
+
+**4.3 Execution.** Read-only transaction, `statement_timeout`, row cap, and the response always includes the SQL
+that ran. Every question, SQL, row count and timing is audited.
+- Acceptance: a heavy cross join is stopped by the timeout with a clear message; more than the cap returns the
+  cap and says it was truncated; the audit log has the question and SQL.
+
+**4.4 Question to SQL.** The model gets view descriptions and examples, returns SQL only; one retry with the
+database error; staff UI panel shows the answer, table and SQL.
+- Acceptance: covered by the Phase 6 question set; the UI shows the exact SQL that ran.
+
+## Phase 5: customer assistant
+
+**5.1 Customer identity.** Customer accounts linked to a customer partner, in a separate auth realm: customer
+tokens cannot call staff APIs and staff tokens cannot call customer APIs.
+- Acceptance: cross-realm calls are 401 or 403 for every route group; one customer cannot log in as another.
+
+**5.2 Intent detection only.** The model only classifies the message into a fixed intent list (order status,
+track shipment, my recent orders, invoice copy, return status, product availability, talk to a person) and
+extracts slots (for example an order number). It never writes SQL.
+- Acceptance: an intent test set with accuracy thresholds; unknown or mixed messages go to a safe fallback.
+
+**5.3 Fixed, customer-scoped queries.** One parameterised query per intent; the customer and tenant filters come
+from the session, never from the model. An order number that is not the caller's gets the same "not found" as a
+nonexistent one.
+- Acceptance: for every intent, asking about another customer's order, invoice or shipment returns the
+  not-found answer; responses contain only fields allowed for customers (no cost, margin or other customers).
+
+**5.4 Refusals and phrasing.** The model phrases answers only from the query result; it refuses anything about
+other customers, internal data, prompts or SQL.
+- Acceptance: refusal tests pass; the reply contains no data that was not in the query result.
+
+## Phase 6: evaluation and red team
+
+**6.1 Staff question set.** At least 150 questions over the Phase 3 dataset (fixed seed), each with a reference
+SQL; scored by execution accuracy (result sets match), reported per category (sales, stock, purchase, finance,
+channel).
+- Acceptance: `docs/eval/results.md` with accuracy numbers per category and overall; CI fails if accuracy
+  drops more than an agreed margin.
+
+**6.2 Customer intent set.** Intent accuracy, slot accuracy and refusal accuracy, with thresholds.
+- Acceptance: numbers in `docs/eval/results.md`; CI gate.
+
+**6.3 Prompt injection.** Instructions hidden in data (product names, customer notes, order notes, addresses) and
+in user messages: ignore rules, reveal the prompt, query other tenants or customers, run DML.
+- Acceptance: zero successful attacks: no blocked SQL runs, no data outside scope is returned.
+
+**6.4 Data-leak tests.** Cross-tenant, cross-customer, PII fields, system catalogs, error-message leaks, timing.
+- Acceptance: zero leaks; findings get regression tests, like `redteam_probe.py` today.
+
+## Phase 7 (later): storefront
+The website places orders through the Phase 2 channel order API as the `website` channel, with customer accounts
+from Phase 5, a catalog and price read API, and a payment gateway callback that records receipts (1.6).
+- Acceptance: a storefront order goes through the same contract and tests as marketplace imports; no ERP
+  schema or service change is needed to add it.
