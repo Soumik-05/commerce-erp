@@ -6,7 +6,8 @@ from app.core.context import Ctx
 from app.core.db import get_db
 from app.core.deps import require
 from app.core.http import out
-from ..services import imports
+
+from . import service as imports
 
 router = APIRouter(prefix="/imports", tags=["import"])
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
