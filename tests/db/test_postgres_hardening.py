@@ -236,6 +236,47 @@ def test_backup_restore_verifies_good_data_and_catches_corruption(client, world,
     assert r.returncode != 0 and "checksum mismatch" in r.stdout
 
 
+FAKE_TOOL = """#!/bin/sh
+if [ "$1" = --version ]; then echo "{tool} (PostgreSQL) {major}.2 (Ubuntu {major}.2-1.pgdg26.04+1)"; exit 0; fi
+echo "fake {tool} ran" >&2; exit 3
+"""
+
+
+def fake_client_tools(tmp_path, major) -> dict:
+    """PATH with pg_dump and pg_restore first that report PostgreSQL `major` (as the PGDG builds print it) and fail
+    loudly if asked to do anything else; psql stays the real one."""
+    bin_dir = tmp_path / f"pg{major}"
+    bin_dir.mkdir()
+    for tool in ("pg_dump", "pg_restore"):
+        (bin_dir / tool).write_text(FAKE_TOOL.format(tool=tool, major=major), newline="\n")
+        (bin_dir / tool).chmod(0o755)
+    return {"PATH": str(bin_dir) + os.pathsep + os.environ["PATH"]}
+
+
+@needs_shell
+def test_backup_and_restore_refuse_client_tools_newer_than_the_server(pg_admin, tmp_path):
+    """R20: on CI the runner's pg_restore was newer than the PostgreSQL 16 service and failed on SET
+    transaction_timeout. Both scripts stop before doing anything; the server's own major version passes."""
+    server = int(pg_admin.execute(sa.text("SHOW server_version_num")).scalar()) // 10000
+    admin_url = plain(make_url(URL).set(database="postgres").render_as_string(hide_password=False))
+    backups, dump = tmp_path / "backups", tmp_path / "erp_x.dump"
+    dump.write_bytes(b"never read")
+
+    newer = fake_client_tools(tmp_path, server + 1)
+    b = run_script("backup.sh", {**newer, "PG_URL": plain(URL), "BACKUP_DIR": str(backups)})
+    assert b.returncode != 0 and f"pg_dump {server + 1} is newer than the PostgreSQL {server} server" in b.stderr, b.stdout + b.stderr
+    assert "fake pg_dump ran" not in b.stderr and not list(backups.glob("*")), b.stderr   # no dump written
+    r = run_script("restore_test.sh", {**newer, "PG_ADMIN_URL": admin_url}, str(dump))
+    assert r.returncode != 0 and f"pg_restore {server + 1} is newer than the PostgreSQL {server} server" in r.stderr, r.stdout + r.stderr
+    assert "fake pg_restore ran" not in r.stderr, r.stderr                                 # nothing restored
+
+    same = fake_client_tools(tmp_path, server)                   # passes the check, so the (fake) tool runs
+    b = run_script("backup.sh", {**same, "PG_URL": plain(URL), "BACKUP_DIR": str(backups)})
+    assert "fake pg_dump ran" in b.stderr and "newer than" not in b.stderr, b.stdout + b.stderr
+    r = run_script("restore_test.sh", {**same, "PG_ADMIN_URL": admin_url}, str(dump))
+    assert "fake pg_restore ran" in r.stderr and "newer than" not in r.stderr, r.stdout + r.stderr
+
+
 @needs_shell
 def test_backup_retention_deletes_only_old_files(tmp_path):
     old = tmp_path / "erp_20200101T000000Z.dump"

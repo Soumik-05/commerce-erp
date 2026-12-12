@@ -43,7 +43,9 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
   In production the API refuses to start if its role is a superuser, owns the tables or is a member of their owner.
 - **Backups:** `scripts/backup.sh` (pg_dump + checksum + retention) and `scripts/restore_test.sh`, which restores
   into a scratch DB and checks journals balance, balances == ledger, no negative stock, GL == stock value.
-  A tampered or silently corrupted backup fails verification.
+  A tampered or silently corrupted backup fails verification. Both stop before doing anything if `pg_dump` or
+  `pg_restore` is newer than the server (newer tools write what an older server cannot load): put the server's own
+  client tools first on `PATH` (Debian/Ubuntu: `/usr/lib/postgresql/16/bin`).
 - **Migrations:** `alembic upgrade head` (PostgreSQL). The hardening migration back-fills tenant ids and REFUSES to run
   (rolling back fully) if existing data already crosses tenants. `alembic check` confirms models == migrations.
 - `python -m app.maintenance purge-idempotency 7` (run as the DB owner, the app role cannot delete; with compose:

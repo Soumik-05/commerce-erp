@@ -54,6 +54,19 @@ tests are in the register.
 - Acceptance: each risk's tests from the register pass on PostgreSQL, and the register marks the risk fixed with
   its commit.
 
+### 0.1c Make CI green
+The GitHub Actions run on cc14a08 failed in two jobs (test and docker; pitr and ui passed). One commit per item.
+- R20: CI installs the PostgreSQL 16 client tools (PGDG) and puts them first on PATH where backup and restore run;
+  `backup.sh` and `restore_test.sh` refuse client tools newer than the server.
+- R21: `scripts/smoke_e2e.py` calls a running API over HTTP with the Python standard library only, so it runs in the
+  production image; the PostgreSQL hardening test starts a real uvicorn server for it.
+- The test client uses `httpx2` (pinned in `requirements-dev.txt`) instead of the deprecated `httpx`.
+- GitHub actions on versions that do not run on the deprecated Node 20.
+- The compose stack (db -> migrate -> roles -> api as `erp_app`) run once locally with Docker, and the smoke test
+  against it (R3 for real).
+- Acceptance: the four CI jobs pass from a clean checkout; the full suite passes on PostgreSQL; the register marks
+  R20 and R21 fixed with their commits.
+
 ### 0.2 Close the README "known gaps"
 Each item is a separate step, in this order.
 

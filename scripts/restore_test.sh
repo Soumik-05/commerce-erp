@@ -2,9 +2,27 @@
 # Restores a dump into a throwaway database and proves the data is internally consistent.
 #   PG_ADMIN_URL=postgresql://user:pass@host:5432/postgres ./scripts/restore_test.sh backups/erp_X.dump
 # Exit code is non-zero if the restore fails or ANY check fails.
+# Use the server's own client tools: a pg_restore newer than the server is refused before anything is created.
 set -euo pipefail
 : "${PG_ADMIN_URL:?set PG_ADMIN_URL (plain postgresql:// URL to the 'postgres' database)}"
 DUMP="${1:?usage: restore_test.sh <dump file>}"
+
+# Stops if the client tool's major version is newer than the server's. Newer tools write what an older server
+# cannot load: pg_dump 17+ writes an archive pg_restore 16 cannot read, and pg_restore 17+ sends
+# SET transaction_timeout, which PostgreSQL 16 rejects. An older pg_dump refuses a newer server by itself.
+check_client_version() {  # <tool> <server URL> <what goes wrong>
+  local client server
+  client=$("$1" --version | sed -nE 's/^[^0-9]*([0-9]+).*/\1/p')
+  server=$(psql -XAtq -d "$2" -c "SHOW server_version_num" | tr -dc 0-9)
+  [[ $client =~ ^[0-9]+$ && $server =~ ^[0-9]+$ ]] || { echo "FAIL: cannot read the version of $1 or of the server" >&2; exit 1; }
+  server=$((server / 10000))
+  if ((client > server)); then
+    echo "FAIL: $1 $client is newer than the PostgreSQL $server server: $3. Put the PostgreSQL $server client tools first on PATH (Debian/Ubuntu: /usr/lib/postgresql/$server/bin)." >&2
+    exit 1
+  fi
+}
+check_client_version pg_restore "$PG_ADMIN_URL" "it sends settings that server rejects (SET transaction_timeout)"
+
 if [ -f "$DUMP.sha256" ]; then ( cd "$(dirname "$DUMP")" && sha256sum -c "$(basename "$DUMP").sha256" >/dev/null ) || { echo "FAIL: checksum mismatch"; exit 1; }; fi
 SCRATCH="erp_restore_$$"
 SCRATCH_URL="${PG_ADMIN_URL%/*}/$SCRATCH"
