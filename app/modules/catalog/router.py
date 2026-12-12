@@ -3,13 +3,13 @@ from sqlalchemy.orm import Session
 
 from app.core.context import Ctx
 from app.core.db import get_db
-from app.core.deps import require
+from app.core.deps import AuthFirstRoute, require
 from app.core.http import out
 
 from . import service
 from .schemas import ItemIn
 
-router = APIRouter(tags=["master data"])
+router = APIRouter(tags=["master data"], route_class=AuthFirstRoute)
 
 
 @router.post("/items", status_code=201)

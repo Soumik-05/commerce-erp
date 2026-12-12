@@ -3,15 +3,15 @@ from sqlalchemy.orm import Session
 
 from app.core.context import Ctx
 from app.core.db import get_db
-from app.core.deps import require
+from app.core.deps import AuthFirstRoute, require
 from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
 
 from . import service as production
 from .schemas import BOMIn, MOIn, mo_dict
 
-router = APIRouter(tags=["master data"])
-operations = APIRouter(tags=["operations"])
+router = APIRouter(tags=["master data"], route_class=AuthFirstRoute)
+operations = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 
 
 @router.post("/boms", status_code=201)

@@ -4,13 +4,16 @@ from sqlalchemy.orm import Session
 
 from app.core.context import Ctx
 from app.core.db import get_db
-from app.core.deps import require
+from app.core.deps import AuthFirstRoute, require
 from app.core.http import out
 
 from . import service as imports
 
-router = APIRouter(prefix="/imports", tags=["import"])
+router = APIRouter(prefix="/imports", tags=["import"], route_class=AuthFirstRoute)
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+# Request body limit under /imports/ (app/main.py): the 5 MB file plus multipart overhead, so a file just over
+# 5 MB still gets this module's "File is larger than 5 MB" instead of the app-wide limit.
+BODY_LIMIT = imports.MAX_BYTES + 1024 * 1024
 
 
 async def _read(file: UploadFile) -> bytes:

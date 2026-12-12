@@ -5,14 +5,14 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.context import Ctx
 from app.core.db import get_db
-from app.core.deps import current, require
+from app.core.deps import AuthFirstRoute, current, require
 from app.core.ratelimit import limiter
 from app.core.security import create_token, hash_password, verify_password
 
 from . import service
 from .schemas import NewUser, RegisterTenant
 
-router = APIRouter(tags=["auth"])
+router = APIRouter(tags=["auth"], route_class=AuthFirstRoute)
 LOGIN_WINDOW, REGISTER_WINDOW = 900, 3600
 DUMMY_HASH = hash_password("dummy-password-for-timing")  # equalises login time for unknown emails
 

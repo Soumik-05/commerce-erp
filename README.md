@@ -27,6 +27,8 @@ Sales order (draft -> confirmed -> shipped -> invoiced -> paid): `Dr COGS / Cr I
   re-read before every state change. PO approval limit is cumulative per vendor over 24h.
 - Stock value is kept at 2 dp, so the GL inventory account always equals the stock valuation.
 - Size limits on lines, zero-price control, security headers, API docs off in production.
+- Request bodies: at most `MAX_BODY_BYTES` (default 1 MiB; 6 MiB under `/imports/`), refused with 413 before they
+  are read. A request without a valid token gets 401 before its body is read or parsed.
 
 ## Database (PostgreSQL 16 in production; SQLite only for fast tests/dev)
 Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and a concurrent-approval race):

@@ -3,12 +3,12 @@ from sqlalchemy.orm import Session
 
 from app.core.context import Ctx
 from app.core.db import get_db
-from app.core.deps import require
+from app.core.deps import AuthFirstRoute, require
 
 from . import service
 from .schemas import PartnerIn
 
-router = APIRouter(tags=["master data"])
+router = APIRouter(tags=["master data"], route_class=AuthFirstRoute)
 
 
 @router.post("/partners", status_code=201)

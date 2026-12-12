@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.context import Ctx
 from app.core.db import get_db
-from app.core.deps import require
+from app.core.deps import AuthFirstRoute, require
 from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
 from app.core.schemas import PaymentIn
@@ -11,7 +11,7 @@ from app.core.schemas import PaymentIn
 from . import service as procurement
 from .schemas import POIn, ReasonIn, ReceiveIn, po_dict
 
-router = APIRouter(tags=["operations"])
+router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 
 
 @router.get("/purchase-orders")

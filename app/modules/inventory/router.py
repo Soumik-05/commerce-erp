@@ -3,14 +3,14 @@ from sqlalchemy.orm import Session
 
 from app.core.context import Ctx
 from app.core.db import get_db
-from app.core.deps import require
+from app.core.deps import AuthFirstRoute, require
 from app.core.http import out
 
 from . import service
 from .schemas import WarehouseIn
 
-router = APIRouter(tags=["master data"])
-reports = APIRouter(prefix="/reports", tags=["reports"])
+router = APIRouter(tags=["master data"], route_class=AuthFirstRoute)
+reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
 
 
 @router.post("/warehouses", status_code=201)

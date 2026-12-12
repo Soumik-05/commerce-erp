@@ -14,12 +14,14 @@ from sqlalchemy import text
 
 from app import registry  # noqa: F401  (every table, before create_all)
 from app.core import router as core_router
+from app.core.bodylimit import BodyLimit
 from app.core.config import settings
 from app.core.db import Base, SessionLocal, engine
 from app.core.errors import DomainError
 from app.modules.catalog.router import router as catalog_router
 from app.modules.finance.router import router as finance_router
 from app.modules.identity.router import router as identity_router
+from app.modules.imports.router import BODY_LIMIT as IMPORT_BODY_LIMIT
 from app.modules.imports.router import router as imports_router
 from app.modules.inventory.router import reports as inventory_reports
 from app.modules.inventory.router import router as inventory_router
@@ -48,6 +50,9 @@ for r in (identity_router, catalog_router, partners_router, inventory_router, pr
           production_operations, sales_router, inventory_reports, finance_router, core_router.router, imports_router):
     app.include_router(r)
 
+
+# Inside request_context (added below, so outside this one): a 413 still gets the request id and security headers.
+app.add_middleware(BodyLimit, limit=settings.max_body_bytes, overrides={imports_router.prefix + "/": IMPORT_BODY_LIMIT})
 
 if settings.cors_origins:  # only when a browser UI on another origin needs the API
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["*"],

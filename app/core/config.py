@@ -16,6 +16,7 @@ class Settings:
     rate_login_ip: int = int(os.getenv("RATE_LOGIN_IP", "20"))           # failures / 15 min
     rate_register_ip: int = int(os.getenv("RATE_REGISTER", "5"))         # attempts / hour
     cors_origins: tuple = tuple(o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip())
+    max_body_bytes: int = int(os.getenv("MAX_BODY_BYTES", str(1024 * 1024)))  # request body; /imports/* has its own
     max_lines: int = 200
 
     @property

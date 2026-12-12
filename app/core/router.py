@@ -4,10 +4,10 @@ from sqlalchemy.orm import Session
 from . import audit
 from .context import Ctx
 from .db import get_db
-from .deps import require
+from .deps import AuthFirstRoute, require
 from .http import out
 
-router = APIRouter(prefix="/reports", tags=["reports"])
+router = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
 
 
 @router.get("/audit")
