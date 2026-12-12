@@ -106,8 +106,9 @@ def receive_po(db: Session, ctx: Ctx, po_id: int, warehouse_id: int,
     unknown = [r["line_id"] for r in receipts if r["line_id"] not in by_id]
     if unknown:
         raise DomainError(422, f"Line {unknown[0]} is not on this PO")
+    inventory.lock_balances(db, ctx.tenant_id, receipts=[(by_id[r["line_id"]].item_id, warehouse_id) for r in receipts])
     total = Decimal("0")
-    for r in sorted(receipts, key=lambda r: by_id[r["line_id"]].item_id):  # consistent lock order
+    for r in sorted(receipts, key=lambda r: by_id[r["line_id"]].item_id):  # rows locked above; ledger in item order
         ln = by_id[r["line_id"]]
         if r["qty"] <= 0 or ln.received_qty + r["qty"] > ln.qty:
             raise DomainError(409, "Receipt exceeds ordered quantity", {"line_id": ln.id})

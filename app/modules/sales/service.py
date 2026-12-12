@@ -89,8 +89,9 @@ def confirm(db: Session, ctx: Ctx, so_id: int):
 def ship(db: Session, ctx: Ctx, so_id: int):
     so = get_so(db, ctx, so_id)
     _move(so, "confirmed", "shipped")
+    inventory.lock_balances(db, ctx.tenant_id, issues=[(ln.item_id, so.warehouse_id) for ln in so.lines])
     cogs = Decimal("0")
-    for ln in sorted(so.lines, key=lambda l: l.item_id):
+    for ln in sorted(so.lines, key=lambda l: l.item_id):  # rows locked above; ledger in item order
         cogs += inventory.issue(db, ctx, ln.item_id, so.warehouse_id, ln.qty, "SO_SHIP", so.id)
     finance.post_journal(db, ctx.tenant_id, "SO_SHIP", so.id, f"Shipped {so.number}",
                          [("5000", cogs, 0), ("1200", 0, cogs)])

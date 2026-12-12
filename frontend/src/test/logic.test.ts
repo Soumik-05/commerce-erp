@@ -6,6 +6,8 @@ describe("friendly errors", () => {
     expect(friendlyMessage(409, { error: "Receipt exceeds ordered quantity" })).toMatch(/more than was ordered/);
     expect(friendlyMessage(403, { error: "You cannot approve your own PO" })).toMatch(/another approver/);
     expect(friendlyMessage(401, { detail: "Incorrect email or password" })).toMatch(/Email or password is wrong/);
+    expect(friendlyMessage(409, { error: "Another request changed the same data at the same moment; please retry" }))
+      .toMatch(/Nothing was saved; please try again/);
   });
   it("never leaks raw server text for validation or server errors", () => {
     expect(friendlyMessage(422, { detail: [{ loc: ["body", "lines"], msg: "internal" }] })).toMatch(/check what you entered/);

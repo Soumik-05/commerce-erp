@@ -2,7 +2,9 @@
 module writes stock_balances and stock_ledger."""
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.core.audit import create_audited
@@ -48,23 +50,61 @@ def add_warehouse(db: Session, tenant_id: int, code: str, name: str) -> Warehous
 
 
 # ---- stock movements
-def _balance(db: Session, tenant_id: int, item_id: int, wh_id: int, create: bool):
-    bal = db.scalar(select(StockBalance).where(
-        StockBalance.tenant_id == tenant_id, StockBalance.item_id == item_id,
-        StockBalance.warehouse_id == wh_id).with_for_update())  # row lock on PostgreSQL
-    if bal is None and create:
-        bal = StockBalance(tenant_id=tenant_id, item_id=item_id, warehouse_id=wh_id,
-                           qty=Decimal("0"), value=Decimal("0"))
-        db.add(bal)
-        db.flush()  # a concurrent first insert hits the unique constraint and is retried by the client
-    return bal
+# One lock order for every stock movement (R7): a document locks every stock row it will touch, up front, in one
+# pass sorted by (item_id, warehouse_id), with lock_balances(); issue() and receive() then work only on rows locked
+# that way. Two documents can then wait on each other only in that order, never in a cycle, so they cannot deadlock.
+# The order in which SQLAlchemy flushes the balance UPDATEs and ledger INSERTs below follows class and module names,
+# not this code (R18): nothing may depend on it. Locks are taken explicitly here; flush where an order matters.
+_LOCKED = "inventory.locked_stock_rows"  # Session.info: {(tenant_id, item_id, warehouse_id): StockBalance or None}
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _forget_locks(session: Session, transaction) -> None:
+    if transaction.parent is None:  # the outermost transaction ended, and its row locks with it
+        session.info.pop(_LOCKED, None)
+
+
+def _lock_row(db: Session, tenant_id: int, item_id: int, wh_id: int) -> StockBalance | None:
+    return db.scalar(select(StockBalance).where(
+        StockBalance.tenant_id == tenant_id, StockBalance.item_id == item_id, StockBalance.warehouse_id == wh_id)
+        .with_for_update().execution_options(populate_existing=True))  # row lock on PostgreSQL, fresh values
+
+
+def lock_balances(db: Session, tenant_id: int, issues=(), receipts=()) -> None:
+    """Locks the stock rows of these (item_id, warehouse_id) pairs until the transaction ends, in one pass sorted
+    by (item_id, warehouse_id). Call it once per document, before any issue() or receive(), with every row the
+    document touches. A row to receive into is created at zero if missing; a missing row to issue from just means
+    no stock. A later call in the same transaction may only add rows that sort after those already locked, or the
+    single lock order would break."""
+    locked = db.info.setdefault(_LOCKED, {})
+    creates = {(tenant_id, item_id, wh_id) for item_id, wh_id in receipts}
+    new = sorted(({(tenant_id, item_id, wh_id) for item_id, wh_id in issues} | creates) - locked.keys())
+    if new and locked and new[0] < max(locked):
+        raise RuntimeError("stock rows must be locked in one pass sorted by (item_id, warehouse_id)")
+    insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+    for key in new:
+        bal = _lock_row(db, *key)
+        if bal is None and key in creates:  # first receipt here; a concurrent first insert waits, then wins
+            db.execute(insert(StockBalance).values(tenant_id=key[0], item_id=key[1], warehouse_id=key[2],
+                                                   qty=Decimal("0"), value=Decimal("0")).on_conflict_do_nothing())
+            bal = _lock_row(db, *key)
+        locked[key] = bal
+
+
+def _balance(db: Session, tenant_id: int, item_id: int, wh_id: int) -> StockBalance | None:
+    locked = db.info.get(_LOCKED, {})
+    if (tenant_id, item_id, wh_id) not in locked:
+        raise RuntimeError("lock the stock rows with inventory.lock_balances() first (one sorted pass)")
+    return locked[(tenant_id, item_id, wh_id)]
 
 
 def receive(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
             unit_cost: Decimal, ref_type: str, ref_id: int, total_value: Decimal | None = None) -> Decimal:
     if qty <= 0:
         raise DomainError(422, "Quantity must be positive")
-    bal = _balance(db, ctx.tenant_id, item_id, wh_id, create=True)
+    bal = _balance(db, ctx.tenant_id, item_id, wh_id)
+    if bal is None:
+        raise RuntimeError("a row to receive into must be passed to lock_balances() in receipts")
     value = total_value if total_value is not None else (qty * unit_cost).quantize(Q2)
     bal.qty += qty
     bal.value += value
@@ -79,7 +119,7 @@ def issue(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
     """Returns the cost value issued. Raises 409 rather than going negative."""
     if qty <= 0:
         raise DomainError(422, "Quantity must be positive")
-    bal = _balance(db, ctx.tenant_id, item_id, wh_id, create=False)
+    bal = _balance(db, ctx.tenant_id, item_id, wh_id)
     have = bal.qty if bal else Decimal("0")
     if have < qty:
         raise DomainError(409, "Insufficient stock",

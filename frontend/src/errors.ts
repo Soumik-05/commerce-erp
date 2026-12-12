@@ -16,6 +16,8 @@ const KNOWN: Record<string, string> = {
   "This file could not be read as an Excel .xlsx workbook": "That file could not be opened as an Excel workbook. Save it as .xlsx and try again.",
   "Incorrect email or password": "Email or password is wrong. Please try again.",
   "Too many failed attempts; try again later": "Too many failed attempts. Please wait a few minutes and try again.",
+  "Another request changed the same data at the same moment; please retry":
+    "Someone else changed the same stock or order at the same moment. Nothing was saved; please try again.",
   "Payment must be positive and not exceed the amount due": "The payment must be more than zero and no more than the amount due.",
 };
 

@@ -11,13 +11,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from app import registry  # noqa: F401  (every table, before create_all)
 from app.core import router as core_router
 from app.core.bodylimit import BodyLimit
 from app.core.config import settings
 from app.core.db import Base, SessionLocal, engine, unsafe_role
-from app.core.errors import DomainError
+from app.core.errors import RETRY_MESSAGE, DomainError, is_retryable
 from app.modules.catalog.router import router as catalog_router
 from app.modules.finance.router import router as finance_router
 from app.modules.identity.router import router as identity_router
@@ -89,6 +90,16 @@ async def domain_error(_: Request, exc: DomainError):
     if exc.status >= 500:
         log.error("domain error: %s %s", exc.message, exc.detail)
     return JSONResponse(status_code=exc.status, content={"error": exc.message, "detail": exc.detail})
+
+
+@app.exception_handler(DBAPIError)
+async def database_error(request: Request, exc: DBAPIError):
+    """A deadlock or serialization failure: 409, the client may retry. Any other database error stays a 500."""
+    if not is_retryable(exc):
+        raise exc
+    log.warning("retryable database error rid=%s %s %s: %s", getattr(request.state, "request_id", "-"),
+                request.method, request.url.path, exc.orig.pgcode)
+    return JSONResponse(status_code=409, content={"error": RETRY_MESSAGE, "detail": None})
 
 
 # The built UI (frontend/dist) is served from /app on the same origin as the API: no CORS, one deployment.

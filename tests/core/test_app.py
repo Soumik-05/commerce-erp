@@ -15,6 +15,35 @@ def test_unhandled_error_returns_json_500(client, world, monkeypatch):
     assert r.json()["request_id"] == r.headers["X-Request-ID"] and "secret" not in r.text
 
 
+def test_a_deadlock_or_serialization_failure_answers_409_please_retry(client, world, monkeypatch):
+    """Safety net: should PostgreSQL still abort a transaction as a deadlock (40P01) or a serialization failure
+    (40001), the caller gets 409 and can retry, not a 500. Other database errors stay 500."""
+    import sqlalchemy as sa
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.modules.sales import service as sales
+
+    class Orig(Exception):
+        def __init__(self, pgcode):
+            self.pgcode = pgcode
+
+    def fail_with(pgcode):
+        def boom(*a, **k):
+            raise sa.exc.OperationalError("SELECT 1", {}, Orig(pgcode))
+        return boom
+
+    so = client.post("/sales-orders", headers=world["h"], json={"customer_id": world["cust"], "warehouse_id": world["wh"],
+                     "lines": [{"item_id": world["widget"], "qty": "1", "unit_price": "50"}]}).json()
+    for pgcode in ("40P01", "40001"):
+        monkeypatch.setattr(sales, "confirm", fail_with(pgcode))
+        r = client.post(f"/sales-orders/{so['id']}/confirm", headers=world["h"])
+        assert r.status_code == 409 and r.json() == {
+            "error": "Another request changed the same data at the same moment; please retry", "detail": None}
+    monkeypatch.setattr(sales, "confirm", fail_with("23505"))
+    r = TestClient(app, raise_server_exceptions=False).post(f"/sales-orders/{so['id']}/confirm", headers=world["h"])
+    assert r.status_code == 500 and r.json()["error"] == "Internal server error"
+
+
 def test_request_id_is_generated_echoed_and_sanitised(client):
     r = client.get("/health")
     assert len(r.headers["X-Request-ID"]) == 32

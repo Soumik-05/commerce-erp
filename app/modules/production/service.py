@@ -117,13 +117,16 @@ def complete(db: Session, ctx: Ctx, order_id: int):
     o = get_order(db, ctx, order_id)
     if o.status != "released":
         raise DomainError(409, f"Cannot complete an order in status {o.status}")
-    reqs = requirements(db, ctx, o)
+    wh = o.warehouse_id
+    inventory.lock_balances(db, ctx.tenant_id, issues=[(r["item_id"], wh) for r in requirements(db, ctx, o)],
+                            receipts=[(o.item_id, wh)])  # every stock row, one sorted pass, before any movement
+    reqs = requirements(db, ctx, o)  # on hand read again under the locks
     short = [r for r in reqs if r["shortage"] > 0]
     if short:
         raise DomainError(409, "Material shortage", [
             {k: str(v) for k, v in r.items()} for r in short])
     cost = Decimal("0")
-    for r in reqs:  # sorted by item id: consistent lock order avoids deadlocks
+    for r in reqs:
         cost += inventory.issue(db, ctx, r["item_id"], o.warehouse_id, r["required"], "MO_CONSUME", o.id)
     inventory.receive(db, ctx, o.item_id, o.warehouse_id, o.qty, cost / o.qty, "MO_OUTPUT", o.id,
                       total_value=cost)  # exact: no value created or lost by rounding

@@ -259,7 +259,9 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
         production.add_bom(db, t, items[fin].id, oq, [(items[c].id, q) for c, q in lines.items()])
     db.flush()
     loaded = Decimal("0")
-    for sku, wc, q, c, value in sorted(plan["stock"], key=lambda s: (items[s[0]].id, whs[s[1]].id)):
+    stock = sorted(plan["stock"], key=lambda s: (items[s[0]].id, whs[s[1]].id))
+    inventory.lock_balances(db, t, receipts=[(items[sku].id, whs[wc].id) for sku, wc, *_ in stock])
+    for sku, wc, q, c, value in stock:
         loaded += inventory.receive(db, ctx, items[sku].id, whs[wc].id, q, c, "OPENING", items[sku].id, total_value=value)
     if loaded:
         finance.ensure_account(db, t, "3000", "Opening Balance Equity", "equity")
