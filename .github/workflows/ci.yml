@@ -15,8 +15,8 @@ jobs:
       TEST_DATABASE_URL: postgresql+psycopg2://erp:erp@localhost:5432/erp_test
       PG_ADMIN_URL: postgresql://erp:erp@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: {python-version: "3.13"}
       - name: PostgreSQL 16 client tools first on PATH (the runner's newer pg_dump/pg_restore write what 16 rejects)
         run: |
@@ -46,7 +46,7 @@ jobs:
   pitr:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Point-in-time recovery drill (WAL archive + base backup + restore to before a delete)
         run: |
           docker run --rm -v "$PWD":/w:ro --user postgres postgres:16 \
@@ -58,7 +58,7 @@ jobs:
       APP_DB_PASSWORD: ci-app-password-5678
       SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build and start the real stack (db -> migrate -> roles -> api)
         run: docker compose up -d --build
       - name: Wait for healthy API
@@ -92,10 +92,10 @@ jobs:
       SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key
       DATABASE_URL: postgresql+psycopg2://erp:erp@localhost:5432/erp_live
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: {python-version: "3.13"}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: {node-version: "22"}
       - run: pip install -r requirements.txt
       - run: npm ci
