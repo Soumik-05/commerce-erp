@@ -114,7 +114,8 @@ rec("10 login timing reveals which emails exist", te > 5 * tn, f"existing={te*10
 
 limiter.reset()
 # 11 split POs under approval threshold
-for e in ("p1@a.com", "p2@a.com"): c.post("/users", headers=hA, json={"email": e, "password": PW, "role": "purchaser"})
+# p2 is an approver: only admin and the approver role may approve (R6), so the probe tests the cumulative limit
+for e, role in (("p1@a.com", "purchaser"), ("p2@a.com", "approver")): c.post("/users", headers=hA, json={"email": e, "password": PW, "role": role})
 p1, p2 = login("p1@a.com"), login("p2@a.com")
 ids = [c.post("/purchase-orders", headers=p1, json={"vendor_id": A["vendor"], "lines": [{"item_id": A["steel"], "qty": "9000", "unit_price": "10"}]}).json()["id"] for _ in range(3)]
 ok = [c.post(f"/purchase-orders/{i}/approve", headers=p2).status_code for i in ids]

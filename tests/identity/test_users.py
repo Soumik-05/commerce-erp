@@ -13,9 +13,18 @@ def test_rbac_and_segregation_of_duties(client, world):
     assert client.get("/reports/audit", headers=sales).status_code == 403
     po = client.post("/purchase-orders", headers=buyer, json={"vendor_id": w["vendor"], "lines": [
         {"item_id": w["steel"], "qty": "1", "unit_price": "1"}]}).json()
-    r = client.post(f"/purchase-orders/{po['id']}/approve", headers=buyer)   # own PO
-    assert r.status_code == 403
+    r = client.post(f"/purchase-orders/{po['id']}/approve", headers=buyer)   # purchasers do not approve (R6)
+    assert r.status_code == 403 and r.json() == {"detail": "Missing permission: purchase.approve"}
     assert client.post(f"/purchase-orders/{po['id']}/approve", headers=w["h"]).status_code == 200
+
+
+def test_users_can_be_created_with_the_approver_role(client, world):
+    w = world
+    r = client.post("/users", headers=w["h"], json={"email": "a@acme.com", "password": "supersecret1", "role": "approver"})
+    assert r.status_code == 201 and r.json()["role"] == "approver"
+    r = client.post("/users", headers=w["h"], json={"email": "b@acme.com", "password": "supersecret1", "role": "boss"})
+    assert r.status_code == 422 and r.json() == {
+        "detail": "Role must be one of ['accountant', 'admin', 'approver', 'purchaser', 'sales', 'warehouse']"}
 
 
 def test_me_and_lookup_lists_for_the_ui(client, world):

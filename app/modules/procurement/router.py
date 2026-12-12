@@ -34,7 +34,7 @@ def pay_po(po_id: int, b: PaymentIn, ctx: Ctx = Depends(require("finance.write")
 
 
 @router.post("/purchase-orders/{po_id}/reject")
-def reject_po(po_id: int, b: ReasonIn, ctx: Ctx = Depends(require("purchase.write")),
+def reject_po(po_id: int, b: ReasonIn, ctx: Ctx = Depends(require("purchase.approve")),
               db: Session = Depends(get_db), key: str | None = Idem):
     return _run(db, ctx, key, f"po.reject.{po_id}", lambda: procurement.reject_po(db, ctx, po_id, b.reason),
                 po_dict, b.model_dump_json())
@@ -55,7 +55,7 @@ def create_po(b: POIn, ctx: Ctx = Depends(require("purchase.write")), db: Sessio
 
 
 @router.post("/purchase-orders/{po_id}/approve")
-def approve_po(po_id: int, ctx: Ctx = Depends(require("purchase.write")), db: Session = Depends(get_db),
+def approve_po(po_id: int, ctx: Ctx = Depends(require("purchase.approve")), db: Session = Depends(get_db),
                key: str | None = Idem):
     return _run(db, ctx, key, f"po.approve.{po_id}", lambda: procurement.approve_po(db, ctx, po_id), po_dict)
 

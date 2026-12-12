@@ -13,7 +13,7 @@ pytestmark = pytest.mark.skipif(not (os.getenv("TEST_DATABASE_URL") or "").start
 def test_concurrent_approvals_cannot_bypass_vendor_limit(client, world):
     from tests.conftest import login
     w = world
-    for e, role in (("pa@acme.com", "purchaser"), ("pb@acme.com", "purchaser")):
+    for e, role in (("pa@acme.com", "purchaser"), ("pb@acme.com", "approver")):
         assert client.post("/users", headers=w["h"], json={"email": e, "password": "supersecret1", "role": role}).status_code == 201
     ha, hb = login(client, "pa@acme.com"), login(client, "pb@acme.com")
     ids = [client.post("/purchase-orders", headers=ha, json={"vendor_id": w["vendor"], "lines": [

@@ -3,11 +3,11 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 import { Page, useLoad } from "../ui";
 
-const ROLE = { admin: "Administrator", purchaser: "Purchase", warehouse: "Stores", sales: "Sales", accountant: "Accounts" } as Record<string, string>;
+const ROLE = { admin: "Administrator", purchaser: "Purchase", approver: "Approvals", warehouse: "Stores", sales: "Sales", accountant: "Accounts" } as Record<string, string>;
 
 export default function Home() {
   const { me, can } = useAuth();
-  const approvals = useLoad(() => (can("purchase.write") ? api.listPOs("draft") : Promise.resolve([])), []);
+  const approvals = useLoad(() => (can("purchase.approve") ? api.listPOs("draft") : Promise.resolve([])), []);
   const toReceive = useLoad(() => (can("purchase.receive") ? api.listPOs("approved") : Promise.resolve([])), []);
   const waiting = approvals.data?.filter((p) => p.created_by !== me?.id || can("*")).length ?? 0;
   return (
@@ -16,7 +16,7 @@ export default function Home() {
         {can("purchase.receive") && (
           <Link className="tile" to="/receive"><b>Receive goods</b><span>{toReceive.data ? `${toReceive.data.length} order(s) waiting` : "…"}</span></Link>
         )}
-        {can("purchase.write") && (
+        {can("purchase.approve") && (
           <Link className="tile" to="/purchase?status=draft"><b>Approvals</b><span>{approvals.data ? `${waiting} waiting for a decision` : "…"}</span></Link>
         )}
         {can("purchase.read") && <Link className="tile" to="/purchase"><b>Purchase orders</b><span>View and track</span></Link>}

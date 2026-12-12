@@ -29,7 +29,7 @@ export default function PODetail() {
       <p className="total">Total <b>₹ {p.total}</b> · Paid <b>₹ {p.paid}</b></p>
       <ErrorBox error={act.error} />
 
-      {p.status === "draft" && can("purchase.write") && (
+      {p.status === "draft" && can("purchase.approve") && (
         <div className="actions">
           {isOwn && !admin
             ? <p className="muted">You created this order, so another approver must approve it.</p>

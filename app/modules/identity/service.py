@@ -16,6 +16,8 @@ from .models import Tenant, User
 PERMISSIONS = {
     "admin": {"*"},
     "purchaser": {"master.read", "purchase.write", "purchase.read", "inventory.read"},
+    # decides on other people's POs (approve or reject); cannot create, receive or pay them
+    "approver": {"master.read", "purchase.read", "purchase.approve"},
     "warehouse": {"master.read", "purchase.receive", "purchase.read", "inventory.read",
                   "production.write", "production.read"},
     "sales": {"master.read", "sales.write", "sales.read", "inventory.read"},

@@ -82,6 +82,9 @@ fails the suite if code crosses these lines.
 ## API additions
 - `GET /purchase-orders|sales-orders|production-orders` (filter `status`, paging `limit`/`offset`) and `GET .../{id}`.
 - `POST /purchase-orders/{id}/reject` (draft only) and `/cancel` (draft/approved, nothing received; creator or admin). Reason required, kept in the audit log.
+- Roles: `admin`, `purchaser` (creates POs), `approver` (approves or rejects other users' POs; reads POs and master data),
+  `warehouse`, `sales`, `accountant`. Approve and reject need `purchase.approve` (admin and approver only); nobody approves
+  their own PO, and non-admin approvals are capped per vendor over 24h (above it: admin).
 - Numbers are bounded (qty 4 dp, money 2 dp, document total) so bad input is a 422, never a 500.
 - Set `FORWARDED_ALLOW_IPS` to your proxy's address, otherwise every user shares one IP for login limits. `CORS_ORIGINS` only if the UI is on another origin.
 
