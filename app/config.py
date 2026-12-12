@@ -1,0 +1,29 @@
+import os
+from dataclasses import dataclass
+
+DEFAULT_SECRET = "change-me-in-production"
+
+
+@dataclass(frozen=True)
+class Settings:
+    env: str = os.getenv("ENV", "production")  # safe default; set ENV=dev locally
+    database_url: str = os.getenv("DATABASE_URL", "sqlite:///./erp.db")
+    secret_key: str = os.getenv("SECRET_KEY", DEFAULT_SECRET)
+    token_minutes: int = int(os.getenv("TOKEN_MINUTES", "60"))
+    algorithm: str = "HS256"
+    allow_signup: bool = os.getenv("ALLOW_SIGNUP", "true").lower() == "true"
+    rate_login_email: int = int(os.getenv("RATE_LOGIN_EMAIL", "5"))      # failures / 15 min
+    rate_login_ip: int = int(os.getenv("RATE_LOGIN_IP", "20"))           # failures / 15 min
+    rate_register_ip: int = int(os.getenv("RATE_REGISTER", "5"))         # attempts / hour
+    cors_origins: tuple = tuple(o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip())
+    max_lines: int = 200
+
+    @property
+    def is_production(self) -> bool:
+        return self.env == "production"
+
+
+settings = Settings()
+# Fails in EVERY environment: a guessable key lets anyone forge admin tokens.
+if settings.secret_key == DEFAULT_SECRET or len(settings.secret_key) < 32:
+    raise RuntimeError("SECRET_KEY must be set and at least 32 characters (try: openssl rand -hex 32)")

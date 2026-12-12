@@ -1,0 +1,99 @@
+# Manufacturing ERP (production-style core)
+
+Multi-tenant ERP for a small manufacturer: **buy -> make -> sell -> books**.
+FastAPI + SQLAlchemy 2 + PostgreSQL. Tests run on SQLite.
+
+## Flow
+PO (draft -> approved -> received) -> stock ledger + `Dr Inventory / Cr AP`
+Production order (draft -> released -> completed): BOM explosion, shortage check, consume at
+weighted-average cost, output finished goods at rolled-up cost.
+Sales order (draft -> confirmed -> shipped -> invoiced -> paid): `Dr COGS / Cr Inventory`,
+`Dr AR / Cr Sales + GST`, `Dr Cash / Cr AR`.
+
+## Guarantees (each has a test)
+- Append-only `stock_ledger`; `stock_balances` must reconcile to it (`/reports/stock-ledger/reconcile`).
+- Stock can never go negative (409 + full rollback, plus a DB CHECK constraint).
+- Journal entries must balance or the transaction fails; trial balance totals match.
+- `Idempotency-Key` header on posting endpoints: retries do not double-post.
+- Tenant isolation on every query; RBAC; approval threshold; no self-approval of POs.
+- Audit log of every state change.
+
+## Security hardening (red-teamed: 16 attacks, all blocked; see redteam_probe.py)
+- Every referenced item/warehouse/vendor/customer is checked against the caller's tenant.
+- App refuses to start with a missing/default/short `SECRET_KEY` (any environment).
+- Login: bcrypt check always runs (no timing leak), per-email and per-IP lockout, 72-byte password cap,
+  case-insensitive emails; signup is rate limited and can be disabled (`ALLOW_SIGNUP=false`).
+- Idempotency keys are bound to user + request body. Document rows are locked (`FOR UPDATE`) and
+  re-read before every state change. PO approval limit is cumulative per vendor over 24h.
+- Stock value is kept at 2 dp, so the GL inventory account always equals the stock valuation.
+- Size limits on lines, zero-price control, security headers, API docs off in production.
+
+## Database (PostgreSQL 16 in production; SQLite only for fast tests/dev)
+Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and a concurrent-approval race):
+- **Tenant-safe keys:** every reference is a composite FK `(tenant_id, id)`, so the database itself refuses
+  a row that points at another tenant's data.
+- **Append-only tables** (stock ledger, journal, audit log): triggers reject UPDATE/DELETE/TRUNCATE, even for the owner.
+- **Balanced books enforced in the DB:** a deferred trigger rejects any journal entry where debits != credits.
+- **Indexes** on all child-table keys and the hot status/vendor/audit filters; JSONB for audit/idempotency payloads.
+- **Least-privilege runtime role** (`db/roles.sql`): the API cannot DELETE, TRUNCATE, alter schema, or UPDATE append-only tables.
+- **Backups:** `scripts/backup.sh` (pg_dump + checksum + retention) and `scripts/restore_test.sh`, which restores
+  into a scratch DB and checks journals balance, balances == ledger, no negative stock, GL == stock value.
+  A tampered or silently corrupted backup fails verification.
+- **Migrations:** `alembic upgrade head` (PostgreSQL). The hardening migration back-fills tenant ids and REFUSES to run
+  (rolling back fully) if existing data already crosses tenants. `alembic check` confirms models == migrations.
+- `python -m app.maintenance purge-idempotency 7` (run as the DB owner, the app role cannot delete).
+
+## Run
+    pip install -r requirements-dev.txt                          # pinned; requirements.txt is runtime only
+    export ENV=dev                                               # default is production (docs off, no create_all)
+    pytest -q                                                    # SQLite (fast); Postgres tests skip
+    TEST_DATABASE_URL=postgresql+psycopg2://u:p@localhost/erp_test pytest -q    # full suite on PostgreSQL
+    export SECRET_KEY=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 16)
+    docker compose up --build                                    # runs the `migrate` service (owner role), then the API
+    docker compose exec api python -m app.bootstrap "Company" admin@example.com 'long-password'   # first admin
+    psql "$PG_ADMIN_URL" -v app_password=... -f db/roles.sql     # then point the API at the erp_app role
+    DATABASE_URL=... python scripts/smoke_e2e.py                 # post-deploy smoke test
+    PG_URL=... ./scripts/backup.sh && PG_ADMIN_URL=... ./scripts/restore_test.sh <dump>   # nightly + verify
+
+## API additions
+- `GET /purchase-orders|sales-orders|production-orders` (filter `status`, paging `limit`/`offset`) and `GET .../{id}`.
+- `POST /purchase-orders/{id}/reject` (draft only) and `/cancel` (draft/approved, nothing received; creator or admin). Reason required, kept in the audit log.
+- Numbers are bounded (qty 4 dp, money 2 dp, document total) so bad input is a 422, never a 500.
+- Set `FORWARDED_ALLOW_IPS` to your proxy's address, otherwise every user shares one IP for login limits. `CORS_ORIGINS` only if the UI is on another origin.
+
+## Excel import (admin only)
+`GET /imports/template` (blank workbook), `POST /imports/preview` (validate only), `POST /imports/commit`. Sheets: Items, Partners, Warehouses,
+BOMs, OpeningStock. **All-or-nothing**: one bad row saves nothing and every problem is listed with its row. **Re-importing the same file changes nothing.**
+Opening stock goes through the stock ledger (`Dr Inventory / Cr 3000 Opening Balance Equity`), is refused for any item that already has other
+stock movements, and the commit returns a reconciliation (stock value vs the books, per warehouse). Limits: .xlsx only, 5 MB, 5000 rows per sheet.
+`python scripts/make_sample_import.py out.xlsx` writes a valid sample (fake data). Not done: updating existing records from a file (existing ones are left as they are).
+
+## Frontend (`frontend/`, React + TypeScript + Vite)
+Role-based home, **stores goods receipt** (tablet-sized controls, quantities pre-filled with what is still due), PO list/create/detail,
+approve/reject/cancel with reasons, supplier payment, plain-language errors. Money and quantities are handled as strings (never floats).
+Every posting action carries an idempotency key that is re-used on retry, so a double-tap or flaky Wi-Fi cannot double-post.
+- Dev: `ENV=dev uvicorn app.main:app` and `cd frontend && npm ci && npm run dev` (proxies API calls to :8000).
+- Build: `cd frontend && npm run build`; the backend then serves it at `/app` (same origin, no CORS). The Dockerfile builds it.
+- Tests: `npm run typecheck && npm test` (18 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
+  API client against a real backend (CI does this on PostgreSQL).
+- Admin screens: items / vendors & customers / warehouses entry, and the Excel import wizard (check file, fix listed problems, import, reconciliation).
+- Not built yet: sales/production/finance screens, user admin, editing existing records, Bengali/Hindi labels.
+  The screens have been tested with a component test runner and a live API contract test, **not yet looked at by a person in a real browser or on a tablet**.
+
+## Operations
+- **Point-in-time recovery:** `db/postgresql.archiving.conf` (WAL archiving) and `scripts/pitr_drill.sh`, which archives WAL, takes a
+  base backup, deletes data, restores to just before the delete and verifies. Passed on local PostgreSQL 16; CI runs it in a `postgres:16` container.
+  Use UTC for `recovery_target_time` (a `TZH` timestamp silently drops the minutes of offsets such as +05:30).
+- Every response carries `X-Request-ID` (a valid one from the proxy is kept); one access-log line per request; 500s return that id.
+- CI also builds and runs the real compose stack (db -> migrate -> api), logs in, and runs the smoke test inside the container.
+
+## Known gaps (still not a finished product)
+- No vendor *bill* matching (supplier invoice vs PO vs receipt); supplier payments exist (`POST /purchase-orders/{id}/payments`, `Dr AP / Cr Cash`, only up to the value received).
+- Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version but was not built.
+- Docker image and compose file are written but have not been built/run here (no Docker); the Postgres path was tested
+  against a local PostgreSQL 16 instead. Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
+- No point-in-time recovery / WAL archiving, connection pooler, or replica. Backups are logical dumps.
+- Rate limiting is in-process (one worker); use Redis for several. No refresh tokens, MFA/SSO or password reset.
+- No reversal/return documents, period close, partial shipments, reservations, multi-currency;
+  GST is a flat rate (no CGST/SGST/IGST split, no e-invoicing).
+- No frontend and no AI layer yet. No monitoring beyond health check and logs. No load testing.

@@ -1,0 +1,37 @@
+import { friendlyMessage } from "../errors";
+import { isMoney, isPositive, isQty, orderTotal, remaining } from "../decimal";
+
+describe("friendly errors", () => {
+  it("rewrites known backend messages into plain language", () => {
+    expect(friendlyMessage(409, { error: "Receipt exceeds ordered quantity" })).toMatch(/more than was ordered/);
+    expect(friendlyMessage(403, { error: "You cannot approve your own PO" })).toMatch(/another approver/);
+    expect(friendlyMessage(401, { detail: "Incorrect email or password" })).toMatch(/Email or password is wrong/);
+  });
+  it("never leaks raw server text for validation or server errors", () => {
+    expect(friendlyMessage(422, { detail: [{ loc: ["body", "lines"], msg: "internal" }] })).toMatch(/check what you entered/);
+    const m = friendlyMessage(500, { error: "Traceback (most recent call last)" });
+    expect(m).not.toMatch(/Traceback/); expect(m).toMatch(/Nothing was lost/);
+  });
+  it("covers permission, missing and rate-limit cases", () => {
+    expect(friendlyMessage(403, {})).toMatch(/permission/);
+    expect(friendlyMessage(404, null)).toMatch(/wasn't found/);
+    expect(friendlyMessage(429, {})).toMatch(/Too many/);
+  });
+});
+
+describe("decimal helpers (string maths, no floats)", () => {
+  it("validates quantity (4dp) and money (2dp)", () => {
+    expect(isQty("1.2345")).toBe(true); expect(isQty("1.23456")).toBe(false); expect(isQty("abc")).toBe(false); expect(isQty("1e5")).toBe(false);
+    expect(isMoney("10.50")).toBe(true); expect(isMoney("10.505")).toBe(false); expect(isMoney("-1")).toBe(false);
+    expect(isPositive("0", 4)).toBe(false); expect(isPositive("0.0001", 4)).toBe(true);
+  });
+  it("totals exactly where floats would drift", () => {
+    expect(orderTotal([{ qty: "3", price: "0.10" }, { qty: "3", price: "0.20" }])).toBe("0.90");   // 0.1*3+0.2*3 in floats is 0.9000000000000001
+    expect(orderTotal([{ qty: "1.5", price: "10.01" }])).toBe("15.02");
+    expect(orderTotal([{ qty: "x", price: "1" }])).toBeNull();
+  });
+  it("computes what is still due", () => {
+    expect(remaining("10.0000", "4.0000")).toBe("6"); expect(remaining("3.5000", "0.0000")).toBe("3.5");
+    expect(remaining("10.0000", "10.0000")).toBe("0"); expect(remaining("1.0000", "2.0000")).toBe("0");
+  });
+});

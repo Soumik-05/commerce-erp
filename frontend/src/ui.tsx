@@ -1,0 +1,49 @@
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { newIdempotencyKey } from "./api";
+import { ApiError } from "./errors";
+import type { POStatus } from "./types";
+
+export const STATUS_LABEL: Record<POStatus, string> = {
+  draft: "Waiting for approval", approved: "Approved, goods awaited", partially_received: "Partly received",
+  received: "Fully received", rejected: "Rejected", cancelled: "Cancelled",
+};
+export const Badge = ({ status }: { status: POStatus }) => <span className={`badge badge-${status}`}>{STATUS_LABEL[status]}</span>;
+export const Page = ({ title, back, children }: { title: string; back?: string; children: ReactNode }) => (
+  <section>
+    {back && <Link className="back" to={back}>← Back</Link>}
+    <h1>{title}</h1>
+    {children}
+  </section>
+);
+export const ErrorBox = ({ error }: { error: string | null }) => error ? <div role="alert" className="error">{error}</div> : null;
+export const msg = (e: unknown) => e instanceof ApiError ? e.message : "Something went wrong. Please try again.";
+
+/** Loads data once (and on demand via reload) with loading + friendly error state. */
+export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const reload = useCallback(() => { setLoading(true); fn().then((d) => { setData(d); setError(null); }).catch((e) => setError(msg(e))).finally(() => setLoading(false)); }, deps);
+  useEffect(reload, [reload]);
+  return { data, error, loading, reload };
+}
+
+/** Runs one user action. The same idempotency key is reused if the user retries after a failure,
+ *  and a new one is made only after success, so a retry can never double-post. */
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return { busy, error, setError, run: async <T,>(fn: (key: string) => Promise<T>, keyName: string): Promise<T | undefined> => {
+    setBusy(true); setError(null);
+    try {
+      const k = keys.get(keyName) ?? makeKey(keyName);
+      const r = await fn(k);
+      keys.delete(keyName);
+      return r;
+    } catch (e) { setError(msg(e)); return undefined; } finally { setBusy(false); }
+  } };
+}
+const keys = new Map<string, string>();
+const makeKey = (name: string) => { const k = newIdempotencyKey(); keys.set(name, k); return k; };

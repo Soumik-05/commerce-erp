@@ -1,0 +1,8 @@
+frontend/node_modules
+frontend/dist
+**/__pycache__
+.git
+*.db
+.pytest_cache
+.ruff_cache
+backups

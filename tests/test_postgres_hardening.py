@@ -1,0 +1,212 @@
+"""Verifies the hardening migration, DB-level guarantees, roles and backup/restore on real PostgreSQL.
+Skipped unless TEST_DATABASE_URL points at PostgreSQL (the user needs CREATE DATABASE rights)."""
+import os
+import subprocess
+import sys
+import time
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.engine import make_url
+
+from .conftest import stock_up
+
+URL = os.getenv("TEST_DATABASE_URL") or ""
+pytestmark = pytest.mark.skipif(not URL.startswith("postgresql"), reason="needs PostgreSQL (TEST_DATABASE_URL)")
+ROOT = os.path.dirname(os.path.dirname(__file__))
+INITIAL, HEAD = "9e9e026221c7", "head"
+
+
+def plain(url):  # libpq/psql need a plain postgresql:// URL
+    return make_url(url).set(drivername="postgresql").render_as_string(hide_password=False)
+
+
+def admin_engine():
+    return sa.create_engine(make_url(URL).set(database="postgres"), isolation_level="AUTOCOMMIT")
+
+
+@pytest.fixture
+def scratch():
+    name = f"erp_hard_{os.getpid()}_{int(time.time()*1000)%100000}"
+    with admin_engine().connect() as c:
+        c.execute(sa.text(f"CREATE DATABASE {name}"))
+    url = make_url(URL).set(database=name)
+    yield url
+    with admin_engine().connect() as c:
+        c.execute(sa.text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+
+
+def alembic(url, *args):
+    env = {**os.environ, "DATABASE_URL": url.render_as_string(hide_password=False)}
+    return subprocess.run([sys.executable, "-m", "alembic", *args], cwd=ROOT, env=env, capture_output=True, text=True)
+
+
+def conn(url):
+    return sa.create_engine(url).connect()
+
+
+def seed_two_tenants(c):
+    for t in (1, 2):
+        c.execute(sa.text("INSERT INTO tenants(id,name,po_approval_threshold,gst_rate) VALUES (:i,'t',100000,18)"), {"i": t})
+        c.execute(sa.text("INSERT INTO items(id,tenant_id,sku,name,kind,uom,reorder_level,sale_price) VALUES (:i,:t,'S','s','raw','pcs',0,0)"), {"i": t * 10, "t": t})
+        c.execute(sa.text("INSERT INTO warehouses(id,tenant_id,code,name) VALUES (:i,:t,'W','w')"), {"i": t * 10, "t": t})
+        c.execute(sa.text("INSERT INTO accounts(id,tenant_id,code,name,type) VALUES (:i,:t,'1200','inv','asset'),(:j,:t,'2000','ap','liability')"), {"i": t * 10, "j": t * 10 + 1, "t": t})
+    c.commit()
+
+
+# ---------------------------------------------------------------- migration
+def test_upgrade_downgrade_upgrade_and_models_match(scratch):
+    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+    r = alembic(scratch, "check")
+    assert r.returncode == 0 and "No new upgrade operations" in r.stdout + r.stderr
+    assert alembic(scratch, "downgrade", "-1").returncode == 0
+    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+
+
+def test_migration_backfills_existing_data(scratch):
+    assert alembic(scratch, "upgrade", INITIAL).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        c.execute(sa.text("INSERT INTO partners(id,tenant_id,kind,name) VALUES (5,1,'vendor','v')"))
+        c.execute(sa.text("INSERT INTO purchase_orders(id,tenant_id,number,vendor_id,status,total,created_by) VALUES (7,1,'PO-1',5,'draft',10,1)"))
+        c.execute(sa.text("INSERT INTO po_lines(id,po_id,item_id,qty,unit_price,received_qty) VALUES (9,7,10,1,10,0)"))
+        c.commit()
+    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT tenant_id FROM po_lines WHERE id=9")).scalar() == 1
+        assert c.execute(sa.text("SELECT created_at FROM purchase_orders WHERE id=7")).scalar() is not None
+
+
+def test_migration_refuses_data_that_crosses_tenants_and_rolls_back(scratch):
+    assert alembic(scratch, "upgrade", INITIAL).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        c.execute(sa.text("INSERT INTO partners(id,tenant_id,kind,name) VALUES (5,1,'vendor','v')"))
+        c.execute(sa.text("INSERT INTO purchase_orders(id,tenant_id,number,vendor_id,status,total,created_by) VALUES (7,1,'PO-1',5,'draft',10,1)"))
+        c.execute(sa.text("INSERT INTO po_lines(id,po_id,item_id,qty,unit_price,received_qty) VALUES (9,7,20,1,10,0)"))  # tenant 2's item
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode != 0 and "fk_po_lines_item_id" in r.stderr
+    assert INITIAL in alembic(scratch, "current").stdout + alembic(scratch, "current").stderr  # nothing half-applied
+
+
+# ---------------------------------------------------------------- DB-enforced guarantees
+@pytest.fixture
+def migrated(scratch):
+    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+    return scratch
+
+
+def test_database_rejects_cross_tenant_reference(migrated):
+    with conn(migrated) as c:
+        with pytest.raises(sa.exc.IntegrityError, match="fk_stock_balances_item_id"):
+            c.execute(sa.text("INSERT INTO stock_balances(tenant_id,item_id,warehouse_id,qty,value) VALUES (1,20,10,1,1)"))
+
+
+def test_append_only_tables_cannot_be_changed_even_by_the_owner(migrated):
+    with conn(migrated) as c:
+        c.execute(sa.text("INSERT INTO stock_ledger(tenant_id,item_id,warehouse_id,qty_delta,value_delta,ref_type,ref_id,user_id,created_at) VALUES (1,10,10,1,1,'X',1,1,now())"))
+        c.execute(sa.text("INSERT INTO audit_log(tenant_id,user_id,entity,entity_id,action,detail,created_at) VALUES (1,1,'e',1,'a','{}',now())"))
+        c.commit()
+    for stmt in ("UPDATE stock_ledger SET qty_delta=99", "DELETE FROM stock_ledger",
+                 "TRUNCATE stock_ledger", "UPDATE audit_log SET action='x'", "DELETE FROM audit_log"):
+        with conn(migrated) as c:
+            with pytest.raises(sa.exc.DBAPIError, match="append-only"):
+                c.execute(sa.text(stmt))
+
+
+def test_unbalanced_journal_cannot_be_committed(migrated):
+    with conn(migrated) as c:
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at) VALUES (1,1,'T',1,'',now())"))
+        c.execute(sa.text("INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES (1,1,10,100,0),(1,1,11,0,60)"))
+        with pytest.raises(sa.exc.DBAPIError, match="unbalanced"):
+            c.commit()
+    with conn(migrated) as c:  # balanced entry commits fine
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at) VALUES (2,1,'T',2,'',now())"))
+        c.execute(sa.text("INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES (1,2,10,100,0),(1,2,11,0,100)"))
+        c.commit()
+        assert c.execute(sa.text("SELECT count(*) FROM journal_lines")).scalar() == 2
+
+
+def test_hot_query_columns_are_indexed(migrated):
+    with conn(migrated) as c:
+        have = {r[0] for r in c.execute(sa.text("SELECT indexname FROM pg_indexes WHERE schemaname='public'"))}
+    for name in ("ix_po_lines_po", "ix_so_lines_so", "ix_journal_lines_entry", "ix_journal_lines_account",
+                 "ix_po_tenant_status", "ix_audit_entity", "ix_ledger_ref"):
+        assert name in have
+
+
+def test_runtime_role_is_least_privilege(migrated):
+    admin = plain(migrated)
+    r = subprocess.run(["psql", admin, "-v", "ON_ERROR_STOP=1", "-v", "app_password=app-pass-123", "-qf",
+                        os.path.join(ROOT, "db", "roles.sql")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    app_url = make_url(migrated).set(username="erp_app", password="app-pass-123")
+    with conn(app_url) as c:
+        assert c.execute(sa.text("SELECT count(*) FROM items")).scalar() == 2
+        c.execute(sa.text("UPDATE items SET name='renamed' WHERE id=10"))            # allowed
+        for stmt, msg in (("DELETE FROM items WHERE id=10", "permission denied"),
+                          ("UPDATE stock_ledger SET qty_delta=0", "permission denied"),
+                          ("TRUNCATE items CASCADE", "permission denied"),
+                          ("DROP TABLE items", "must be owner")):
+            c.rollback()
+            with pytest.raises(sa.exc.DBAPIError, match=msg):
+                c.execute(sa.text(stmt))
+
+
+# ---------------------------------------------------------------- backup / restore
+def run_script(name, env, *args):
+    return subprocess.run([os.path.join(ROOT, "scripts", name), *args], cwd=ROOT, capture_output=True, text=True,
+                          env={**os.environ, **env})
+
+
+def test_backup_restore_verifies_good_data_and_catches_corruption(client, world, tmp_path):
+    w = world
+    stock_up(client, w)
+    mo = client.post("/production-orders", headers=w["h"], json={"item_id": w["widget"], "warehouse_id": w["wh"], "qty": "5"}).json()
+    client.post(f"/production-orders/{mo['id']}/release", headers=w["h"])
+    client.post(f"/production-orders/{mo['id']}/complete", headers=w["h"])
+    env = {"PG_URL": plain(URL), "BACKUP_DIR": str(tmp_path), "PG_ADMIN_URL": plain(make_url(URL).set(database="postgres").render_as_string(hide_password=False))}
+
+    b = run_script("backup.sh", env)
+    assert b.returncode == 0, b.stderr
+    dump = b.stdout.strip().splitlines()[-1]
+    r = run_script("restore_test.sh", env, dump)
+    assert r.returncode == 0 and "RESTORE VERIFIED" in r.stdout, r.stdout + r.stderr
+
+    with sa.create_engine(URL).begin() as c:                      # silent corruption: balance drifts from ledger
+        c.execute(sa.text("UPDATE stock_balances SET qty = qty + 1 WHERE id = (SELECT min(id) FROM stock_balances)"))
+    bad = run_script("backup.sh", env).stdout.strip().splitlines()[-1]
+    r = run_script("restore_test.sh", env, bad)
+    assert r.returncode != 0 and "FAIL  stock balances equal the stock ledger" in r.stdout
+
+    with open(dump, "ab") as f:                                   # tampered file is caught by the checksum
+        f.write(b"x")
+    r = run_script("restore_test.sh", env, dump)
+    assert r.returncode != 0 and "checksum mismatch" in r.stdout
+
+
+def test_backup_retention_deletes_only_old_files(tmp_path):
+    old = tmp_path / "erp_20200101T000000Z.dump"
+    old.write_text("x"); (tmp_path / (old.name + ".sha256")).write_text("x")
+    os.utime(old, (time.time() - 40 * 86400,) * 2)
+    r = run_script("backup.sh", {"PG_URL": plain(URL), "BACKUP_DIR": str(tmp_path), "RETENTION_DAYS": "14"})
+    assert r.returncode == 0, r.stderr
+    assert not old.exists() and len(list(tmp_path.glob("erp_*.dump"))) == 1
+
+
+def test_full_flow_on_migrated_db_as_least_privilege_role(scratch):
+    """The real app, on a DB built ONLY from migrations (triggers + composite FKs), as the restricted role."""
+    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+    migrated = scratch
+    admin = plain(migrated)
+    r = subprocess.run(["psql", admin, "-v", "ON_ERROR_STOP=1", "-v", "app_password=app-pass-123", "-qf",
+                        os.path.join(ROOT, "db", "roles.sql")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    app_url = make_url(migrated).set(username="erp_app", password="app-pass-123").render_as_string(hide_password=False)
+    env = {k: v for k, v in os.environ.items() if k != "TEST_DATABASE_URL"}
+    env.update(DATABASE_URL=app_url, ENV="production", ALLOW_SIGNUP="false", SECRET_KEY="s" * 40)
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "smoke_e2e.py")], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert r.returncode == 0 and "SMOKE OK" in r.stdout, r.stdout[-500:] + r.stderr[-1500:]

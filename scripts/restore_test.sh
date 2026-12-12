@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Restores a dump into a throwaway database and proves the data is internally consistent.
+#   PG_ADMIN_URL=postgresql://user:pass@host:5432/postgres ./scripts/restore_test.sh backups/erp_X.dump
+# Exit code is non-zero if the restore fails or ANY check fails.
+set -euo pipefail
+: "${PG_ADMIN_URL:?set PG_ADMIN_URL (plain postgresql:// URL to the 'postgres' database)}"
+DUMP="${1:?usage: restore_test.sh <dump file>}"
+if [ -f "$DUMP.sha256" ]; then ( cd "$(dirname "$DUMP")" && sha256sum -c "$(basename "$DUMP").sha256" >/dev/null ) || { echo "FAIL: checksum mismatch"; exit 1; }; fi
+SCRATCH="erp_restore_$$"
+SCRATCH_URL="${PG_ADMIN_URL%/*}/$SCRATCH"
+cleanup() { psql "$PG_ADMIN_URL" -qAt -c "DROP DATABASE IF EXISTS $SCRATCH" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+psql "$PG_ADMIN_URL" -qAt -c "CREATE DATABASE $SCRATCH" >/dev/null
+pg_restore --no-owner --exit-on-error --dbname="$SCRATCH_URL" "$DUMP"
+
+fail=0
+check() {  # name, SQL returning the number of violations
+  local n; n=$(psql "$SCRATCH_URL" -qAt -c "$2")
+  if [ "$n" = "0" ]; then echo "ok    $1"; else echo "FAIL  $1 ($n violations)"; fail=1; fi
+}
+check "every journal entry balances" \
+  "SELECT count(*) FROM (SELECT entry_id FROM journal_lines GROUP BY entry_id HAVING sum(debit) <> sum(credit)) x"
+check "stock balances equal the stock ledger" \
+  "SELECT count(*) FROM stock_balances b LEFT JOIN (SELECT tenant_id,item_id,warehouse_id,sum(qty_delta) q,sum(value_delta) v FROM stock_ledger GROUP BY 1,2,3) l USING (tenant_id,item_id,warehouse_id) WHERE b.qty <> coalesce(l.q,0) OR b.value <> coalesce(l.v,0)"
+check "no negative stock" "SELECT count(*) FROM stock_balances WHERE qty < 0"
+check "GL inventory account equals stock valuation (per tenant)" \
+  "SELECT count(*) FROM (SELECT t.id, coalesce((SELECT sum(l.debit-l.credit) FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.tenant_id=t.id AND a.code='1200'),0) gl, coalesce((SELECT sum(value) FROM stock_balances WHERE tenant_id=t.id),0) sv FROM tenants t) x WHERE gl <> sv"
+echo "rows: $(psql "$SCRATCH_URL" -qAt -c "SELECT (SELECT count(*) FROM stock_ledger)||' ledger, '||(SELECT count(*) FROM journal_entries)||' journal entries, '||(SELECT count(*) FROM purchase_orders)||' POs'")"
+[ "$fail" = "0" ] && echo "RESTORE VERIFIED" || { echo "RESTORE FAILED CHECKS"; exit 1; }

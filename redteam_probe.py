@@ -1,0 +1,145 @@
+import os, sys, tempfile, time, statistics
+os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/rt.db"
+os.environ["SECRET_KEY"] = "k" * 40; os.environ["ENV"] = "production"; os.environ["RATE_REGISTER"] = "8"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from decimal import Decimal as D
+import jwt
+from fastapi.testclient import TestClient
+from app.main import app
+from app.db import Base, engine, SessionLocal
+from app.config import settings
+from app.deps import Ctx
+from app.services import sales
+from app.ratelimit import limiter
+
+Base.metadata.create_all(engine)
+c = TestClient(app, raise_server_exceptions=False)
+PW = "supersecret1"
+res = []
+def rec(name, hit, note): res.append((name, hit, note)); print(("VULN  " if hit else "ok    ") + name + " :: " + note)
+
+def signup(co, email):
+    assert c.post("/auth/register-tenant", json={"company": co, "email": email, "password": PW}).status_code == 201
+    return login(email)
+def login(email, pw=PW):
+    r = c.post("/auth/login", data={"username": email, "password": pw}); return {"Authorization": "Bearer " + r.json()["access_token"]}
+def mk(h, path, body): return c.post(path, json=body, headers=h).json()["id"]
+def tenant(h, tag):
+    return dict(h=h, steel=mk(h, "/items", {"sku": "STEEL", "name": "s", "kind": "raw"}),
+        widget=mk(h, "/items", {"sku": "W", "name": "w", "kind": "finished"}),
+        wh=mk(h, "/warehouses", {"code": "M", "name": "m"}),
+        vendor=mk(h, "/partners", {"kind": "vendor", "name": "v"}), cust=mk(h, "/partners", {"kind": "customer", "name": "c"}))
+def buy(w, item, qty, price="10", wh=None, h=None):
+    h = h or w["h"]
+    po = c.post("/purchase-orders", headers=h, json={"vendor_id": w["vendor"], "lines": [{"item_id": item, "qty": qty, "unit_price": price}]}).json()
+    if "id" not in po: return po, c.get("/health")   # PO rejected at creation
+    c.post(f"/purchase-orders/{po['id']}/approve", headers=w["h"])
+    return po, c.post(f"/purchase-orders/{po['id']}/receive", headers=w["h"], json={"warehouse_id": wh or w["wh"], "lines": [{"line_id": l["id"], "qty": l["qty"]} for l in po["lines"]]})
+def stock(h): return {r["sku"]: D(r["qty"]) for r in c.get("/reports/stock", headers=h).json()}
+
+hA = signup("A Co", "a@a.com"); A = tenant(hA, "A")
+hB = signup("B Co", "b@b.com"); B = tenant(hB, "B")
+
+# 1 cross-tenant stock injection: A references B's item id, receives stock; does B's report change?
+before = stock(hB)["STEEL"]
+po, r = buy(A, B["steel"], "999")
+after = stock(hB)["STEEL"]
+rec("1 cross-tenant item reference poisons other tenant's stock report", after != before,
+    f"PO create status={po.get("error", "created")!r}; B's STEEL qty {before} -> {after}")
+
+# 2 cross-tenant warehouse accepted on receive
+po2, r2 = buy(A, A["steel"], "5", wh=B["wh"])
+po2b = c.post("/purchase-orders", headers=hA, json={"vendor_id": A["vendor"], "lines": [{"item_id": A["steel"], "qty": "5", "unit_price": "10"}]}).json()
+c.post(f"/purchase-orders/{po2b['id']}/approve", headers=hA)
+r2 = c.post(f"/purchase-orders/{po2b['id']}/receive", headers=hA, json={"warehouse_id": B["wh"], "lines": [{"line_id": l["id"], "qty": l["qty"]} for l in po2b["lines"]]})
+rec("2 receive into another tenant's warehouse id", r2.status_code == 200, f"status={r2.status_code}")
+
+# 3 nonexistent item id accepted in PO
+p = c.post("/purchase-orders", headers=hA, json={"vendor_id": A["vendor"], "lines": [{"item_id": 987654, "qty": "1", "unit_price": "1"}]})
+rec("3 PO line with nonexistent item_id accepted", p.status_code == 201, f"status={p.status_code} (Postgres would 500 on FK)")
+
+# 4 double-ship race (two sessions read the order before either commits)
+buy(A, A["steel"], "100")
+mo = c.post("/production-orders", headers=hA, json={"item_id": A["widget"], "warehouse_id": A["wh"], "qty": "1"}).json()
+bom_ok = c.post("/boms", headers=hA, json={"item_id": A["widget"], "lines": [{"component_id": A["steel"], "qty": "1"}]})
+mo = c.post("/production-orders", headers=hA, json={"item_id": A["widget"], "warehouse_id": A["wh"], "qty": "10"}).json()
+c.post(f"/production-orders/{mo['id']}/release", headers=hA); c.post(f"/production-orders/{mo['id']}/complete", headers=hA)
+so = c.post("/sales-orders", headers=hA, json={"customer_id": A["cust"], "warehouse_id": A["wh"], "lines": [{"item_id": A["widget"], "qty": "4", "unit_price": "50"}]}).json()
+c.post(f"/sales-orders/{so['id']}/confirm", headers=hA)
+tid = c.post("/auth/login", data={"username": "a@a.com", "password": PW}) and jwt.decode(hA["Authorization"].split()[1], settings.secret_key, algorithms=["HS256"])
+ctx = Ctx(int(tid["sub"]), tid["tid"], "admin")
+sA, sB = SessionLocal(), SessionLocal()
+sales.get_so(sA, ctx, so["id"]); sales.get_so(sB, ctx, so["id"])      # both read status=confirmed
+sales.ship(sA, ctx, so["id"]); sA.commit()
+try: sales.ship(sB, ctx, so["id"]); sB.commit(); second = "second ship succeeded"
+except Exception as e: second = f"second ship blocked: {e}"
+rec("4 concurrent double-ship (no row lock/version check on document)", second.startswith("second ship succeeded"),
+    f"{second}; widgets left={stock(hA)['W']} (should be 6)")
+
+# 5 idempotency key reused with a DIFFERENT body returns the first response
+po5 = c.post("/purchase-orders", headers=hA, json={"vendor_id": A["vendor"], "lines": [{"item_id": A["steel"], "qty": "1", "unit_price": "1"}]}).json()
+h5 = {**hA, "Idempotency-Key": "k1"}
+r1 = c.post("/purchase-orders", headers=h5, json={"vendor_id": A["vendor"], "lines": [{"item_id": A["steel"], "qty": "1", "unit_price": "1"}]})
+r2 = c.post("/purchase-orders", headers=h5, json={"vendor_id": A["vendor"], "lines": [{"item_id": A["steel"], "qty": "999", "unit_price": "999"}]})
+rec("5 idempotency key not bound to request body", r1.json() == r2.json(), f"2nd (different) request got same PO {r2.json().get('number')}, total {r2.json().get('total')}")
+
+# 6 bcrypt >72 bytes
+r = c.post("/auth/register-tenant", json={"company": "Long", "email": "l@l.com", "password": "x" * 100})
+rec("6 100-char password crashes registration", r.status_code >= 500, f"status={r.status_code}")
+
+# 7 email case duplicates
+r = c.post("/auth/register-tenant", json={"company": "Dup", "email": "A@A.com", "password": PW})
+rec("7 case-variant email registers a second account", r.status_code == 201, f"status={r.status_code}")
+
+# 8 default JWT secret forgery
+forged = jwt.encode({"sub": "1", "tid": 1, "role": "admin", "exp": int(time.time()) + 600}, "change-me-in-production", algorithm="HS256")
+r = c.get("/reports/audit", headers={"Authorization": "Bearer " + forged})
+rec("8 token forged with the default SECRET_KEY accepted", r.status_code == 200, f"status={r.status_code}")
+
+limiter.reset()
+# 9 no brute-force protection
+codes = [c.post("/auth/login", data={"username": "a@a.com", "password": f"wrong{i}"}).status_code for i in range(25)]
+rec("9 no login rate limit / lockout", set(codes) == {401}, f"25 bad attempts -> {set(codes)}")
+
+limiter.reset()
+# 10 user enumeration by timing
+def t(email):
+    xs = []
+    for _ in range(5):
+        s = time.perf_counter(); c.post("/auth/login", data={"username": email, "password": "wrongwrong1"}); xs.append(time.perf_counter() - s)
+    return statistics.median(xs)
+te, tn = t("a@a.com"), t("nobody@nowhere.com")
+rec("10 login timing reveals which emails exist", te > 5 * tn, f"existing={te*1000:.0f}ms vs unknown={tn*1000:.0f}ms")
+
+limiter.reset()
+# 11 split POs under approval threshold
+for e in ("p1@a.com", "p2@a.com"): c.post("/users", headers=hA, json={"email": e, "password": PW, "role": "purchaser"})
+p1, p2 = login("p1@a.com"), login("p2@a.com")
+ids = [c.post("/purchase-orders", headers=p1, json={"vendor_id": A["vendor"], "lines": [{"item_id": A["steel"], "qty": "9000", "unit_price": "10"}]}).json()["id"] for _ in range(3)]
+ok = [c.post(f"/purchase-orders/{i}/approve", headers=p2).status_code for i in ids]
+rec("11 approval threshold bypass by splitting (3 x 90k, no admin)", ok == [200, 200, 200], f"approve codes={ok}")
+
+# 12 GL inventory vs stock subledger drift (clean tenant, no cross-tenant noise)
+hC = signup("C Co", "c@c.com"); C = tenant(hC, "C")
+for _ in range(3): buy(C, C["steel"], "0.3333", price="1")
+gl = {r["code"]: D(r["balance"]) for r in c.get("/reports/trial-balance", headers=hC).json()["accounts"]}["1200"]
+sub = sum(D(r["value"]) for r in c.get("/reports/stock", headers=hC).json())
+rec("12 GL inventory account != stock valuation (rounding drift)", gl != sub, f"GL 1200={gl}, stock subledger={sub}")
+
+# 13 unbounded line count
+t0 = time.perf_counter()
+r = c.post("/purchase-orders", headers=hA, json={"vendor_id": A["vendor"], "lines": [{"item_id": A["steel"], "qty": "1", "unit_price": "1"}] * 5000})
+rec("13 5,000-line PO accepted (no size limit)", r.status_code == 201, f"status={r.status_code}, {time.perf_counter()-t0:.1f}s")
+
+# 14 docs/openapi public
+rec("14 /docs and /openapi.json public", c.get("/docs").status_code == 200 and c.get("/openapi.json").status_code == 200, "no auth")
+
+# 15 sell below cost / at zero price by any sales user
+c.post("/users", headers=hA, json={"email": "s@a.com", "password": PW, "role": "sales"}); hs = login("s@a.com")
+r = c.post("/sales-orders", headers=hs, json={"customer_id": A["cust"], "warehouse_id": A["wh"], "lines": [{"item_id": A["widget"], "qty": "1", "unit_price": "0"}]})
+rec("15 sales user can create a zero-price order (no price control)", r.status_code == 201, f"status={r.status_code}")
+
+# 16 unlimited tenant signup, no verification
+n = sum(c.post("/auth/register-tenant", json={"company": f"Spam{i}", "email": f"s{i}@spam.com", "password": PW}).status_code == 201 for i in range(15))
+rec("16 unlimited unverified tenant signup", n == 15, f"{n}/15 created")
+print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

@@ -1,0 +1,96 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: erp, POSTGRES_PASSWORD: erp, POSTGRES_DB: erp_test}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U erp" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key
+      TEST_DATABASE_URL: postgresql+psycopg2://erp:erp@localhost:5432/erp_test
+      PG_ADMIN_URL: postgresql://erp:erp@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: pip install -r requirements-dev.txt
+      - name: Lint (real bugs only)
+        run: ruff check app scripts --select F,E9
+      - name: Migrations apply and match the models
+        run: |
+          export DATABASE_URL=postgresql+psycopg2://erp:erp@localhost:5432/erp_test
+          alembic upgrade head && alembic check
+      - name: Tests on PostgreSQL (incl. concurrency, triggers, backup/restore)
+        run: pytest -q
+      - name: Red-team probe (must report 0 successful attacks)
+        run: |
+          python redteam_probe.py | tee /tmp/rt.txt
+          grep -q "SUMMARY. 0 of" /tmp/rt.txt
+      - name: Tests on SQLite (fast path)
+        run: env -u TEST_DATABASE_URL pytest -q
+  pitr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Point-in-time recovery drill (WAL archive + base backup + restore to before a delete)
+        run: |
+          docker run --rm -v "$PWD":/w:ro --user postgres postgres:16 \
+            bash -c 'cp /w/scripts/pitr_drill.sh /tmp/d.sh && chmod +x /tmp/d.sh && PG_BIN=/usr/lib/postgresql/16/bin /tmp/d.sh'
+  docker:
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: ci-postgres-password-1234
+      SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the real stack (db -> migrate -> api)
+        run: docker compose up -d --build
+      - name: Wait for healthy API
+        run: timeout 120 sh -c 'until curl -fsS localhost:8000/health; do sleep 3; done'
+      - name: Bootstrap admin, log in, call the API
+        run: |
+          docker compose exec -T api python -m app.bootstrap "CI Co" ci@example.com 'long-password-123'
+          TOKEN=$(curl -fsS -d 'username=ci@example.com&password=long-password-123' localhost:8000/auth/login | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+          curl -fsS -H "Authorization: Bearer $TOKEN" localhost:8000/items
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/docs)" = "404"   # docs are off in production
+      - name: End-to-end smoke test inside the container
+        run: docker compose exec -T api python scripts/smoke_e2e.py
+      - if: failure()
+        run: docker compose logs --no-color | tail -100
+  ui:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: erp, POSTGRES_PASSWORD: erp, POSTGRES_DB: erp_live}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U erp" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key
+      DATABASE_URL: postgresql+psycopg2://erp:erp@localhost:5432/erp_live
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
+      - run: pip install -r requirements.txt
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run typecheck && npm test && npm run build
+        working-directory: frontend
+      - name: UI client against the real backend (contract test)
+        run: |
+          alembic upgrade head
+          ENV=dev ALLOW_SIGNUP=true uvicorn app.main:app --port 8000 &
+          timeout 30 sh -c 'until curl -fsS localhost:8000/health; do sleep 1; done'
+          pip install -q openpyxl
+          python scripts/make_sample_import.py /tmp/stock.xlsx
+          cd frontend && LIVE_API=http://127.0.0.1:8000 LIVE_XLSX=/tmp/stock.xlsx npx vitest run src/test/live.test.ts
+

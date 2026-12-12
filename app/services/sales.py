@@ -1,0 +1,100 @@
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..deps import Ctx
+from ..errors import DomainError
+from ..models import Partner, SalesOrder, SOLine, Tenant, Warehouse
+from . import finance, inventory
+from ..security import allowed
+from ..types import MAX_DOC_TOTAL
+from .core import audit, ensure_items, next_number
+
+CENT = Decimal("0.01")
+
+
+def create_so(db: Session, ctx: Ctx, customer_id: int, warehouse_id: int, lines: list[dict]):
+    cust, wh = db.get(Partner, customer_id), db.get(Warehouse, warehouse_id)
+    if not cust or cust.tenant_id != ctx.tenant_id or cust.kind != "customer":
+        raise DomainError(404, "Customer not found")
+    if not wh or wh.tenant_id != ctx.tenant_id:
+        raise DomainError(404, "Warehouse not found")
+    ensure_items(db, ctx.tenant_id, [l["item_id"] for l in lines])
+    if any(l["unit_price"] <= 0 for l in lines) and not allowed(ctx.role, "*"):
+        raise DomainError(422, "Zero-price lines need an admin")  # basic price control
+    so = SalesOrder(tenant_id=ctx.tenant_id, customer_id=customer_id, warehouse_id=warehouse_id,
+                    number=next_number(db, ctx.tenant_id, "SO"))
+    for ln in lines:
+        so.lines.append(SOLine(item_id=ln["item_id"], qty=ln["qty"], unit_price=ln["unit_price"]))
+    raw_total = sum((l["qty"] * l["unit_price"] for l in lines), Decimal("0"))
+    if raw_total * 2 > MAX_DOC_TOTAL:  # headroom for GST
+        raise DomainError(422, "Order total is too large")
+    so.net_total = raw_total.quantize(CENT)
+    rate = db.get(Tenant, ctx.tenant_id).gst_rate
+    so.tax_total = (so.net_total * rate / 100).quantize(CENT)
+    db.add(so)
+    db.flush()
+    audit(db, ctx, "sales_order", so.id, "create", {"net": str(so.net_total)})
+    return so
+
+
+def get_so(db: Session, ctx: Ctx, so_id: int, lock: bool = True) -> SalesOrder:
+    q = select(SalesOrder).where(SalesOrder.id == so_id, SalesOrder.tenant_id == ctx.tenant_id)
+    q = q.with_for_update() if lock else q
+    so = db.scalar(q.execution_options(populate_existing=True))  # fresh row, locked until commit
+    if not so:
+        raise DomainError(404, "Sales order not found")
+    return so
+
+
+def _move(so: SalesOrder, frm: str, to: str):
+    if so.status != frm:
+        raise DomainError(409, f"Order is {so.status}, expected {frm}")
+    so.status = to
+
+
+def confirm(db: Session, ctx: Ctx, so_id: int):
+    so = get_so(db, ctx, so_id)
+    _move(so, "draft", "confirmed")
+    audit(db, ctx, "sales_order", so.id, "confirm")
+    return so
+
+
+def ship(db: Session, ctx: Ctx, so_id: int):
+    so = get_so(db, ctx, so_id)
+    _move(so, "confirmed", "shipped")
+    cogs = Decimal("0")
+    for ln in sorted(so.lines, key=lambda l: l.item_id):
+        cogs += inventory.issue(db, ctx, ln.item_id, so.warehouse_id, ln.qty, "SO_SHIP", so.id)
+    finance.post_journal(db, ctx.tenant_id, "SO_SHIP", so.id, f"Shipped {so.number}",
+                         [("5000", cogs, 0), ("1200", 0, cogs)])
+    audit(db, ctx, "sales_order", so.id, "ship", {"cogs": str(cogs)})
+    return so
+
+
+def invoice(db: Session, ctx: Ctx, so_id: int):
+    so = get_so(db, ctx, so_id)
+    _move(so, "shipped", "invoiced")
+    gross = so.net_total + so.tax_total
+    finance.post_journal(db, ctx.tenant_id, "INVOICE", so.id, f"Invoice {so.number}",
+                         [("1100", gross, 0), ("4000", 0, so.net_total), ("2100", 0, so.tax_total)])
+    audit(db, ctx, "sales_order", so.id, "invoice", {"gross": str(gross)})
+    return so
+
+
+def receive_payment(db: Session, ctx: Ctx, so_id: int, amount: Decimal):
+    so = get_so(db, ctx, so_id)
+    if so.status != "invoiced":
+        raise DomainError(409, "Only invoiced orders can be paid")
+    due = so.net_total + so.tax_total - so.paid
+    if amount <= 0 or amount > due:
+        raise DomainError(409, "Payment must be positive and not exceed the amount due",
+                          {"due": str(due)})
+    finance.post_journal(db, ctx.tenant_id, "PAYMENT", so.id, f"Payment {so.number}",
+                         [("1000", amount, 0), ("1100", 0, amount)])
+    so.paid += amount
+    if so.paid == so.net_total + so.tax_total:
+        so.status = "paid"
+    audit(db, ctx, "sales_order", so.id, "payment", {"amount": str(amount)})
+    return so

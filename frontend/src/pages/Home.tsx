@@ -1,0 +1,30 @@
+import { Link } from "react-router-dom";
+import { api } from "../api";
+import { useAuth } from "../auth";
+import { Page, useLoad } from "../ui";
+
+const ROLE = { admin: "Administrator", purchaser: "Purchase", warehouse: "Stores", sales: "Sales", accountant: "Accounts" } as Record<string, string>;
+
+export default function Home() {
+  const { me, can } = useAuth();
+  const approvals = useLoad(() => (can("purchase.write") ? api.listPOs("draft") : Promise.resolve([])), []);
+  const toReceive = useLoad(() => (can("purchase.receive") ? api.listPOs("approved") : Promise.resolve([])), []);
+  const waiting = approvals.data?.filter((p) => p.created_by !== me?.id || can("*")).length ?? 0;
+  return (
+    <Page title={`Hello — ${ROLE[me!.role] ?? me!.role}`}>
+      <div className="tiles">
+        {can("purchase.receive") && (
+          <Link className="tile" to="/receive"><b>Receive goods</b><span>{toReceive.data ? `${toReceive.data.length} order(s) waiting` : "…"}</span></Link>
+        )}
+        {can("purchase.write") && (
+          <Link className="tile" to="/purchase?status=draft"><b>Approvals</b><span>{approvals.data ? `${waiting} waiting for a decision` : "…"}</span></Link>
+        )}
+        {can("purchase.read") && <Link className="tile" to="/purchase"><b>Purchase orders</b><span>View and track</span></Link>}
+        {can("purchase.write") && <Link className="tile" to="/purchase/new"><b>New purchase order</b><span>Order from a vendor</span></Link>}
+        {can("master.write") && <Link className="tile" to="/master"><b>Items, vendors, warehouses</b><span>Add and view master data</span></Link>}
+        {can("import.write") && <Link className="tile" to="/import"><b>Import from Excel</b><span>Load items, BOMs and opening stock</span></Link>}
+        {!can("purchase.read") && !can("master.write") && <p>Your role has no screens in this version yet. Ask an administrator.</p>}
+      </div>
+    </Page>
+  );
+}

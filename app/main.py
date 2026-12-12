@@ -1,0 +1,86 @@
+import logging
+import os
+import re
+import time
+import uuid
+from pathlib import Path
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
+
+from .config import settings
+from .db import Base, SessionLocal, engine
+from .errors import DomainError
+from .routers import auth, imports, masters, operations, reports
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+log = logging.getLogger("erp")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if not settings.is_production:
+        Base.metadata.create_all(engine)  # dev/test convenience; production schema comes from Alembic
+    yield
+
+
+prod = settings.is_production
+app = FastAPI(title="Manufacturing ERP", version="0.2.0", lifespan=lifespan,
+              docs_url=None if prod else "/docs", redoc_url=None, openapi_url=None if prod else "/openapi.json")
+for r in (auth.router, masters.router, operations.router, reports.router, imports.router):
+    app.include_router(r)
+
+
+if settings.cors_origins:  # only when a browser UI on another origin needs the API
+    app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["*"],
+                       allow_headers=["Authorization", "Content-Type", "Idempotency-Key"])
+
+
+_RID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+
+
+@app.middleware("http")
+async def request_context(request: Request, call_next):
+    """Request id (accepted from the proxy only if well-formed), access log line, security headers."""
+    rid = request.headers.get("X-Request-ID", "")
+    rid = rid if _RID.match(rid) else uuid.uuid4().hex
+    request.state.request_id = rid
+    start = time.perf_counter()
+    try:
+        resp = await call_next(request)
+    except Exception:
+        log.exception("unhandled error rid=%s %s %s", rid, request.method, request.url.path)
+        resp = JSONResponse(status_code=500, content={"error": "Internal server error", "request_id": rid})
+    log.info("rid=%s %s %s -> %s %.0fms", rid, request.method, request.url.path, resp.status_code,
+             (time.perf_counter() - start) * 1000)
+    resp.headers.update({"X-Request-ID": rid, "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+                         "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    return resp
+
+
+@app.exception_handler(DomainError)
+async def domain_error(_: Request, exc: DomainError):
+    if exc.status >= 500:
+        log.error("domain error: %s %s", exc.message, exc.detail)
+    return JSONResponse(status_code=exc.status, content={"error": exc.message, "detail": exc.detail})
+
+
+# The built UI (frontend/dist) is served from /app on the same origin as the API: no CORS, one deployment.
+_UI = Path(os.getenv("FRONTEND_DIR", Path(__file__).resolve().parent.parent / "frontend" / "dist"))
+if (_UI / "index.html").is_file():
+    app.mount("/app", StaticFiles(directory=_UI, html=True), name="ui")
+
+    @app.get("/", include_in_schema=False)
+    def root():
+        return RedirectResponse("/app/")
+
+
+@app.get("/health")
+def health():
+    with SessionLocal() as db:
+        db.execute(text("SELECT 1"))
+    return {"status": "ok"}

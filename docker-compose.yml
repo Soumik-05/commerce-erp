@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: erp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: erp
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U erp"], interval: 5s, retries: 10}
+  migrate:   # runs as the database OWNER, then exits; the API starts only after it succeeds
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+psycopg2://erp:${POSTGRES_PASSWORD}@db:5432/erp
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+    depends_on: {db: {condition: service_healthy}}
+    restart: "no"
+  api:
+    build: .
+    environment:
+      # Default is the owner role so a first run works. After `db/roles.sql`, set API_DATABASE_URL to the erp_app role.
+      DATABASE_URL: ${API_DATABASE_URL:-postgresql+psycopg2://erp:${POSTGRES_PASSWORD}@db:5432/erp}
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      ENV: production
+      ALLOW_SIGNUP: "false"   # create the first admin with: python -m app.bootstrap
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}   # your reverse proxy's IP, so per-IP limits work
+      CORS_ORIGINS: ${CORS_ORIGINS:-}                          # e.g. https://erp.example.com, only if the UI is on another origin
+    depends_on:
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    ports: ["8000:8000"]
+volumes: {pgdata: {}}

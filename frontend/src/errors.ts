@@ -1,0 +1,41 @@
+/** Turns backend errors into sentences a storekeeper can act on. Never shows raw codes or stack traces. */
+const KNOWN: Record<string, string> = {
+  "Receipt exceeds ordered quantity": "You can't receive more than was ordered on this line.",
+  "Insufficient stock": "There isn't enough stock for this.",
+  "You cannot approve your own PO": "You can't approve a purchase order you created. Ask another approver.",
+  "Approval limit exceeded for this vendor (24h cumulative); needs an admin":
+    "This vendor's approval limit for the last 24 hours would be exceeded. An admin needs to approve it.",
+  "Order total is too large": "The order total is too large. Please check the quantities and prices.",
+  "Goods were already received against this PO": "Goods have already been received on this order, so it can't be cancelled.",
+  "Only the creator or an admin can cancel a PO": "Only the person who created this order, or an admin, can cancel it.",
+  "item already exists": "An item with this SKU already exists.",
+  "partner already exists": "A vendor or customer with these details already exists.",
+  "warehouse already exists": "A warehouse with this code already exists.",
+  "File is larger than 5 MB": "That file is bigger than 5 MB. Split it into smaller files.",
+  "Please upload an Excel .xlsx file": "Please choose an Excel (.xlsx) file.",
+  "This file could not be read as an Excel .xlsx workbook": "That file could not be opened as an Excel workbook. Save it as .xlsx and try again.",
+  "Incorrect email or password": "Email or password is wrong. Please try again.",
+  "Too many failed attempts; try again later": "Too many failed attempts. Please wait a few minutes and try again.",
+  "Payment must be positive and not exceed the amount due": "The payment must be more than zero and no more than the amount due.",
+};
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public raw?: unknown) {
+    super(message);
+  }
+}
+
+export function friendlyMessage(status: number, body: unknown): string {
+  const b = (body ?? {}) as { error?: string; detail?: unknown };
+  const text = b.error ?? (typeof b.detail === "string" ? b.detail : undefined);
+  if (text && KNOWN[text]) return KNOWN[text];
+  if (status === 401) return "Your session has ended. Please sign in again.";
+  if (status === 403) return "You don't have permission to do this.";
+  if (status === 404) return "That record wasn't found. It may have been removed.";
+  if (status === 409) return text ? `This can't be done right now: ${text}.` : "This can't be done in the order's current state.";
+  if (status === 413) return "That file is too large.";
+  if (status === 422 || Array.isArray(b.detail)) return "Please check what you entered. Some values are missing or not valid.";
+  if (status === 429) return "Too many attempts. Please wait a moment and try again.";
+  if (status >= 500) return "Something went wrong on our side. Nothing was lost; please try again in a moment.";
+  return "Something went wrong. Please try again.";
+}
