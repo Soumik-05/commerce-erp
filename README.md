@@ -92,7 +92,9 @@ fails the suite if code crosses these lines.
 `GET /imports/template` (blank workbook), `POST /imports/preview` (validate only), `POST /imports/commit`. Sheets: Items, Partners, Warehouses,
 BOMs, OpeningStock. **All-or-nothing**: one bad row saves nothing and every problem is listed with its row. **Re-importing the same file changes nothing.**
 Opening stock goes through the stock ledger (`Dr Inventory / Cr 3000 Opening Balance Equity`), is refused for any item that already has other
-stock movements, and the commit returns a reconciliation (stock value vs the books, per warehouse). Limits: .xlsx only, 5 MB, 5000 rows per sheet.
+stock movements (checked again under the stock row locks, so a receipt that lands mid-import makes it a 409 and nothing is saved), and the
+commit returns a reconciliation (stock value vs the books, per warehouse). Commits of one company run one at a time (PostgreSQL advisory
+lock), so the same file committed twice at once loads once. Limits: .xlsx only, 5 MB, 5000 rows per sheet.
 `python scripts/make_sample_import.py out.xlsx` writes a valid sample (fake data). Not done: updating existing records from a file (existing ones are left as they are).
 
 ## Frontend (`frontend/`, React + TypeScript + Vite)

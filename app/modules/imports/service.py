@@ -8,6 +8,7 @@ import zipfile
 from decimal import Decimal, InvalidOperation
 
 from openpyxl import Workbook, load_workbook
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.audit import audit
@@ -20,6 +21,7 @@ from app.modules.partners import service as partners
 from app.modules.production import service as production
 
 MAX_BYTES, MAX_ROWS, MAX_ERRORS = 5 * 1024 * 1024, 5000, 200
+IMPORT_LOCK = 1229803599  # "IMPO": the advisory lock key space of committing imports, one lock per company
 CENT = Decimal("0.01")
 SHEETS: dict[str, list[str]] = {
     "Items": ["sku", "name", "kind", "uom", "reorder_level", "sale_price"],
@@ -122,10 +124,19 @@ def _read(data: bytes, rep: Report) -> dict[str, list[tuple[int, dict]]]:
     return rows
 
 
+def _one_commit_at_a_time(db: Session, tenant_id: int) -> None:
+    """Committing imports of one company run one after another (R19): the second waits here, before it validates,
+    so it sees what the first saved instead of breaking a unique constraint. Released when the transaction ends."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:space, :tenant)"), {"space": IMPORT_LOCK, "tenant": tenant_id})
+
+
 def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     t = ctx.tenant_id
     rep = Report()
     rows = _read(data, rep)
+    if commit:
+        _one_commit_at_a_time(db, t)
     for name, r in rows.items():
         rep.sheets[name]["rows"] = len(r)
 
@@ -261,6 +272,12 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     loaded = Decimal("0")
     stock = sorted(plan["stock"], key=lambda s: (items[s[0]].id, whs[s[1]].id))
     inventory.lock_balances(db, t, receipts=[(items[sku].id, whs[wc].id) for sku, wc, *_ in stock])
+    # Validation found no other movement for these rows, but a receipt or shipment may have committed since; with
+    # the rows locked nothing new can, so look again (R19).
+    _, moved = inventory.opening_stock_state(db, t)
+    late = [{"sku": sku, "warehouse_code": wc} for sku, wc, *_ in stock if (items[sku].id, whs[wc].id) in moved]
+    if late:
+        raise DomainError(409, "Stock moved while the import ran; opening stock must come first. Nothing was saved", late)
     for sku, wc, q, c, value in stock:
         loaded += inventory.receive(db, ctx, items[sku].id, whs[wc].id, q, c, "OPENING", items[sku].id, total_value=value)
     if loaded:

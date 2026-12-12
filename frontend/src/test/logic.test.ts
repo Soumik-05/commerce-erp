@@ -8,6 +8,8 @@ describe("friendly errors", () => {
     expect(friendlyMessage(401, { detail: "Incorrect email or password" })).toMatch(/Email or password is wrong/);
     expect(friendlyMessage(409, { error: "Another request changed the same data at the same moment; please retry" }))
       .toMatch(/Nothing was saved; please try again/);
+    expect(friendlyMessage(409, { error: "Stock moved while the import ran; opening stock must come first. Nothing was saved" }))
+      .toMatch(/nothing was saved/);
   });
   it("never leaks raw server text for validation or server errors", () => {
     expect(friendlyMessage(422, { detail: [{ loc: ["body", "lines"], msg: "internal" }] })).toMatch(/check what you entered/);
