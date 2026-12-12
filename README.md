@@ -123,9 +123,10 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
 
 ## Known gaps (still not a finished product)
 - No vendor *bill* matching (supplier invoice vs PO vs receipt); supplier payments exist (`POST /purchase-orders/{id}/payments`, `Dr AP / Cr Cash`, only up to the value received).
-- Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version but was not built.
-- Docker image and compose file are written but have not been built/run here (no Docker); the Postgres path was tested
-  against a local PostgreSQL 16 instead. Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
+- Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version. The image and the compose
+  stack were built and run on the dev machine once (2026-12-13: db -> migrate -> roles -> api as `erp_app`, the HTTP
+  smoke test passed) and CI runs them on every push; base images are not pinned by digest and there is no reverse
+  proxy yet (roadmap 0.2.9). Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
 - No point-in-time recovery / WAL archiving, connection pooler, or replica. Backups are logical dumps.
 - Rate limiting is in-process (one worker); use Redis for several. No refresh tokens, MFA/SSO or password reset.
 - No reversal/return documents, period close, partial shipments, reservations, multi-currency;
