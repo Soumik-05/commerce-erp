@@ -10,10 +10,10 @@ from app.core.errors import DomainError
 from app.core.numbering import next_number
 from app.core.types import MAX_DOC_TOTAL
 from app.modules.catalog import service as catalog
+from app.modules.finance import service as finance
 from app.modules.identity import service as identity
 from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
-from app.services import finance
 
 from .models import POLine, PurchaseOrder
 

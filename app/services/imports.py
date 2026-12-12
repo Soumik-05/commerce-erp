@@ -8,18 +8,16 @@ import zipfile
 from decimal import Decimal, InvalidOperation
 
 from openpyxl import Workbook, load_workbook
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.audit import audit
 from app.core.context import Ctx
 from app.core.errors import DomainError
 from app.modules.catalog import service as catalog
+from app.modules.finance import service as finance
 from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
 from app.modules.production import service as production
-from ..models import Account
-from . import finance
 
 MAX_BYTES, MAX_ROWS, MAX_ERRORS = 5 * 1024 * 1024, 5000, 200
 CENT = Decimal("0.01")
@@ -264,8 +262,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     for sku, wc, q, c, value in sorted(plan["stock"], key=lambda s: (items[s[0]].id, whs[s[1]].id)):
         loaded += inventory.receive(db, ctx, items[sku].id, whs[wc].id, q, c, "OPENING", items[sku].id, total_value=value)
     if loaded:
-        if not db.scalar(select(Account.id).where(Account.tenant_id == t, Account.code == "3000")):
-            db.add(Account(tenant_id=t, code="3000", name="Opening Balance Equity", type="equity")); db.flush()
+        finance.ensure_account(db, t, "3000", "Opening Balance Equity", "equity")
         finance.post_journal(db, t, "OPENING", 0, "Opening stock", [("1200", loaded, 0), ("3000", 0, loaded)])
     audit(db, ctx, "import", 0, "commit", {k: v["create"] for k, v in rep.sheets.items()})
     db.flush()

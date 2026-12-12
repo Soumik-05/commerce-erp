@@ -1,10 +1,12 @@
+"""Chart of accounts and the general ledger. Only this module writes journal entries."""
 from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import DomainError
-from ..models import Account, JournalEntry, JournalLine
+
+from .models import Account, JournalEntry, JournalLine
 
 CHART = [("1000", "Cash", "asset"), ("1100", "Accounts Receivable", "asset"),
          ("1200", "Inventory", "asset"), ("2000", "Accounts Payable", "liability"),
@@ -17,6 +19,13 @@ def seed_accounts(db: Session, tenant_id: int):
     for code, name, typ in CHART:
         db.add(Account(tenant_id=tenant_id, code=code, name=name, type=typ))
     db.flush()
+
+
+def ensure_account(db: Session, tenant_id: int, code: str, name: str, type_: str) -> None:
+    """Create the account unless this tenant already has one with that code."""
+    if not db.scalar(select(Account.id).where(Account.tenant_id == tenant_id, Account.code == code)):
+        db.add(Account(tenant_id=tenant_id, code=code, name=name, type=type_))
+        db.flush()
 
 
 def post_journal(db: Session, tenant_id: int, ref_type: str, ref_id: int, memo: str,

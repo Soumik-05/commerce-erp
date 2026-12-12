@@ -5,7 +5,8 @@ from app.core.context import Ctx
 from app.core.db import get_db
 from app.core.deps import require
 from app.core.http import out
-from ..services import finance
+
+from . import service as finance
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 

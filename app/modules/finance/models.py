@@ -1,9 +1,7 @@
-"""All tables carry tenant_id. Quantities use 4 dp, money 2 dp, stock value 4 dp."""
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import (CheckConstraint, DateTime, ForeignKey, Index, Integer, String,
-                        UniqueConstraint)
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base, Money, tenant_unique, tfk, utcnow

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.audit import audit
 from app.core.context import Ctx
 from app.core.security import hash_password
-from app.services import finance
+from app.modules.finance import service as finance
 
 from .models import Tenant, User
 
