@@ -1,6 +1,7 @@
 """Verifies the hardening migration, DB-level guarantees, roles and backup/restore on real PostgreSQL.
 Skipped unless TEST_DATABASE_URL points at PostgreSQL (the user needs CREATE DATABASE rights)."""
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -138,11 +139,18 @@ def test_hot_query_columns_are_indexed(migrated):
         assert name in have
 
 
-def test_runtime_role_is_least_privilege(migrated):
-    admin = plain(migrated)
-    r = subprocess.run(["psql", admin, "-v", "ON_ERROR_STOP=1", "-v", "app_password=app-pass-123", "-qf",
-                        os.path.join(ROOT, "db", "roles.sql")], capture_output=True, text=True)
+def apply_roles(url):
+    """Runs db/roles.sql as the owner. The URL goes in -d: psql on Windows stops reading options at the first
+    non-option argument, so `psql URL -v ... -f roles.sql` ignored the rest, read stdin and exited 0 having done
+    nothing. -X keeps a psqlrc (e.g. AUTOCOMMIT off) out of it; no stdin, so a bad call fails instead of hanging."""
+    r = subprocess.run(["psql", "-X", "-v", "ON_ERROR_STOP=1", "-v", "app_password=app-pass-123", "-q",
+                        "-f", os.path.join(ROOT, "db", "roles.sql"), "-d", plain(url)],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
     assert r.returncode == 0, r.stderr
+
+
+def test_runtime_role_is_least_privilege(migrated):
+    apply_roles(migrated)
     app_url = make_url(migrated).set(username="erp_app", password="app-pass-123")
     with conn(app_url) as c:
         assert c.execute(sa.text("SELECT count(*) FROM items")).scalar() == 2
@@ -157,11 +165,31 @@ def test_runtime_role_is_least_privilege(migrated):
 
 
 # ---------------------------------------------------------------- backup / restore
+def windows_bash():
+    """A bash that runs natively on Windows (Git Bash / MSYS2 / Cygwin), or None. The WSL launcher does not count:
+    it runs the script inside Linux, which cannot see these Windows paths or the Windows PostgreSQL client tools."""
+    bash = shutil.which("bash")
+    if not bash:
+        return None
+    v = subprocess.run([bash, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return bash if v.returncode == 0 and ("msys" in v.stdout or "cygwin" in v.stdout) else None
+
+
+BASH = windows_bash() if os.name == "nt" else None
+needs_shell = pytest.mark.skipif(os.name == "nt" and BASH is None,
+                                 reason="Windows cannot execute scripts/*.sh directly and no Git Bash/MSYS2 bash is on PATH")
+
+
 def run_script(name, env, *args):
-    return subprocess.run([os.path.join(ROOT, "scripts", name), *args], cwd=ROOT, capture_output=True, text=True,
-                          env={**os.environ, **env})
+    script, env = os.path.join(ROOT, "scripts", name), {**os.environ, **env}
+    if os.name == "nt":  # WinError 193: run through bash, with its own GNU find/sha256sum ahead of System32\find.exe
+        cmd, env["PATH"] = [BASH, script, *args], os.path.dirname(BASH) + os.pathsep + env.get("PATH", "")
+    else:
+        cmd = [script, *args]
+    return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=env)
 
 
+@needs_shell
 def test_backup_restore_verifies_good_data_and_catches_corruption(client, world, tmp_path):
     w = world
     stock_up(client, w)
@@ -188,6 +216,7 @@ def test_backup_restore_verifies_good_data_and_catches_corruption(client, world,
     assert r.returncode != 0 and "checksum mismatch" in r.stdout
 
 
+@needs_shell
 def test_backup_retention_deletes_only_old_files(tmp_path):
     old = tmp_path / "erp_20200101T000000Z.dump"
     old.write_text("x"); (tmp_path / (old.name + ".sha256")).write_text("x")
@@ -201,10 +230,7 @@ def test_full_flow_on_migrated_db_as_least_privilege_role(scratch):
     """The real app, on a DB built ONLY from migrations (triggers + composite FKs), as the restricted role."""
     assert alembic(scratch, "upgrade", HEAD).returncode == 0
     migrated = scratch
-    admin = plain(migrated)
-    r = subprocess.run(["psql", admin, "-v", "ON_ERROR_STOP=1", "-v", "app_password=app-pass-123", "-qf",
-                        os.path.join(ROOT, "db", "roles.sql")], capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
+    apply_roles(migrated)
     app_url = make_url(migrated).set(username="erp_app", password="app-pass-123").render_as_string(hide_password=False)
     env = {k: v for k, v in os.environ.items() if k != "TEST_DATABASE_URL"}
     env.update(DATABASE_URL=app_url, ENV="production", ALLOW_SIGNUP="false", SECRET_KEY="s" * 40)

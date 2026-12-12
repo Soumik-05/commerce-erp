@@ -8,14 +8,14 @@ DUMP="${1:?usage: restore_test.sh <dump file>}"
 if [ -f "$DUMP.sha256" ]; then ( cd "$(dirname "$DUMP")" && sha256sum -c "$(basename "$DUMP").sha256" >/dev/null ) || { echo "FAIL: checksum mismatch"; exit 1; }; fi
 SCRATCH="erp_restore_$$"
 SCRATCH_URL="${PG_ADMIN_URL%/*}/$SCRATCH"
-cleanup() { psql "$PG_ADMIN_URL" -qAt -c "DROP DATABASE IF EXISTS $SCRATCH" >/dev/null 2>&1 || true; }
+cleanup() { psql -qAt -d "$PG_ADMIN_URL" -c "DROP DATABASE IF EXISTS $SCRATCH" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-psql "$PG_ADMIN_URL" -qAt -c "CREATE DATABASE $SCRATCH" >/dev/null
+psql -qAt -d "$PG_ADMIN_URL" -c "CREATE DATABASE $SCRATCH" >/dev/null
 pg_restore --no-owner --exit-on-error --dbname="$SCRATCH_URL" "$DUMP"
 
 fail=0
 check() {  # name, SQL returning the number of violations
-  local n; n=$(psql "$SCRATCH_URL" -qAt -c "$2")
+  local n; n=$(psql -qAt -d "$SCRATCH_URL" -c "$2")
   if [ "$n" = "0" ]; then echo "ok    $1"; else echo "FAIL  $1 ($n violations)"; fail=1; fi
 }
 check "every journal entry balances" \
@@ -25,5 +25,5 @@ check "stock balances equal the stock ledger" \
 check "no negative stock" "SELECT count(*) FROM stock_balances WHERE qty < 0"
 check "GL inventory account equals stock valuation (per tenant)" \
   "SELECT count(*) FROM (SELECT t.id, coalesce((SELECT sum(l.debit-l.credit) FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.tenant_id=t.id AND a.code='1200'),0) gl, coalesce((SELECT sum(value) FROM stock_balances WHERE tenant_id=t.id),0) sv FROM tenants t) x WHERE gl <> sv"
-echo "rows: $(psql "$SCRATCH_URL" -qAt -c "SELECT (SELECT count(*) FROM stock_ledger)||' ledger, '||(SELECT count(*) FROM journal_entries)||' journal entries, '||(SELECT count(*) FROM purchase_orders)||' POs'")"
+echo "rows: $(psql -qAt -d "$SCRATCH_URL" -c "SELECT (SELECT count(*) FROM stock_ledger)||' ledger, '||(SELECT count(*) FROM journal_entries)||' journal entries, '||(SELECT count(*) FROM purchase_orders)||' POs'")"
 [ "$fail" = "0" ] && echo "RESTORE VERIFIED" || { echo "RESTORE FAILED CHECKS"; exit 1; }

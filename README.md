@@ -51,7 +51,7 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
     export SECRET_KEY=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 16)
     docker compose up --build                                    # runs the `migrate` service (owner role), then the API
     docker compose exec api python -m app.bootstrap "Company" admin@example.com 'long-password'   # first admin
-    psql "$PG_ADMIN_URL" -v app_password=... -f db/roles.sql     # then point the API at the erp_app role
+    psql -v app_password=... -f db/roles.sql -d "$PG_ADMIN_URL"  # then point the API at the erp_app role
     DATABASE_URL=... python scripts/smoke_e2e.py                 # post-deploy smoke test
     PG_URL=... ./scripts/backup.sh && PG_ADMIN_URL=... ./scripts/restore_test.sh <dump>   # nightly + verify
 

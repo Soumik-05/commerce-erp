@@ -5,8 +5,9 @@ Creates one throwaway company; exits non-zero on any failure."""
 import secrets
 import sys
 from decimal import Decimal as D
+from pathlib import Path
 
-sys.path.insert(0, __file__.rsplit("/scripts/", 1)[0])
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import bootstrap  # noqa: E402

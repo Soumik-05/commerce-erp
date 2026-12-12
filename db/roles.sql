@@ -1,5 +1,5 @@
 -- Least-privilege runtime role. Run as the database owner AFTER migrations:
---   psql "$PG_ADMIN_URL" -v app_password="$APP_DB_PASSWORD" -f db/roles.sql
+--   psql -v app_password="$APP_DB_PASSWORD" -f db/roles.sql -d "$PG_ADMIN_URL"   (options before the URL: Windows psql ignores any after it)
 -- Migrations keep running as the owner; the API connects as erp_app, which cannot DELETE
 -- anything, cannot UPDATE the append-only tables, and cannot TRUNCATE or alter schema.
 SELECT format('CREATE ROLE erp_app LOGIN PASSWORD %L', :'app_password')
