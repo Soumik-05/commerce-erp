@@ -78,7 +78,7 @@ def test_signup_is_rate_limited_and_can_be_disabled(client, monkeypatch):
     codes = [client.post("/auth/register-tenant", json={"company": f"Co{i}", "email": f"u{i}@x.com", "password": "supersecret1"}).status_code for i in range(7)]
     assert codes[:5] == [201] * 5 and codes[5:] == [429, 429]
     from app.core.ratelimit import limiter
-    from app.routers import auth
+    from app.modules.identity import router as auth
     limiter.reset()
     monkeypatch.setattr(auth, "settings", dataclasses.replace(auth.settings, allow_signup=False))
     assert client.post("/auth/register-tenant", json={"company": "Zed", "email": "z@x.com", "password": "supersecret1"}).status_code == 403

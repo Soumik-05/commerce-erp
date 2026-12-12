@@ -8,9 +8,9 @@ from app.core.context import Ctx
 from app.core.errors import DomainError
 from app.core.numbering import next_number
 from app.core.types import MAX_DOC_TOTAL
-from ..models import Partner, SalesOrder, SOLine, Tenant, Warehouse
+from app.modules.identity import service as identity
+from ..models import Partner, SalesOrder, SOLine, Warehouse
 from . import finance, inventory
-from ..security import allowed
 from .core import ensure_items
 
 CENT = Decimal("0.01")
@@ -23,7 +23,7 @@ def create_so(db: Session, ctx: Ctx, customer_id: int, warehouse_id: int, lines:
     if not wh or wh.tenant_id != ctx.tenant_id:
         raise DomainError(404, "Warehouse not found")
     ensure_items(db, ctx.tenant_id, [l["item_id"] for l in lines])
-    if any(l["unit_price"] <= 0 for l in lines) and not allowed(ctx.role, "*"):
+    if any(l["unit_price"] <= 0 for l in lines) and not identity.allowed(ctx.role, "*"):
         raise DomainError(422, "Zero-price lines need an admin")  # basic price control
     so = SalesOrder(tenant_id=ctx.tenant_id, customer_id=customer_id, warehouse_id=warehouse_id,
                     number=next_number(db, ctx.tenant_id, "SO"))
@@ -33,7 +33,7 @@ def create_so(db: Session, ctx: Ctx, customer_id: int, warehouse_id: int, lines:
     if raw_total * 2 > MAX_DOC_TOTAL:  # headroom for GST
         raise DomainError(422, "Order total is too large")
     so.net_total = raw_total.quantize(CENT)
-    rate = db.get(Tenant, ctx.tenant_id).gst_rate
+    rate = identity.tenant_settings(db, ctx.tenant_id).gst_rate
     so.tax_total = (so.net_total * rate / 100).quantize(CENT)
     db.add(so)
     db.flush()

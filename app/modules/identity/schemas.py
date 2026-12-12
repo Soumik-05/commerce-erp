@@ -1,0 +1,23 @@
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+
+def _pw(v: str) -> str:
+    if len(v.encode()) > 72:  # bcrypt ignores/rejects bytes past 72
+        raise ValueError("Password must be at most 72 bytes")
+    return v
+
+
+class RegisterTenant(BaseModel):
+    company: str = Field(min_length=2, max_length=200)
+    email: EmailStr
+    password: str = Field(min_length=10)
+    _lower = field_validator("email")(lambda v: v.lower())
+    _pw = field_validator("password")(_pw)
+
+
+class NewUser(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=10)
+    role: str
+    _lower = field_validator("email")(lambda v: v.lower())
+    _pw = field_validator("password")(_pw)

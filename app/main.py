@@ -17,7 +17,8 @@ from app.core import router as core_router
 from app.core.config import settings
 from app.core.db import Base, SessionLocal, engine
 from app.core.errors import DomainError
-from app.routers import auth, imports, masters, operations, reports
+from app.modules.identity.router import router as identity_router
+from app.routers import imports, masters, operations, reports
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("erp")
@@ -33,7 +34,7 @@ async def lifespan(_: FastAPI):
 prod = settings.is_production
 app = FastAPI(title="Manufacturing ERP", version="0.2.0", lifespan=lifespan,
               docs_url=None if prod else "/docs", redoc_url=None, openapi_url=None if prod else "/openapi.json")
-for r in (auth.router, masters.router, operations.router, reports.router, core_router.router, imports.router):
+for r in (identity_router, masters.router, operations.router, reports.router, core_router.router, imports.router):
     app.include_router(r)
 
 

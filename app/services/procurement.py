@@ -9,8 +9,8 @@ from app.core.context import Ctx
 from app.core.errors import DomainError
 from app.core.numbering import next_number
 from app.core.types import MAX_DOC_TOTAL
-from ..models import Partner, POLine, PurchaseOrder, StockLedger, Tenant
-from ..security import allowed
+from app.modules.identity import service as identity
+from ..models import Partner, POLine, PurchaseOrder, StockLedger
 from . import finance, inventory
 from .core import ensure_items, ensure_warehouse
 
@@ -57,14 +57,14 @@ def approve_po(db: Session, ctx: Ctx, po_id: int) -> PurchaseOrder:
     po = get_po(db, ctx, po_id)
     if po.status != "draft":
         raise DomainError(409, f"Cannot approve a PO in status {po.status}")
-    if not allowed(ctx.role, "*"):
+    if not identity.allowed(ctx.role, "*"):
         if po.created_by == ctx.user_id:
             raise DomainError(403, "You cannot approve your own PO")  # segregation of duties
         # Serialise approvals per vendor: without this lock two concurrent approvals each miss the other's
         # uncommitted approval and both pass the cumulative limit.
         db.scalar(select(Partner.id).where(Partner.id == po.vendor_id,
                                            Partner.tenant_id == ctx.tenant_id).with_for_update())
-        threshold = db.get(Tenant, ctx.tenant_id).po_approval_threshold
+        threshold = identity.tenant_settings(db, ctx.tenant_id).po_approval_threshold
         # cumulative per vendor over 24h, so splitting one big PO into small ones doesn't dodge the limit
         if po.total + _recent_approved_total(db, ctx, po.vendor_id) > threshold:
             raise DomainError(403, "Approval limit exceeded for this vendor (24h cumulative); needs an admin")
@@ -114,7 +114,7 @@ def cancel_po(db: Session, ctx: Ctx, po_id: int, reason: str) -> PurchaseOrder:
     po = get_po(db, ctx, po_id)
     if po.status not in ("draft", "approved"):
         raise DomainError(409, f"Cannot cancel a PO in status {po.status}")
-    if po.created_by != ctx.user_id and not allowed(ctx.role, "*"):
+    if po.created_by != ctx.user_id and not identity.allowed(ctx.role, "*"):
         raise DomainError(403, "Only the creator or an admin can cancel a PO")
     if any(ln.received_qty > 0 for ln in po.lines):
         raise DomainError(409, "Goods were already received against this PO")
