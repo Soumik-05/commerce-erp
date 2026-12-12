@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.audit import audit
 from app.core.context import Ctx
@@ -13,8 +13,9 @@ from app.modules.catalog import service as catalog
 from app.modules.identity import service as identity
 from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
-from ..models import POLine, PurchaseOrder
-from . import finance
+from app.services import finance
+
+from .models import POLine, PurchaseOrder
 
 CENT = Decimal("0.01")
 
@@ -42,6 +43,26 @@ def get_po(db: Session, ctx: Ctx, po_id: int, lock: bool = True) -> PurchaseOrde
     q = select(PurchaseOrder).where(PurchaseOrder.id == po_id, PurchaseOrder.tenant_id == ctx.tenant_id)
     q = q.with_for_update() if lock else q
     po = db.scalar(q.execution_options(populate_existing=True))  # fresh row, locked until commit
+    if not po:
+        raise DomainError(404, "Purchase order not found")
+    return po
+
+
+def list_pos(db: Session, tenant_id: int, status: str | None, vendor_id: int | None, limit: int, offset: int):
+    """Newest first, lines loaded."""
+    q = select(PurchaseOrder).where(PurchaseOrder.tenant_id == tenant_id)
+    if status:
+        q = q.where(PurchaseOrder.status == status)
+    if vendor_id is not None:
+        q = q.where(PurchaseOrder.vendor_id == vendor_id)
+    q = q.options(selectinload(PurchaseOrder.lines))
+    return db.scalars(q.order_by(PurchaseOrder.id.desc()).limit(limit).offset(offset))
+
+
+def find_po(db: Session, tenant_id: int, po_id: int) -> PurchaseOrder:
+    """For reading: no lock, lines loaded."""
+    q = select(PurchaseOrder).where(PurchaseOrder.id == po_id, PurchaseOrder.tenant_id == tenant_id)
+    po = db.scalar(q.options(selectinload(PurchaseOrder.lines)))
     if not po:
         raise DomainError(404, "Purchase order not found")
     return po

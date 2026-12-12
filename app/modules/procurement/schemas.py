@@ -1,0 +1,31 @@
+from pydantic import BaseModel, Field
+
+from app.core.config import settings
+from app.core.schemas import Line
+from app.core.types import Qty
+
+
+class POIn(BaseModel):
+    vendor_id: int
+    lines: list[Line] = Field(min_length=1, max_length=settings.max_lines)
+
+
+class Receipt(BaseModel):
+    line_id: int
+    qty: Qty
+
+
+class ReceiveIn(BaseModel):
+    warehouse_id: int
+    lines: list[Receipt] = Field(min_length=1, max_length=settings.max_lines)
+
+
+class ReasonIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+def po_dict(po):
+    return {"id": po.id, "number": po.number, "vendor_id": po.vendor_id, "status": po.status,
+            "total": po.total, "paid": po.paid, "created_by": po.created_by, "approved_by": po.approved_by,
+            "approved_at": po.approved_at, "lines": [{"id": l.id, "item_id": l.item_id, "qty": l.qty,
+            "unit_price": l.unit_price, "received_qty": l.received_qty} for l in po.lines]}

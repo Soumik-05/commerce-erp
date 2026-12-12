@@ -12,26 +12,11 @@ from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
 from app.core.schemas import Line, PaymentIn
 from app.core.types import Qty
-from ..models import ProductionOrder, PurchaseOrder, SalesOrder
-from ..services import procurement, production, sales
-from .common import mo_dict, po_dict, so_dict
+from ..models import ProductionOrder, SalesOrder
+from ..services import production, sales
+from .common import mo_dict, so_dict
 
 router = APIRouter(tags=["operations"])
-
-
-class POIn(BaseModel):
-    vendor_id: int
-    lines: list[Line] = Field(min_length=1, max_length=settings.max_lines)
-
-
-class Receipt(BaseModel):
-    line_id: int
-    qty: Qty
-
-
-class ReceiveIn(BaseModel):
-    warehouse_id: int
-    lines: list[Receipt] = Field(min_length=1, max_length=settings.max_lines)
 
 
 class MOIn(BaseModel):
@@ -44,10 +29,6 @@ class SOIn(BaseModel):
     customer_id: int
     warehouse_id: int
     lines: list[Line] = Field(min_length=1, max_length=settings.max_lines)
-
-
-class ReasonIn(BaseModel):
-    reason: str = Field(min_length=3, max_length=500)
 
 
 def _list(db, ctx, model, render, status, limit, offset, **filters):
@@ -70,60 +51,6 @@ def _one(db, ctx, model, render, obj_id, what):
     if not row:
         raise DomainError(404, f"{what} not found")
     return out(render(row))
-
-
-# ---- procurement
-@router.get("/purchase-orders")
-def list_pos(status: str | None = None, vendor_id: int | None = None, limit: int = Page["limit"],
-             offset: int = Page["offset"], ctx: Ctx = Depends(require("purchase.read")),
-             db: Session = Depends(get_db)):
-    return _list(db, ctx, PurchaseOrder, po_dict, status, limit, offset, vendor_id=vendor_id)
-
-
-@router.get("/purchase-orders/{po_id}")
-def get_po(po_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
-    return _one(db, ctx, PurchaseOrder, po_dict, po_id, "Purchase order")
-
-
-@router.post("/purchase-orders/{po_id}/payments")
-def pay_po(po_id: int, b: PaymentIn, ctx: Ctx = Depends(require("finance.write")),
-           db: Session = Depends(get_db), key: str | None = Idem):
-    return _run(db, ctx, key, f"po.pay.{po_id}", lambda: procurement.pay_vendor(db, ctx, po_id, b.amount),
-                po_dict, b.model_dump_json())
-
-
-@router.post("/purchase-orders/{po_id}/reject")
-def reject_po(po_id: int, b: ReasonIn, ctx: Ctx = Depends(require("purchase.write")),
-              db: Session = Depends(get_db), key: str | None = Idem):
-    return _run(db, ctx, key, f"po.reject.{po_id}", lambda: procurement.reject_po(db, ctx, po_id, b.reason),
-                po_dict, b.model_dump_json())
-
-
-@router.post("/purchase-orders/{po_id}/cancel")
-def cancel_po(po_id: int, b: ReasonIn, ctx: Ctx = Depends(require("purchase.write")),
-              db: Session = Depends(get_db), key: str | None = Idem):
-    return _run(db, ctx, key, f"po.cancel.{po_id}", lambda: procurement.cancel_po(db, ctx, po_id, b.reason),
-                po_dict, b.model_dump_json())
-
-
-@router.post("/purchase-orders", status_code=201)
-def create_po(b: POIn, ctx: Ctx = Depends(require("purchase.write")), db: Session = Depends(get_db),
-              key: str | None = Idem):
-    return _run(db, ctx, key, "po.create", lambda: procurement.create_po(
-        db, ctx, b.vendor_id, [l.model_dump() for l in b.lines]), po_dict, b.model_dump_json())
-
-
-@router.post("/purchase-orders/{po_id}/approve")
-def approve_po(po_id: int, ctx: Ctx = Depends(require("purchase.write")), db: Session = Depends(get_db),
-               key: str | None = Idem):
-    return _run(db, ctx, key, f"po.approve.{po_id}", lambda: procurement.approve_po(db, ctx, po_id), po_dict)
-
-
-@router.post("/purchase-orders/{po_id}/receive")
-def receive_po(po_id: int, b: ReceiveIn, ctx: Ctx = Depends(require("purchase.receive")),
-               db: Session = Depends(get_db), key: str | None = Idem):
-    return _run(db, ctx, key, f"po.receive.{po_id}", lambda: procurement.receive_po(
-        db, ctx, po_id, b.warehouse_id, [l.model_dump() for l in b.lines]), po_dict, b.model_dump_json())
 
 
 # ---- production
