@@ -1,0 +1,63 @@
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.core.context import Ctx
+from app.core.db import get_db
+from app.core.deps import require
+from app.core.http import Idem, Page, out
+from app.core.idempotency import _run
+
+from . import service as production
+from .schemas import BOMIn, MOIn, mo_dict
+
+router = APIRouter(tags=["master data"])
+operations = APIRouter(tags=["operations"])
+
+
+@router.post("/boms", status_code=201)
+def create_bom(b: BOMIn, ctx: Ctx = Depends(require("master.write")), db: Session = Depends(get_db)):
+    problem = production.bom_problem(db, ctx.tenant_id, b.item_id, [l.component_id for l in b.lines])
+    if problem == "missing":
+        raise HTTPException(404, "Item or component not found")
+    if problem == "invalid":
+        raise HTTPException(422, "BOM must be for a finished item and cannot contain itself")
+    o = production.create_bom(db, ctx, b.item_id, b.output_qty, [l.model_dump() for l in b.lines])
+    if o is None:
+        raise HTTPException(409, "bom already exists")
+    return {"id": o.id}
+
+
+@operations.get("/production-orders")
+def list_mos(status: str | None = None, limit: int = Page["limit"], offset: int = Page["offset"],
+             ctx: Ctx = Depends(require("production.read")), db: Session = Depends(get_db)):
+    return out([mo_dict(r) for r in production.list_orders(db, ctx.tenant_id, status, limit, offset)])
+
+
+@operations.get("/production-orders/{order_id}")
+def get_mo(order_id: int, ctx: Ctx = Depends(require("production.read")), db: Session = Depends(get_db)):
+    return out(mo_dict(production.find_order(db, ctx.tenant_id, order_id)))
+
+
+@operations.post("/production-orders", status_code=201)
+def create_mo(b: MOIn, ctx: Ctx = Depends(require("production.write")), db: Session = Depends(get_db)):
+    o = production.create_order(db, ctx, b.item_id, b.warehouse_id, b.qty)
+    db.commit()
+    return out(mo_dict(o))
+
+
+@operations.get("/production-orders/{order_id}/requirements")
+def mo_requirements(order_id: int, ctx: Ctx = Depends(require("production.write")), db: Session = Depends(get_db)):
+    return out(production.requirements(db, ctx, production.get_order(db, ctx, order_id, lock=False)))
+
+
+@operations.post("/production-orders/{order_id}/release")
+def release_mo(order_id: int, ctx: Ctx = Depends(require("production.write")), db: Session = Depends(get_db)):
+    o = production.release(db, ctx, order_id)
+    db.commit()
+    return out(mo_dict(o))
+
+
+@operations.post("/production-orders/{order_id}/complete")
+def complete_mo(order_id: int, ctx: Ctx = Depends(require("production.write")), db: Session = Depends(get_db),
+                key: str | None = Idem):
+    return _run(db, ctx, key, f"mo.complete.{order_id}", lambda: production.complete(db, ctx, order_id), mo_dict)

@@ -17,7 +17,8 @@ from app.core.errors import DomainError
 from app.modules.catalog import service as catalog
 from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
-from ..models import BOM, Account, BOMLine
+from app.modules.production import service as production
+from ..models import Account
 from . import finance
 
 MAX_BYTES, MAX_ROWS, MAX_ERRORS = 5 * 1024 * 1024, 5000, 200
@@ -133,7 +134,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     items = catalog.items_by_sku(db, t)
     whs = inventory.warehouses_by_code(db, t)
     partner_keys = partners.partner_keys(db, t)
-    boms = {b.item_id for b in db.scalars(select(BOM).where(BOM.tenant_id == t))}
+    boms = production.bom_item_ids(db, t)
     plan = {"warehouses": [], "items": [], "partners": [], "boms": [], "stock": []}
 
     # ---- Warehouses
@@ -257,8 +258,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
         partners.add_partner(db, t, kind, name, gstin)
     db.flush()
     for fin, oq, lines in plan["boms"]:
-        db.add(BOM(tenant_id=t, item_id=items[fin].id, output_qty=oq,
-                   lines=[BOMLine(component_id=items[c].id, qty=q) for c, q in lines.items()]))
+        production.add_bom(db, t, items[fin].id, oq, [(items[c].id, q) for c, q in lines.items()])
     db.flush()
     loaded = Decimal("0")
     for sku, wc, q, c, value in sorted(plan["stock"], key=lambda s: (items[s[0]].id, whs[s[1]].id)):

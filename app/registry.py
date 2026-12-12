@@ -7,3 +7,4 @@ from app.modules.identity import models as identity_models  # noqa: F401
 from app.modules.inventory import models as inventory_models  # noqa: F401
 from app.modules.partners import models as partners_models  # noqa: F401
 from app.modules.procurement import models as procurement_models  # noqa: F401
+from app.modules.production import models as production_models  # noqa: F401

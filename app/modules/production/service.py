@@ -3,15 +3,50 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.audit import audit
+from app.core.audit import audit, create_audited
 from app.core.context import Ctx
 from app.core.errors import DomainError
 from app.core.numbering import next_number
 from app.modules.catalog import service as catalog
 from app.modules.inventory import service as inventory
-from ..models import BOM, ProductionOrder
+
+from .models import BOM, BOMLine, ProductionOrder
 
 
+# ---- bills of materials
+def bom_problem(db: Session, tenant_id: int, item_id: int, component_ids: list[int]) -> str | None:
+    """Why a BOM for item_id with these components cannot be created: "missing" when an id is not one of this
+    tenant's items, "invalid" when the item is not finished or is its own component; None when it can."""
+    ids = [item_id] + component_ids
+    found = catalog.items_by_ids(db, tenant_id, ids)
+    if len(found) != len(set(ids)):
+        return "missing"
+    if found[item_id].kind != "finished" or item_id in component_ids:
+        return "invalid"
+    return None
+
+
+def create_bom(db: Session, ctx: Ctx, item_id: int, output_qty: Decimal, lines: list[dict]) -> BOM | None:
+    """None if the item already has a BOM (the transaction is rolled back)."""
+    bom = BOM(tenant_id=ctx.tenant_id, item_id=item_id, output_qty=output_qty,
+              lines=[BOMLine(component_id=l["component_id"], qty=l["qty"]) for l in lines])
+    return create_audited(db, ctx, bom, "bom")
+
+
+def bom_item_ids(db: Session, tenant_id: int) -> set:
+    """Ids of the items that have a BOM."""
+    return {b.item_id for b in db.scalars(select(BOM).where(BOM.tenant_id == tenant_id))}
+
+
+def add_bom(db: Session, tenant_id: int, item_id: int, output_qty: Decimal, lines: list[tuple]) -> BOM:
+    """lines = [(component_id, qty)]. Adds without flushing: the caller flushes (Excel import)."""
+    bom = BOM(tenant_id=tenant_id, item_id=item_id, output_qty=output_qty,
+              lines=[BOMLine(component_id=c, qty=q) for c, q in lines])
+    db.add(bom)
+    return bom
+
+
+# ---- production orders
 def requirements(db: Session, ctx: Ctx, order: ProductionOrder) -> list[dict]:
     """BOM explosion: what this order needs vs what is on hand."""
     bom = db.scalar(select(BOM).where(BOM.tenant_id == ctx.tenant_id, BOM.item_id == order.item_id))
@@ -46,6 +81,22 @@ def get_order(db: Session, ctx: Ctx, order_id: int, lock: bool = True) -> Produc
                                       ProductionOrder.tenant_id == ctx.tenant_id)
     q = q.with_for_update() if lock else q
     o = db.scalar(q.execution_options(populate_existing=True))  # fresh row, locked until commit
+    if not o:
+        raise DomainError(404, "Production order not found")
+    return o
+
+
+def list_orders(db: Session, tenant_id: int, status: str | None, limit: int, offset: int):
+    """Newest first."""
+    q = select(ProductionOrder).where(ProductionOrder.tenant_id == tenant_id)
+    if status:
+        q = q.where(ProductionOrder.status == status)
+    return db.scalars(q.order_by(ProductionOrder.id.desc()).limit(limit).offset(offset))
+
+
+def find_order(db: Session, tenant_id: int, order_id: int) -> ProductionOrder:
+    """For reading: no lock."""
+    o = db.scalar(select(ProductionOrder).where(ProductionOrder.id == order_id, ProductionOrder.tenant_id == tenant_id))
     if not o:
         raise DomainError(404, "Production order not found")
     return o

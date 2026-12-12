@@ -11,18 +11,11 @@ from app.core.errors import DomainError
 from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
 from app.core.schemas import Line, PaymentIn
-from app.core.types import Qty
-from ..models import ProductionOrder, SalesOrder
-from ..services import production, sales
-from .common import mo_dict, so_dict
+from ..models import SalesOrder
+from ..services import sales
+from .common import so_dict
 
 router = APIRouter(tags=["operations"])
-
-
-class MOIn(BaseModel):
-    item_id: int
-    warehouse_id: int
-    qty: Qty
 
 
 class SOIn(BaseModel):
@@ -51,43 +44,6 @@ def _one(db, ctx, model, render, obj_id, what):
     if not row:
         raise DomainError(404, f"{what} not found")
     return out(render(row))
-
-
-# ---- production
-@router.get("/production-orders")
-def list_mos(status: str | None = None, limit: int = Page["limit"], offset: int = Page["offset"],
-             ctx: Ctx = Depends(require("production.read")), db: Session = Depends(get_db)):
-    return _list(db, ctx, ProductionOrder, mo_dict, status, limit, offset)
-
-
-@router.get("/production-orders/{order_id}")
-def get_mo(order_id: int, ctx: Ctx = Depends(require("production.read")), db: Session = Depends(get_db)):
-    return _one(db, ctx, ProductionOrder, mo_dict, order_id, "Production order")
-
-
-@router.post("/production-orders", status_code=201)
-def create_mo(b: MOIn, ctx: Ctx = Depends(require("production.write")), db: Session = Depends(get_db)):
-    o = production.create_order(db, ctx, b.item_id, b.warehouse_id, b.qty)
-    db.commit()
-    return out(mo_dict(o))
-
-
-@router.get("/production-orders/{order_id}/requirements")
-def mo_requirements(order_id: int, ctx: Ctx = Depends(require("production.write")), db: Session = Depends(get_db)):
-    return out(production.requirements(db, ctx, production.get_order(db, ctx, order_id, lock=False)))
-
-
-@router.post("/production-orders/{order_id}/release")
-def release_mo(order_id: int, ctx: Ctx = Depends(require("production.write")), db: Session = Depends(get_db)):
-    o = production.release(db, ctx, order_id)
-    db.commit()
-    return out(mo_dict(o))
-
-
-@router.post("/production-orders/{order_id}/complete")
-def complete_mo(order_id: int, ctx: Ctx = Depends(require("production.write")), db: Session = Depends(get_db),
-                key: str | None = Idem):
-    return _run(db, ctx, key, f"mo.complete.{order_id}", lambda: production.complete(db, ctx, order_id), mo_dict)
 
 
 # ---- sales
