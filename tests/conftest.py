@@ -1,9 +1,50 @@
+"""Test database: on PostgreSQL every test gets a fresh database cloned from a template built by
+`alembic upgrade head`, so tests run on the real schema with every trigger, constraint and alembic_version.
+Rows are never deleted to reset state (the append-only triggers forbid it): each test's database is dropped.
+Without TEST_DATABASE_URL the suite runs on SQLite (create_all, no triggers) for quick local runs only."""
+import itertools
 import os
+import re
+import secrets
+import subprocess
+import sys
 import tempfile
+from pathlib import Path
 
-os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL") or f"sqlite:///{tempfile.mkdtemp()}/test.db"
+import sqlalchemy as sa
+from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
+
+ROOT = Path(__file__).resolve().parents[1]
+TEST_URL = os.getenv("TEST_DATABASE_URL") or ""
+ON_PG = TEST_URL.startswith("postgresql")
+
+# Every PostgreSQL database a run creates is named erp_pytest_<run id>_<purpose>. The run holds a session advisory
+# lock on its id while it lives, so a later run can tell a crashed run's leftovers (lock free) from a live run's.
+DB_PREFIX = "erp_pytest_"
+RUN_ID = f"{secrets.randbelow(2**31):08x}"     # < 2**31: fits the int4 key of pg_advisory_lock(int, int)
+LOCK_CLASS = 0x45525054                         # "ERPT": first key of the advisory lock, namespaces our locks
+_OUR_DB = re.compile(rf"{DB_PREFIX}([0-9a-f]{{8}})_[a-z0-9_]+")
+TEMPLATE_DB, WORK_DB = f"{DB_PREFIX}{RUN_ID}_template", f"{DB_PREFIX}{RUN_ID}_work"
+_scratch_numbers = itertools.count(1)
+
+
+def pg_url(database: str) -> str:
+    return make_url(TEST_URL).set(database=database).render_as_string(hide_password=False)
+
+
+def scratch_db_name() -> str:
+    """A unique name for a database a test creates itself (needs the pg_admin fixture, which holds the run lock)."""
+    return f"{DB_PREFIX}{RUN_ID}_scratch{next(_scratch_numbers)}"
+
+
+if ON_PG:
+    os.environ["DATABASE_URL"] = pg_url(WORK_DB)  # the app's engine; the database behind it is new per test
+else:
+    os.environ["DATABASE_URL"] = TEST_URL or f"sqlite:///{tempfile.mkdtemp()}/test.db"
 os.environ.setdefault("ENV", "dev")
 os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough-32+chars"
+APP_DB_URL = os.environ["DATABASE_URL"]
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,12 +53,78 @@ from app.db import Base, engine
 from app.main import app
 
 
+def _drop_crashed_runs_databases(admin):
+    """Drops databases left by runs that died (only names of our exact pattern, only when their run's lock is free)."""
+    names = admin.execute(sa.text("SELECT datname FROM pg_database WHERE starts_with(datname, :p)"),
+                          {"p": DB_PREFIX}).scalars().all()
+    for name in names:
+        m = _OUR_DB.fullmatch(name)
+        if not m or m.group(1) == RUN_ID or int(m.group(1), 16) >= 2**31:
+            continue
+        key = {"c": LOCK_CLASS, "k": int(m.group(1), 16)}
+        if admin.execute(sa.text("SELECT pg_try_advisory_lock(:c, :k)"), key).scalar():  # that run is gone
+            try:
+                admin.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+            finally:
+                admin.execute(sa.text("SELECT pg_advisory_unlock(:c, :k)"), key)
+
+
+@pytest.fixture(scope="session")
+def pg_admin():
+    """PostgreSQL only: an autocommit connection to the `postgres` database that holds this run's lock for the
+    whole session. Drops crashed runs' leftovers first, and every database of this run at the end."""
+    if not ON_PG:
+        pytest.skip("needs PostgreSQL (TEST_DATABASE_URL)")
+    eng = sa.create_engine(pg_url("postgres"), isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    admin = eng.connect()
+    admin.execute(sa.text("SELECT pg_advisory_lock(:c, :k)"), {"c": LOCK_CLASS, "k": int(RUN_ID, 16)})
+    _drop_crashed_runs_databases(admin)
+    try:
+        yield admin
+    finally:
+        engine.dispose()
+        mine = admin.execute(sa.text("SELECT datname FROM pg_database WHERE starts_with(datname, :p)"),
+                             {"p": f"{DB_PREFIX}{RUN_ID}_"}).scalars().all()
+        for name in mine:
+            admin.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        admin.execute(sa.text("SELECT pg_advisory_unlock(:c, :k)"), {"c": LOCK_CLASS, "k": int(RUN_ID, 16)})
+        admin.close()
+        eng.dispose()
+
+
+@pytest.fixture(scope="session")
+def pg_template(pg_admin):
+    """Built once per run the way production builds its schema: `alembic upgrade head` on an empty database."""
+    pg_admin.execute(sa.text(f'CREATE DATABASE "{TEMPLATE_DB}"'))
+    r = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=ROOT,
+                       env={**os.environ, "DATABASE_URL": pg_url(TEMPLATE_DB)},
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+    assert r.returncode == 0, f"alembic upgrade head failed on the test template:\n{r.stdout}\n{r.stderr}"
+    return TEMPLATE_DB
+
+
 @pytest.fixture
-def client():
+def fresh_db(request):
+    """A new, empty database for one test. PostgreSQL: cloned from the migrated template (about 1 s with the default
+    WAL_LOG strategy; FILE_COPY and cloning ahead in a background thread both measured slower), dropped afterwards."""
+    if not ON_PG:
+        Base.metadata.drop_all(engine)
+        Base.metadata.create_all(engine)
+        yield
+        return
+    admin, template = request.getfixturevalue("pg_admin"), request.getfixturevalue("pg_template")
+    admin.execute(sa.text(f'CREATE DATABASE "{WORK_DB}" TEMPLATE "{template}"'))
+    try:
+        yield
+    finally:
+        engine.dispose()  # pooled connections point at the database that is about to go
+        admin.execute(sa.text(f'DROP DATABASE IF EXISTS "{WORK_DB}" WITH (FORCE)'))
+
+
+@pytest.fixture
+def client(fresh_db):
     from app.ratelimit import limiter
     limiter.reset()
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
     with TestClient(app) as c:
         yield c
 

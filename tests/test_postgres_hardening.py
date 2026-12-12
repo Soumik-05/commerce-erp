@@ -10,7 +10,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import make_url
 
-from .conftest import stock_up
+from .conftest import APP_DB_URL, scratch_db_name, stock_up
 
 URL = os.getenv("TEST_DATABASE_URL") or ""
 pytestmark = pytest.mark.skipif(not URL.startswith("postgresql"), reason="needs PostgreSQL (TEST_DATABASE_URL)")
@@ -22,19 +22,14 @@ def plain(url):  # libpq/psql need a plain postgresql:// URL
     return make_url(url).set(drivername="postgresql").render_as_string(hide_password=False)
 
 
-def admin_engine():
-    return sa.create_engine(make_url(URL).set(database="postgres"), isolation_level="AUTOCOMMIT")
-
-
 @pytest.fixture
-def scratch():
-    name = f"erp_hard_{os.getpid()}_{int(time.time()*1000)%100000}"
-    with admin_engine().connect() as c:
-        c.execute(sa.text(f"CREATE DATABASE {name}"))
+def scratch(pg_admin):
+    """An empty database (named and locked like the run's others, so a crashed run's copy gets cleaned up)."""
+    name = scratch_db_name()
+    pg_admin.execute(sa.text(f'CREATE DATABASE "{name}"'))
     url = make_url(URL).set(database=name)
     yield url
-    with admin_engine().connect() as c:
-        c.execute(sa.text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+    pg_admin.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
 
 
 def alembic(url, *args):
@@ -196,7 +191,8 @@ def test_backup_restore_verifies_good_data_and_catches_corruption(client, world,
     mo = client.post("/production-orders", headers=w["h"], json={"item_id": w["widget"], "warehouse_id": w["wh"], "qty": "5"}).json()
     client.post(f"/production-orders/{mo['id']}/release", headers=w["h"])
     client.post(f"/production-orders/{mo['id']}/complete", headers=w["h"])
-    env = {"PG_URL": plain(URL), "BACKUP_DIR": str(tmp_path), "PG_ADMIN_URL": plain(make_url(URL).set(database="postgres").render_as_string(hide_password=False))}
+    # back up the test's own database (the one the API wrote to), not TEST_DATABASE_URL
+    env = {"PG_URL": plain(APP_DB_URL), "BACKUP_DIR": str(tmp_path), "PG_ADMIN_URL": plain(make_url(URL).set(database="postgres").render_as_string(hide_password=False))}
 
     b = run_script("backup.sh", env)
     assert b.returncode == 0, b.stderr
@@ -204,7 +200,7 @@ def test_backup_restore_verifies_good_data_and_catches_corruption(client, world,
     r = run_script("restore_test.sh", env, dump)
     assert r.returncode == 0 and "RESTORE VERIFIED" in r.stdout, r.stdout + r.stderr
 
-    with sa.create_engine(URL).begin() as c:                      # silent corruption: balance drifts from ledger
+    with sa.create_engine(APP_DB_URL).begin() as c:               # silent corruption: balance drifts from ledger
         c.execute(sa.text("UPDATE stock_balances SET qty = qty + 1 WHERE id = (SELECT min(id) FROM stock_balances)"))
     bad = run_script("backup.sh", env).stdout.strip().splitlines()[-1]
     r = run_script("restore_test.sh", env, bad)
