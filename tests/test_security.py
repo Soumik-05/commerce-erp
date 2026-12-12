@@ -46,7 +46,7 @@ def test_cannot_reference_other_tenants_item_or_warehouse(client, world):
 # ---- finding 8: guessable secret
 @pytest.mark.parametrize("env", [{}, {"SECRET_KEY": "change-me-in-production"}, {"SECRET_KEY": "short"}])
 def test_app_refuses_weak_secret(env):
-    r = run_py("import app.config", **env)
+    r = run_py("import app.core.config", **env)
     assert r.returncode != 0 and "SECRET_KEY" in r.stderr
 
 
@@ -77,7 +77,7 @@ def test_unknown_and_known_emails_take_similar_time(client, world):
 def test_signup_is_rate_limited_and_can_be_disabled(client, monkeypatch):
     codes = [client.post("/auth/register-tenant", json={"company": f"Co{i}", "email": f"u{i}@x.com", "password": "supersecret1"}).status_code for i in range(7)]
     assert codes[:5] == [201] * 5 and codes[5:] == [429, 429]
-    from app.ratelimit import limiter
+    from app.core.ratelimit import limiter
     from app.routers import auth
     limiter.reset()
     monkeypatch.setattr(auth, "settings", dataclasses.replace(auth.settings, allow_signup=False))

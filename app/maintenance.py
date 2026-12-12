@@ -4,8 +4,8 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import delete
 
-from .db import SessionLocal
-from .models import IdempotencyKey
+from app.core.db import SessionLocal
+from app.core.idempotency import IdempotencyKey
 
 
 def purge_idempotency(db, days: int = 7) -> int:

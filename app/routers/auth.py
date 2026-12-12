@@ -4,14 +4,16 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..config import settings
-from ..db import get_db
-from ..deps import Ctx, current, require
+from app.core.audit import audit
+from app.core.config import settings
+from app.core.context import Ctx
+from app.core.db import get_db
+from app.core.deps import current, require
+from app.core.ratelimit import limiter
+from app.core.security import create_token, hash_password, verify_password
 from ..models import Tenant, User
-from ..ratelimit import limiter
-from ..security import PERMISSIONS, create_token, hash_password, verify_password
+from ..security import PERMISSIONS
 from ..services import finance
-from ..services.core import audit
 
 router = APIRouter(tags=["auth"])
 LOGIN_WINDOW, REGISTER_WINDOW = 900, 3600

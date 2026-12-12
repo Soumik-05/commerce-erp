@@ -49,7 +49,7 @@ APP_DB_URL = os.environ["DATABASE_URL"]
 import pytest
 from fastapi.testclient import TestClient
 
-from app.db import Base, engine
+from app.core.db import Base, engine
 from app.main import app
 
 
@@ -123,7 +123,7 @@ def fresh_db(request):
 
 @pytest.fixture
 def client(fresh_db):
-    from app.ratelimit import limiter
+    from app.core.ratelimit import limiter
     limiter.reset()
     with TestClient(app) as c:
         yield c

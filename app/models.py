@@ -1,35 +1,12 @@
 """All tables carry tenant_id. Quantities use 4 dp, money 2 dp, stock value 4 dp."""
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import (JSON, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index,
-                        Integer, Numeric, String, UniqueConstraint)
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import (CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String,
+                        UniqueConstraint)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .db import Base
-
-Qty = Numeric(18, 4)
-Money = Numeric(18, 2)
-Value = Money  # stock value is kept at 2 dp so the GL and the stock ledger always agree
-
-
-Json = JSON().with_variant(JSONB(), "postgresql")
-
-
-def tfk(table, col, parent):
-    """Composite FK (tenant_id, col) -> parent(tenant_id, id): the database itself refuses
-    a row that points at another tenant's data."""
-    return ForeignKeyConstraint(["tenant_id", col], [f"{parent}.tenant_id", f"{parent}.id"],
-                                name=f"fk_{table}_{col}")
-
-
-def tenant_unique(table):
-    return UniqueConstraint("tenant_id", "id", name=f"uq_{table}_tenant_id")
-
-
-def utcnow():
-    return datetime.now(timezone.utc)
+from app.core.db import Base, Money, Qty, Value, tenant_unique, tfk, utcnow
 
 
 class Tenant(Base):
@@ -248,38 +225,3 @@ class JournalLine(Base):
     account_id: Mapped[int] = mapped_column(Integer)
     debit: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
     credit: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
-
-
-class DocCounter(Base):
-    __tablename__ = "doc_counters"
-    __table_args__ = (UniqueConstraint("tenant_id", "prefix"),)
-    id: Mapped[int] = mapped_column(primary_key=True)
-    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
-    prefix: Mapped[str] = mapped_column(String(10))
-    last: Mapped[int] = mapped_column(Integer, default=0)
-
-
-class AuditLog(Base):
-    __tablename__ = "audit_log"
-    __table_args__ = (Index("ix_audit_entity", "tenant_id", "entity", "entity_id"),)
-    id: Mapped[int] = mapped_column(primary_key=True)
-    tenant_id: Mapped[int] = mapped_column(Integer, index=True)
-    user_id: Mapped[int] = mapped_column(Integer)
-    entity: Mapped[str] = mapped_column(String(30))
-    entity_id: Mapped[int] = mapped_column(Integer)
-    action: Mapped[str] = mapped_column(String(30))
-    detail: Mapped[dict] = mapped_column(Json, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
-class IdempotencyKey(Base):
-    __tablename__ = "idempotency_keys"
-    __table_args__ = (UniqueConstraint("tenant_id", "scope", "key"),)
-    id: Mapped[int] = mapped_column(primary_key=True)
-    tenant_id: Mapped[int] = mapped_column(Integer)
-    scope: Mapped[str] = mapped_column(String(60))
-    key: Mapped[str] = mapped_column(String(100))
-    user_id: Mapped[int] = mapped_column(Integer)
-    request_hash: Mapped[str] = mapped_column(String(64))
-    response: Mapped[dict] = mapped_column(Json)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

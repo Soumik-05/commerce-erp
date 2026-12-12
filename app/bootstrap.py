@@ -5,10 +5,10 @@ import sys
 
 from sqlalchemy import select
 
-from .db import SessionLocal
-from .models import Tenant, User
-from .security import hash_password
-from .services import finance
+from app.core.db import SessionLocal
+from app.core.security import hash_password
+from app.models import Tenant, User
+from app.services import finance
 
 
 def main(company: str, email: str, password: str):

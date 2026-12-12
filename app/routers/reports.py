@@ -1,12 +1,13 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..db import get_db
-from ..deps import Ctx, require
-from ..models import AuditLog, Item, StockBalance, StockLedger
+from app.core.context import Ctx
+from app.core.db import get_db
+from app.core.deps import require
+from app.core.http import out
+from ..models import Item, StockBalance, StockLedger
 from ..services import finance
-from .common import out
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -52,12 +53,3 @@ def reconcile(ctx: Ctx = Depends(require("reports.read")), db: Session = Depends
         if b.qty != q or b.value != v:
             bad.append({"item_id": b.item_id, "warehouse_id": b.warehouse_id})
     return {"consistent": not bad, "mismatches": bad}
-
-
-@router.get("/audit")
-def audit_log(limit: int = Query(50, le=500), ctx: Ctx = Depends(require("users.write")),
-              db: Session = Depends(get_db)):
-    rows = db.scalars(select(AuditLog).where(AuditLog.tenant_id == ctx.tenant_id)
-                      .order_by(AuditLog.id.desc()).limit(limit))
-    return out([{"id": a.id, "user_id": a.user_id, "entity": a.entity, "entity_id": a.entity_id,
-                 "action": a.action, "detail": a.detail, "at": a.created_at} for a in rows])

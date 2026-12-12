@@ -3,7 +3,7 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..errors import DomainError
+from app.core.errors import DomainError
 from ..models import Account, JournalEntry, JournalLine
 
 CHART = [("1000", "Cash", "asset"), ("1100", "Accounts Receivable", "asset"),

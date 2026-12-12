@@ -1,8 +1,8 @@
 from datetime import datetime, timedelta, timezone
 
-from app.db import SessionLocal
+from app.core.db import SessionLocal
+from app.core.idempotency import IdempotencyKey
 from app.maintenance import purge_idempotency
-from app.models import IdempotencyKey
 
 
 def test_purge_removes_only_old_idempotency_keys(client):

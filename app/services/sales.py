@@ -3,13 +3,15 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..deps import Ctx
-from ..errors import DomainError
+from app.core.audit import audit
+from app.core.context import Ctx
+from app.core.errors import DomainError
+from app.core.numbering import next_number
+from app.core.types import MAX_DOC_TOTAL
 from ..models import Partner, SalesOrder, SOLine, Tenant, Warehouse
 from . import finance, inventory
 from ..security import allowed
-from ..types import MAX_DOC_TOTAL
-from .core import audit, ensure_items, next_number
+from .core import ensure_items
 
 CENT = Decimal("0.01")
 

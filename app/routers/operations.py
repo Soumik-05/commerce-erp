@@ -1,27 +1,22 @@
-
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..config import settings
-from ..db import get_db
-from ..deps import Ctx, require
-from ..errors import DomainError
+from app.core.config import settings
+from app.core.context import Ctx
+from app.core.db import get_db
+from app.core.deps import require
+from app.core.errors import DomainError
+from app.core.http import Idem, Page, out
+from app.core.idempotency import _run
+from app.core.schemas import Line, PaymentIn
+from app.core.types import Qty
 from ..models import ProductionOrder, PurchaseOrder, SalesOrder
 from ..services import procurement, production, sales
-from ..services.core import run_idempotent
-from ..types import Amount, Price, Qty
-from .common import mo_dict, out, po_dict, so_dict
+from .common import mo_dict, po_dict, so_dict
 
 router = APIRouter(tags=["operations"])
-Idem = Header(default=None, alias="Idempotency-Key", max_length=100)
-
-
-class Line(BaseModel):
-    item_id: int
-    qty: Qty
-    unit_price: Price
 
 
 class POIn(BaseModel):
@@ -55,14 +50,6 @@ class ReasonIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
-class PaymentIn(BaseModel):
-    amount: Amount
-
-
-def _run(db, ctx, key, scope, fn, render, body=""):
-    return run_idempotent(db, ctx, key, scope, body, lambda: out(render(fn())))
-
-
 def _list(db, ctx, model, render, status, limit, offset, **filters):
     q = select(model).where(model.tenant_id == ctx.tenant_id)
     if status:
@@ -83,9 +70,6 @@ def _one(db, ctx, model, render, obj_id, what):
     if not row:
         raise DomainError(404, f"{what} not found")
     return out(render(row))
-
-
-Page = dict(limit=Query(50, ge=1, le=200), offset=Query(0, ge=0))
 
 
 # ---- procurement

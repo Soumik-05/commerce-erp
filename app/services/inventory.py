@@ -4,8 +4,8 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..deps import Ctx
-from ..errors import DomainError
+from app.core.context import Ctx
+from app.core.errors import DomainError
 from ..models import StockBalance, StockLedger
 
 Q2 = Decimal("0.01")

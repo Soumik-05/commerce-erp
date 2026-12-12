@@ -1,0 +1,4 @@
+"""Imports every models file, so Base.metadata knows all tables before mappers configure, create_all runs or
+Alembic compares (used by main.py and alembic/env.py)."""
+from app import models  # noqa: F401
+from app.core import audit, idempotency, numbering  # noqa: F401

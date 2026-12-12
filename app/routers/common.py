@@ -1,13 +1,3 @@
-from decimal import Decimal
-
-from fastapi.encoders import jsonable_encoder
-
-
-def out(obj):
-    """JSON-safe (Decimals as strings, so money never passes through float)."""
-    return jsonable_encoder(obj, custom_encoder={Decimal: str})
-
-
 def po_dict(po):
     return {"id": po.id, "number": po.number, "vendor_id": po.vendor_id, "status": po.status,
             "total": po.total, "paid": po.paid, "created_by": po.created_by, "approved_by": po.approved_by,

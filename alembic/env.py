@@ -18,9 +18,9 @@ if config.config_file_name is not None:
 # for 'autogenerate' support
 # from myapp import mymodel
 # target_metadata = mymodel.Base.metadata
-from app.config import settings
-from app.db import Base
-from app import models  # noqa: F401  (registers tables)
+from app.core.config import settings
+from app.core.db import Base
+from app import registry  # noqa: F401  (registers every table)
 
 target_metadata = Base.metadata
 config.set_main_option('sqlalchemy.url', settings.database_url.replace('%', '%%'))

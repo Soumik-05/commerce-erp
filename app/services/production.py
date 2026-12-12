@@ -3,11 +3,12 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..deps import Ctx
-from ..errors import DomainError
+from app.core.audit import audit
+from app.core.context import Ctx
+from app.core.errors import DomainError
+from app.core.numbering import next_number
 from ..models import BOM, Item, ProductionOrder, Warehouse
 from . import inventory
-from .core import audit, next_number
 
 
 def requirements(db: Session, ctx: Ctx, order: ProductionOrder) -> list[dict]:

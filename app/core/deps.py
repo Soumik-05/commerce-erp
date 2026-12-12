@@ -1,22 +1,16 @@
-from dataclasses import dataclass
-
 import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
+from app.models import User
+from app.security import allowed
+
+from .context import Ctx
 from .db import get_db
-from .models import User
-from .security import allowed, decode_token
+from .security import decode_token
 
 oauth2 = OAuth2PasswordBearer(tokenUrl="/auth/login")
-
-
-@dataclass
-class Ctx:
-    user_id: int
-    tenant_id: int
-    role: str
 
 
 def current(token: str = Depends(oauth2), db: Session = Depends(get_db)) -> Ctx:

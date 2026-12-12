@@ -8,8 +8,8 @@ import sqlalchemy as sa
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
-from app.db import SessionLocal, engine
-from app.errors import DomainError
+from app.core.db import SessionLocal, engine
+from app.core.errors import DomainError
 from app.models import Account, JournalEntry, JournalLine, StockLedger
 from app.services import finance
 

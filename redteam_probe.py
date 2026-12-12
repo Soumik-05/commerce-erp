@@ -6,11 +6,11 @@ from decimal import Decimal as D
 import jwt
 from fastapi.testclient import TestClient
 from app.main import app
-from app.db import Base, engine, SessionLocal
-from app.config import settings
-from app.deps import Ctx
+from app.core.db import Base, engine, SessionLocal
+from app.core.config import settings
+from app.core.context import Ctx
 from app.services import sales
-from app.ratelimit import limiter
+from app.core.ratelimit import limiter
 
 Base.metadata.create_all(engine)
 c = TestClient(app, raise_server_exceptions=False)
