@@ -5,6 +5,35 @@ operations, 21 tables.
 Nothing in this step changes what the API accepts, returns, stores or locks. Code moves; cross-module table access
 becomes service calls that run the same SQL.
 
+## Done (2026-12-12)
+Step 0.1 is complete: 0b03e86 saved the baselines, then 0fb9892 to afedb1d made stages 0.1.1 to 0.1.11, one
+commit each. Every stage passed the full suite on PostgreSQL and SQLite and the comparisons of section 9.
+
+Final tree:
+```
+app/
+  main.py  registry.py  bootstrap.py  maintenance.py
+  core/      audit config context db deps errors http idempotency numbering ratelimit router schemas security types
+  modules/   identity catalog partners inventory procurement production sales: models schemas service router
+             finance: models service router;  imports: service router
+tests/
+  conftest.py
+  core/ identity/ procurement/ production/ sales/ inventory/ imports/ flows/ db/
+```
+catalog, partners and finance have no test folder yet: flows cover them (section 7).
+
+Proof (details and saved files in `docs/refactor_baseline/`):
+- `routes_after.txt` is identical to `routes_before.txt`: 43 operations, same OpenAPI sha256 (keys sorted).
+- Permissions, DDL, API transcripts (146 calls) and SQL traces were identical on PostgreSQL and SQLite after every
+  stage, including the order of all 51 `SELECT ... FOR UPDATE`.
+- `alembic check`: "No new upgrade operations detected"; no migration was edited.
+- `pytest -q` on PostgreSQL: 103 passed, which is the 81 baseline tests (same ids) plus 22 tests in
+  `tests/core/test_module_boundaries.py`. On SQLite: 86 passed, 17 skipped.
+- `ruff check app scripts --select F,E9` is clean. The frontend typecheck, tests (18 passed, 2 skipped) and build
+  are unchanged.
+- Two differences with no effect: the reports paths are listed in another order in `/openapi.json`, and some
+  writes run in another order inside a flush (R18). The move also found R18 and R19 (`docs/risks_register.md`).
+
 ## 1. Decision: an `identity` module
 Decided: a ninth module, `identity`, owns
 - the `tenants` and `users` tables;
@@ -333,7 +362,7 @@ Captured once before 0.1.1 (on PostgreSQL, the production database) and compared
   `finance.service` (chart of accounts on signup). `Ctx` lives in `core/context.py`, which imports nothing.
   Services never import `core.deps` (only routers do), so nothing loops back to it. Module services import other
   modules' `service` only; the dependency graph has no cycle: catalog, partners and finance at the bottom, then
-  inventory, production, procurement, sales, identity and imports. The boundary test from 0.1.8 also fails on
+  inventory, production, procurement, sales, identity and imports. The boundary test from 0.1.11 also fails on
   any service importing `core.deps`.
 - **Model registration:** forgetting a models.py in `app/registry.py` makes `alembic check` report tables to
   drop. Check 2 catches it.
