@@ -61,6 +61,10 @@ os.environ["ALLOW_SIGNUP"] = "true"  # tests sign companies up through the API; 
 os.environ["EMAIL_BACKEND"] = "outbox"
 for _name in [n for n in os.environ if n.startswith("SMTP_") or n == "PUBLIC_URL"]:
     del os.environ[_name]
+# Rate limits in this process's memory unless a test chooses Redis (TEST_REDIS_URL, below), whatever the shell has set.
+for _name in ("RATE_LIMIT_BACKEND", "REDIS_URL", "RATE_LIMIT_PREFIX"):
+    os.environ.pop(_name, None)
+TEST_REDIS_URL = os.getenv("TEST_REDIS_URL") or ""   # a Redis or Valkey for the tests of the Redis limiter (0.2.4)
 os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough-32+chars"
 os.environ["MFA_ENCRYPTION_KEY"] = "5ec0" * 16   # 64 hex characters: encrypts two-factor secrets (tests only)
 os.environ.pop("MFA_ENCRYPTION_KEYS_OLD", None)
@@ -218,6 +222,41 @@ def pytest_configure(config):
 def pytest_unconfigure(config):
     if not hasattr(config, "workerinput") and getattr(config.option, "testrunuid", None):
         (Path(tempfile.gettempdir()) / f"{DB_PREFIX}{config.option.testrunuid}.lock").unlink(missing_ok=True)
+
+
+_redis_prefixes = itertools.count()
+needs_redis = pytest.mark.skipif(not TEST_REDIS_URL, reason="needs TEST_REDIS_URL, a Redis or Valkey server")
+
+
+def redis_prefix() -> str:
+    """Key names of one test's Redis limiter: parallel workers and runs share the server, never a key."""
+    return f"erp-test:{RUN_ID}:{WORKER}:{next(_redis_prefixes)}:"
+
+
+@pytest.fixture
+def redis_window():
+    """A Redis limiter of its own for this test (TEST_REDIS_URL); its keys go afterwards."""
+    from app.core.ratelimit import RedisWindow
+    if not TEST_REDIS_URL:
+        pytest.skip("needs TEST_REDIS_URL, a Redis or Valkey server")
+    window = RedisWindow(TEST_REDIS_URL, redis_prefix(), os.environ["SECRET_KEY"])
+    yield window
+    window.reset()
+
+
+@pytest.fixture
+def limiter_backend(request):
+    """The app's limiter for this test: "memory" (in this process) or "redis" (TEST_REDIS_URL), as parametrized
+    with indirect=True; the existing limit tests run on both (roadmap 0.2.4)."""
+    from app.core import ratelimit
+    new = ratelimit.SlidingWindow() if request.param == "memory" else request.getfixturevalue("redis_window")
+    before = ratelimit.current()
+    ratelimit.use(new)
+    yield request.param
+    ratelimit.use(before)
+
+
+BOTH_LIMITERS = pytest.mark.parametrize("limiter_backend", ["memory", "redis"], indirect=True)
 
 
 @pytest.fixture

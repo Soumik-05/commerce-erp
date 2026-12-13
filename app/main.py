@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from app import registry  # noqa: F401  (every table, before create_all)
-from app.core import mail
+from app.core import mail, ratelimit
 from app.core import router as core_router
 from app.core.bodylimit import BodyLimit
 from app.core.config import settings
@@ -50,6 +50,10 @@ async def lifespan(_: FastAPI):
         raise RuntimeError(f"Refusing to start: {e}") from None
     if not email.enabled:
         log.warning("Email is off (EMAIL_BACKEND=disabled): features that need email answer 503")
+    try:
+        ratelimit.check_at_startup()  # RATE_LIMIT_BACKEND and REDIS_URL, checked now rather than at the first sign-in
+    except ValueError as e:
+        raise RuntimeError(f"Refusing to start: {e}") from None
     yield
 
 

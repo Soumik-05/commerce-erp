@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from tests.conftest import ROOT
+from tests.conftest import BOTH_LIMITERS, ROOT
 
 SIGNUP_CALL = ("from fastapi.testclient import TestClient\nfrom app.main import app\nwith TestClient(app) as c:\n"
                "    r = c.post('/auth/register-tenant', json={'company': 'Co', 'email': 'a@b.com', 'password': 'supersecret1'})\n"
@@ -16,6 +16,8 @@ def signup_in_fresh_process(tmp_path, env_name, **env):
     e = {k: v for k, v in os.environ.items() if k not in ("ALLOW_SIGNUP", "ENV", "DATABASE_URL", "TEST_DATABASE_URL")}
     e.update(ENV=env_name, DATABASE_URL=f"sqlite:///{tmp_path.as_posix()}/{env_name}.db", SECRET_KEY="s" * 40,
              EMAIL_BACKEND="disabled" if env_name == "production" else "outbox", **env)  # production needs one
+    if env_name == "production":
+        e["RATE_LIMIT_BACKEND"] = "memory"   # and one of these
     r = subprocess.run([sys.executable, "-c", SIGNUP_CALL], cwd=ROOT, env=e, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr[-1500:]
     return r.stdout.strip().splitlines()[-1]
@@ -31,7 +33,8 @@ def test_signup_is_off_unless_allow_signup_is_set(tmp_path):
 
 
 # ---- findings 9, 10, 16: brute force, enumeration, signup abuse
-def test_signup_is_rate_limited_and_can_be_disabled(client, monkeypatch):
+@BOTH_LIMITERS
+def test_signup_is_rate_limited_and_can_be_disabled(client, monkeypatch, limiter_backend):
     codes = [client.post("/auth/register-tenant", json={"company": f"Co{i}", "email": f"u{i}@x.com", "password": "supersecret1"}).status_code for i in range(7)]
     assert codes[:5] == [201] * 5 and codes[5:] == [429, 429]
     from app.core import ratelimit

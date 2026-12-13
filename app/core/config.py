@@ -31,6 +31,12 @@ class Settings:
     # two-factor codes per 15 min: failures for one user (from anywhere) and from one IP (for any user)
     rate_mfa_user: int = int(os.getenv("RATE_MFA_USER") or "5")
     rate_mfa_ip: int = int(os.getenv("RATE_MFA_IP") or "20")
+    # Where the counts are kept (app/core/ratelimit.py): memory (this process only) or redis (every worker and
+    # instance; REDIS_URL, which carries the password). Required in production; memory elsewhere when unset. Checked
+    # when the API starts. RATE_LIMIT_PREFIX keeps two deployments sharing one Redis apart.
+    rate_limit_backend: str = (os.getenv("RATE_LIMIT_BACKEND") or "").strip().lower()
+    redis_url: str = field(default=(os.getenv("REDIS_URL") or "").strip(), repr=False)
+    rate_limit_prefix: str = os.getenv("RATE_LIMIT_PREFIX") or "erp:rl:"
     # Two-factor secrets are stored encrypted with this key (64 hex characters: openssl rand -hex 32). After a
     # rotation the previous keys go in MFA_ENCRYPTION_KEYS_OLD (comma-separated): they only decrypt, until
     # `python -m app.maintenance rotate-mfa-key` has re-encrypted every secret with the current key.

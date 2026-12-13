@@ -7,6 +7,7 @@ import smtplib
 import socket
 import statistics
 import time
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
@@ -15,15 +16,14 @@ import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
-from app.core import mail
+from app.core import mail, ratelimit
 from app.core.config import settings
 from app.core.db import SessionLocal, utcnow
-from app.core import ratelimit
 from app.main import app
 from app.modules.identity import service as identity
 from app.modules.identity.models import PasswordResetToken
 
-from tests.conftest import ON_PG, login, outbox, reset_token, user
+from tests.conftest import BOTH_LIMITERS, ON_PG, TEST_REDIS_URL, login, outbox, reset_token, user
 
 REQUEST, CONFIRM = "/auth/password-reset/request", "/auth/password-reset/confirm"
 SENT = {"detail": "If that address belongs to an active account, a reset link is on its way"}
@@ -34,15 +34,28 @@ ENDED = {"detail": "Session ended by a password change; sign in again"}
 NEW_PW = "brand-new-password-1"
 
 
+def _test_redis() -> tuple[str, int] | None:
+    url = urllib.parse.urlsplit(TEST_REDIS_URL) if TEST_REDIS_URL else None
+    return (url.hostname, url.port or 6379) if url else None
+
+
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
-    """Any outgoing connection or DNS lookup fails the test. (The database driver, libpq, does not use Python's
-    sockets, and neither does the test client.)"""
-    def refuse(*args, **kwargs):
-        raise AssertionError(f"network call during a test: {args[:2]}")
-    monkeypatch.setattr(socket, "create_connection", refuse)
-    monkeypatch.setattr(socket, "getaddrinfo", refuse)
-    monkeypatch.setattr(smtplib.SMTP, "connect", refuse)
+    """Any outgoing connection or DNS lookup fails the test, except to the Redis of the limit tests run on the Redis
+    limiter (TEST_REDIS_URL). (The database driver, libpq, does not use Python's sockets, and neither does the test
+    client.)"""
+    redis_at = _test_redis()
+
+    def refuse_but_redis(real):
+        def call(*args, **kwargs):
+            host, port = args[0] if isinstance(args[0], tuple) else args[:2]
+            if redis_at and (host, int(port or 0)) == redis_at:
+                return real(*args, **kwargs)
+            raise AssertionError(f"network call during a test: {args[:2]}")
+        return call
+    monkeypatch.setattr(socket, "create_connection", refuse_but_redis(socket.create_connection))
+    monkeypatch.setattr(socket, "getaddrinfo", refuse_but_redis(socket.getaddrinfo))
+    monkeypatch.setattr(smtplib.SMTP, "connect", lambda *a, **k: refuse_but_redis(None)(("smtp", 25)))
 
 
 def ask(client, email):
@@ -224,7 +237,8 @@ def test_the_answer_is_sent_before_the_email_and_takes_as_long_for_any_address(c
 
 
 # ---- rate limits: the same for any address, so they reveal nothing either
-def test_requests_are_limited_per_address_and_per_ip_whether_or_not_the_address_exists(client, world):
+@BOTH_LIMITERS
+def test_requests_are_limited_per_address_and_per_ip_whether_or_not_the_address_exists(client, world, limiter_backend):
     w = world
     user(client, w, "ann@acme.com", "sales")
     for email in ("ann@acme.com", "ghost@nowhere.com"):
@@ -240,7 +254,8 @@ def test_requests_are_limited_per_address_and_per_ip_whether_or_not_the_address_
     assert ask(from_ip("203.0.113.10"), "someone-else@nowhere.com").status_code == 202
 
 
-def test_failed_confirms_are_limited_per_ip(client, world):
+@BOTH_LIMITERS
+def test_failed_confirms_are_limited_per_ip(client, world, limiter_backend):
     w = world
     user(client, w, "ann@acme.com", "sales")
     ask(client, "ann@acme.com")
@@ -252,7 +267,8 @@ def test_failed_confirms_are_limited_per_ip(client, world):
     assert confirm(client, token).status_code == 200      # from another IP the link still works
 
 
-def test_a_reset_lifts_the_login_lockout_from_that_ip(client, world):
+@BOTH_LIMITERS
+def test_a_reset_lifts_the_login_lockout_from_that_ip(client, world, limiter_backend):
     w = world
     user(client, w, "ann@acme.com", "sales")
     codes = [client.post("/auth/login", data={"username": "ann@acme.com", "password": "forgot-it-1"}).status_code

@@ -24,6 +24,7 @@ const KNOWN: Record<string, string> = {
   "Two-factor authentication is not available; ask an administrator":
     "Signing in with a code isn't working right now. Please ask an administrator.",
   "Too many failed attempts; try again later": "Too many failed attempts. Please wait a few minutes and try again.",
+  "Temporarily unavailable; try again shortly": "This can't be done right now. Please try again in a few minutes.",
   "Too many reset requests; try again later": "Too many password reset attempts. Please wait an hour and try again.",
   "This reset link is invalid or has expired": "This link has expired or was already used. Ask for a new one below.",
   "Password reset by email is not configured; ask an administrator":

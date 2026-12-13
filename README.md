@@ -23,9 +23,9 @@ Sales order (draft -> confirmed -> shipped -> invoiced -> paid): `Dr COGS / Cr I
 - App refuses to start with a missing/default/short `SECRET_KEY` (any environment).
 - Login: bcrypt check always runs (no timing leak), lockout per email from one IP (`RATE_LOGIN_EMAIL_IP`, 5 per
   15 min) so a stranger cannot lock the owner out, plus per-IP (`RATE_LOGIN_IP`, 20) and a higher per-email ceiling
-  across all IPs (`RATE_LOGIN_EMAIL`, 50); the in-process limiter's memory is bounded. An attempt is checked and
-  counted in one atomic step against all its limits, so a burst of parallel guesses gets no more than the limit
-  (R22). 72-byte password cap,
+  across all IPs (`RATE_LOGIN_EMAIL`, 50); limits are shared by every worker through Redis (`RATE_LIMIT_BACKEND`,
+  see "Rate limits"; 503, never unlimited, when it is down). An attempt is checked and counted in one atomic step
+  against all its limits, so a burst of parallel guesses gets no more than the limit (R22). 72-byte password cap,
   case-insensitive emails; self-service signup is off unless `ALLOW_SIGNUP=true` (any `ENV`) and rate limited.
 - Idempotency keys are bound to user + request body. Document rows are locked (`FOR UPDATE`) and
   re-read before every state change. PO approval limit is cumulative per vendor over 24h.
@@ -82,6 +82,8 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
     export ALLOW_SIGNUP=true                                     # only to sign companies up from the UI/API locally
     pytest -q -n auto                                            # SQLite (fast); Postgres tests skip
     TEST_DATABASE_URL=postgresql+psycopg2://u:p@localhost/erp_test pytest -q -n auto   # full suite on PostgreSQL
+    # add TEST_REDIS_URL=redis://:<password>@127.0.0.1:<port>/0 for the Redis rate limiter's tests (they skip without
+    # it); a throwaway server: see "Rate limits"
     export SECRET_KEY=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 16) APP_DB_PASSWORD=$(openssl rand -hex 16)
     export MFA_ENCRYPTION_KEY=$(openssl rand -hex 32)            # back it up: see "Two-factor authentication"
     export EMAIL_BACKEND=disabled                                # or smtp with its settings: see "Email"
@@ -102,6 +104,33 @@ Each worker has its own databases, cloned per test from its own migrated templat
 marked `@pytest.mark.alone`: it waits for the running tests to end and no other test starts until it is done.
 Tests that change something shared by the whole server (the `erp_app` role) share an `xdist_group`, so they run on
 one worker, one after another.
+
+## Rate limits
+Sign-in, two-factor codes, signup and password reset are rate limited (limits in "Security hardening"). An attempt
+is checked and counted in one atomic step against all its limits, so a burst of parallel requests gets no more
+than the limit (R22); only failures count, except signup and reset requests. Where the counts are kept is chosen
+by `RATE_LIMIT_BACKEND`, checked when the API starts (it refuses to start with settings that do not add up):
+- `memory`, the default outside production: in the API process. Right for one worker only: N workers or instances
+  allow N times the attempts, and a restart forgets them. Allowed in production only when set explicitly, and then
+  logged at startup ("run a single worker").
+- `redis`: in Redis or Valkey at `REDIS_URL` (`redis://` or `rediss://`; it carries the password, so it lives in
+  `.env` and never appears in logs or the settings' repr), shared by every worker and instance: one combined limit.
+  Each counter is a key that holds at most its limit of attempts and expires with its window; key names are HMACs
+  of the counter names (no email or IP address in Redis), under `RATE_LIMIT_PREFIX` (default `erp:rl:`, so two
+  deployments can share one Redis). Every call has 0.5 s and is not retried. **If Redis cannot be reached, the
+  limited endpoints answer 503** "Temporarily unavailable; try again shortly" (never unlimited); everything else,
+  signed-in work and session renewal included, goes on. The API starts while Redis is down and says so in its log.
+  It logs a warning, without any key, when Redis memory use passes 80% of `maxmemory` (checked at most once a
+  minute), so a flood of keys shows before Redis has to evict counters.
+
+In production `RATE_LIMIT_BACKEND` must be set. Its tests run against a real server when `TEST_REDIS_URL` is set
+(CI runs a Valkey service); locally, a throwaway one:
+
+    docker run -d --rm --name erp-test-valkey -p 127.0.0.1:6390:6379 \
+      -e VALKEY_EXTRA_FLAGS="--requirepass <password> --save '' --maxmemory 128mb --maxmemory-policy allkeys-lru" \
+      valkey/valkey:9.2-alpine
+    TEST_REDIS_URL=redis://:<password>@127.0.0.1:6390/0 TEST_DATABASE_URL=... pytest -q -n auto
+    docker stop erp-test-valkey
 
 ## Email
 Code sends email through one sender (`app/core/mail.py`), chosen by `EMAIL_BACKEND`:

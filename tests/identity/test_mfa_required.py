@@ -11,7 +11,7 @@ from app.core.security import create_token
 from app.modules.identity import service as identity
 from app.modules.identity.models import LoginSession, MfaFactor, User
 
-from tests.conftest import enable_mfa, fresh_code, login, signup, user
+from tests.conftest import BOTH_LIMITERS, enable_mfa, fresh_code, login, signup, user
 
 EXPIRED = {"detail": "Sign-in expired; enter your password again"}
 NEEDS_MFA = {"detail": "Two-factor authentication required; sign in again"}
@@ -141,7 +141,8 @@ def test_only_an_admin_of_the_same_company_resets_and_not_their_own(client, worl
     assert client.get("/me", headers=world["h"]).status_code == 200
 
 
-def test_failed_codes_at_enrolment_are_rate_limited(client):
+@BOTH_LIMITERS
+def test_failed_codes_at_enrolment_are_rate_limited(client, limiter_backend):
     client.post("/auth/register-tenant", json={"company": "Acme Mfg", "email": "admin@acme.com",
                                                "password": "supersecret1"})
     ticket = password_step(client, "admin@acme.com")["mfa_token"]

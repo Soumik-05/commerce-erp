@@ -62,7 +62,7 @@ STARTUP = ("from fastapi.testclient import TestClient\nfrom app.main import app\
 
 def start_in_production(tmp_path, then="", **env):
     return run_py(STARTUP + then, ENV="production", SECRET_KEY="s" * 40,
-                  DATABASE_URL=f"sqlite:///{tmp_path.as_posix()}/prod.db", **env)
+                  DATABASE_URL=f"sqlite:///{tmp_path.as_posix()}/prod.db", **{"RATE_LIMIT_BACKEND": "memory", **env})
 
 
 @pytest.mark.parametrize("env,message", [

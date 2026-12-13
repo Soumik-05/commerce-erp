@@ -10,10 +10,19 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U erp" --health-interval 5s --health-timeout 5s --health-retries 10
+      valkey:   # for the Redis rate limiter's tests; a throwaway server of this run, so its password is no secret
+        image: valkey/valkey:9.2-alpine
+        env:
+          VALKEY_EXTRA_FLAGS: --requirepass ci-only-valkey --save "" --appendonly no --maxmemory 128mb --maxmemory-policy allkeys-lru
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "valkey-cli --no-auth-warning -a ci-only-valkey ping" --health-interval 5s --health-timeout 5s
+          --health-retries 10
     env:
       SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key
       TEST_DATABASE_URL: postgresql+psycopg2://erp:erp@localhost:5432/erp_test
       PG_ADMIN_URL: postgresql://erp:erp@localhost:5432/postgres
+      TEST_REDIS_URL: redis://:ci-only-valkey@localhost:6379/0   # without it the Redis limiter's tests are skipped
     steps:
       - uses: actions/checkout@v7
       - name: A throwaway MFA_ENCRYPTION_KEY for this run (generated here, never a repository secret)

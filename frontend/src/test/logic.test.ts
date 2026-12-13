@@ -21,6 +21,10 @@ describe("friendly errors", () => {
     expect(friendlyMessage(404, null)).toMatch(/wasn't found/);
     expect(friendlyMessage(429, {})).toMatch(/Too many/);
   });
+  it("says sign-in is briefly unavailable when the server cannot check its limits (503)", () => {
+    const m = friendlyMessage(503, { detail: "Temporarily unavailable; try again shortly" });
+    expect(m).toBe("This can't be done right now. Please try again in a few minutes.");
+  });
 });
 
 describe("decimal helpers (string maths, no floats)", () => {

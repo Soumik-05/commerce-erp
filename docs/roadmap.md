@@ -166,7 +166,9 @@ cannot grow without bound.
   `RATE_LIMIT_PREFIX`. Compose runs Valkey (BSD-3; same protocol and client) with a password, no persistence and
   `maxmemory 128mb` with `allkeys-lru`; the API logs a warning when Redis memory passes 80% of maxmemory.
 - Status: in progress. Done: limits checked and counted in one atomic step (commit "Check and count rate limits in
-  one atomic step", fixes R22). Next: the Redis limiter, then compose and CI.
+  one atomic step", fixes R22); the Redis limiter, `RATE_LIMIT_BACKEND`, 503 when Redis is down, the memory warning,
+  and the CI test job's Valkey (commit "Redis rate limiter, selected by RATE_LIMIT_BACKEND; 503 when it is down").
+  Next: compose and the CI docker job.
 
 **0.2.5 Period close.** Journal entries get a business `entry_date` (posting date) separate from `created_at`.
 Accounting periods (month) can be closed and reopened by an admin (audited). No posting may be dated in a closed

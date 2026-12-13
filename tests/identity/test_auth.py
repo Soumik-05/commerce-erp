@@ -8,6 +8,8 @@ from fastapi.testclient import TestClient
 
 from app.core.config import settings
 
+from tests.conftest import BOTH_LIMITERS
+
 
 def test_auth_rejects_bad_credentials_and_tokens(client, world):
     assert client.post("/auth/login", data={"username": "admin@acme.com", "password": "wrong-password"}).status_code == 401
@@ -32,7 +34,8 @@ def test_forged_token_with_old_default_secret_is_rejected(client, world):
 
 
 # ---- findings 9, 10, 16: brute force, enumeration, signup abuse
-def test_login_lockout_after_repeated_failures(client, world):
+@BOTH_LIMITERS
+def test_login_lockout_after_repeated_failures(client, world, limiter_backend):
     for _ in range(5):
         assert client.post("/auth/login", data={"username": "admin@acme.com", "password": "nope-nope-1"}).status_code == 401
     assert client.post("/auth/login", data={"username": "admin@acme.com", "password": "nope-nope-1"}).status_code == 429
@@ -49,14 +52,16 @@ def login_code(c, password):
     return c.post("/auth/login", data={"username": "admin@acme.com", "password": password}).status_code
 
 
-def test_failures_from_one_ip_do_not_lock_out_the_owner_on_another(client, world):
+@BOTH_LIMITERS
+def test_failures_from_one_ip_do_not_lock_out_the_owner_on_another(client, world, limiter_backend):
     stranger, owner = from_ip("203.0.113.7"), from_ip("198.51.100.20")
     assert [login_code(stranger, "nope-nope-1") for _ in range(6)] == [401] * 5 + [429]
     assert login_code(stranger, "supersecret1") == 429        # locked: this address from that IP
     assert login_code(owner, "supersecret1") == 200            # the owner, elsewhere, is not
 
 
-def test_a_higher_per_email_ceiling_still_caps_guessing_from_many_ips(client, world, monkeypatch):
+@BOTH_LIMITERS
+def test_a_higher_per_email_ceiling_still_caps_guessing_from_many_ips(client, world, monkeypatch, limiter_backend):
     from app.modules.identity import router as auth
     monkeypatch.setattr(auth, "settings", dataclasses.replace(auth.settings, rate_login_email_ip=2, rate_login_email=5))
     owner = from_ip("198.51.100.20")

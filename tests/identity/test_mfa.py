@@ -20,7 +20,7 @@ from app.modules.identity import router as auth
 from app.modules.identity import service as identity
 from app.modules.identity.models import LoginSession, MfaBackupCode, MfaFactor, User
 
-from tests.conftest import enable_mfa, fresh_code, next_step, reset_token, user
+from tests.conftest import BOTH_LIMITERS, enable_mfa, fresh_code, next_step, reset_token, user
 
 WRONG = {"detail": "Incorrect code"}
 EXPIRED = {"detail": "Sign-in expired; enter your password again"}
@@ -235,7 +235,9 @@ def test_a_password_reset_or_a_deactivation_spends_open_mfa_tokens(client, world
     assert code_step(client, ticket, fresh_code(secret)).json() == EXPIRED
 
 
-def test_failed_codes_are_rate_limited_per_user_and_a_right_code_does_not_reset_the_count(client, purchaser):
+@BOTH_LIMITERS
+def test_failed_codes_are_rate_limited_per_user_and_a_right_code_does_not_reset_the_count(
+        client, purchaser, limiter_backend):
     secret, _ = enable_mfa(client, purchaser)
     ticket, now = password_step(client)["mfa_token"], next_step()
     bad = wrong(mfa.totp(secret, now))
@@ -246,7 +248,8 @@ def test_failed_codes_are_rate_limited_per_user_and_a_right_code_does_not_reset_
     assert r.status_code == 429 and r.json() == LIMITED                              # even with the right code
 
 
-def test_failed_codes_are_rate_limited_per_ip(client, world, purchaser, monkeypatch):
+@BOTH_LIMITERS
+def test_failed_codes_are_rate_limited_per_ip(client, world, purchaser, monkeypatch, limiter_backend):
     monkeypatch.setattr(auth, "settings", dataclasses.replace(auth.settings, rate_mfa_ip=3))
     secret, _ = enable_mfa(client, purchaser)
     other = user(client, world, "q@acme.com", "sales")
@@ -281,7 +284,8 @@ def test_turning_it_off_takes_a_fresh_code(client, purchaser):
     assert code_step(client, password_step(client)["mfa_token"], codes[0]).json() == WRONG
 
 
-def test_failed_codes_to_turn_it_off_are_rate_limited(client, purchaser):
+@BOTH_LIMITERS
+def test_failed_codes_to_turn_it_off_are_rate_limited(client, purchaser, limiter_backend):
     secret, codes = enable_mfa(client, purchaser)
     bad = wrong(fresh_code(secret))
     assert [client.post("/auth/mfa/disable", headers=purchaser, json={"code": bad}).status_code
