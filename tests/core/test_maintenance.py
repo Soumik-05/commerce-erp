@@ -1,8 +1,20 @@
+import os
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 
+import jwt
+import pytest
+import sqlalchemy as sa
+
+from app.core.config import settings
 from app.core.db import SessionLocal
 from app.core.idempotency import IdempotencyKey
 from app.maintenance import purge_idempotency
+from app.modules.identity import service as identity
+from app.modules.identity.models import LoginSession, RefreshToken
+
+from tests.conftest import APP_DB_URL, ROOT
 
 
 def test_purge_removes_only_old_idempotency_keys(client):
@@ -13,3 +25,89 @@ def test_purge_removes_only_old_idempotency_keys(client):
         db.commit()
         assert purge_idempotency(db, days=7) == 1
         assert [k.key for k in db.query(IdempotencyKey)] == ["new"]
+
+
+# ---- purge-sessions: login sessions that ended or expired long ago, with their refresh tokens
+
+
+def sign_in(client):
+    """A new session of the admin: (Authorization headers, session id), with one refresh rotation (two tokens)."""
+    r = client.post("/auth/login", data={"username": "admin@acme.com", "password": "supersecret1"})
+    client.cookies.clear()
+    cookie = r.headers["set-cookie"].split(";")[0]
+    assert client.post("/auth/refresh", headers={"X-Requested-With": "x", "Cookie": cookie}).status_code == 200
+    token = r.json()["access_token"]
+    sid = jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])["sid"]
+    return {"Authorization": f"Bearer {token}"}, sid
+
+
+def set_times(sid, **values):
+    with SessionLocal() as db:
+        db.execute(sa.update(LoginSession).where(LoginSession.id == sid).values(**values))
+        db.commit()
+
+
+def left():
+    """{session id: refresh tokens left} for every session still in the database."""
+    with SessionLocal() as db:
+        ids = db.scalars(sa.select(LoginSession.id)).all()
+        return {i: db.scalar(sa.select(sa.func.count()).where(RefreshToken.session_id == i)) for i in ids}
+
+
+@pytest.fixture
+def sessions(client, world):
+    """Sessions in every state, named; times moved straight in the database (the test runs as the owner)."""
+    now = datetime.now(timezone.utc)
+    s = {name: sign_in(client) for name in ("logged_out_long_ago", "expired_long_ago", "logged_out_lately",
+                                            "expired_lately", "active", "expired_long_ago_logged_out_lately")}
+    set_times(s["logged_out_long_ago"][1], revoked_at=now - timedelta(days=40), revoked_reason="logout")
+    set_times(s["expired_long_ago"][1], created_at=now - timedelta(days=47), expires_at=now - timedelta(days=40))
+    set_times(s["logged_out_lately"][1], revoked_at=now - timedelta(days=10), revoked_reason="logout")
+    set_times(s["expired_lately"][1], created_at=now - timedelta(days=17), expires_at=now - timedelta(days=10))
+    set_times(s["expired_long_ago_logged_out_lately"][1], expires_at=now - timedelta(days=40),
+              revoked_at=now - timedelta(days=10), revoked_reason="logout")   # it ended when it expired
+    with SessionLocal() as db:   # the active session's first token was used long ago: still kept (reuse detection)
+        db.execute(sa.update(RefreshToken).where(RefreshToken.session_id == s["active"][1], RefreshToken.used_at.isnot(None))
+                   .values(created_at=now - timedelta(days=40), used_at=now - timedelta(days=40)))
+        db.commit()
+    return s
+
+
+def test_purge_sessions_deletes_only_sessions_that_ended_long_enough_ago(client, world, sessions):
+    s = {name: sid for name, (_, sid) in sessions.items()}
+    before = left()
+    with SessionLocal() as db:
+        assert identity.purge_sessions(db, days=30) == (3, 6)   # three sessions, two refresh tokens each
+    assert left() == {sid: n for sid, n in before.items()
+                      if sid not in (s["logged_out_long_ago"], s["expired_long_ago"], s["expired_long_ago_logged_out_lately"])}
+    for name in ("logged_out_lately", "expired_lately", "active"):
+        assert left()[s[name]] == 2
+    assert client.get("/me", headers=sessions["active"][0]).status_code == 200    # active sessions go on
+    assert client.get("/me", headers=world["h"]).status_code == 200
+    with SessionLocal() as db:   # again: nothing more to delete
+        assert identity.purge_sessions(db, days=30) == (0, 0)
+
+
+def test_purge_sessions_with_zero_days_still_never_touches_an_active_session(client, world, sessions):
+    with SessionLocal() as db:
+        assert identity.purge_sessions(db, days=0) == (5, 10)
+    assert set(left()) == {sessions["active"][1], jwt.decode(world["h"]["Authorization"].split()[1], settings.secret_key,
+                                                             algorithms=[settings.algorithm])["sid"]}
+    assert client.get("/me", headers=sessions["active"][0]).status_code == 200
+    with SessionLocal() as db, pytest.raises(ValueError, match="days must be 0 or more"):
+        identity.purge_sessions(db, days=-1)   # a cutoff in the future would reach sessions that are still active
+
+
+def maintenance(*args):
+    env = {**os.environ, "DATABASE_URL": APP_DB_URL}   # the test runs as the database owner
+    return subprocess.run([sys.executable, "-m", "app.maintenance", *args], cwd=ROOT, env=env,
+                          capture_output=True, text=True, timeout=120)
+
+
+def test_purge_sessions_command(client, world, sessions):
+    r = maintenance("purge-sessions", "30")
+    assert r.returncode == 0 and r.stdout.strip() == "deleted 3 sessions and 6 refresh tokens", r.stdout + r.stderr
+    for bad in ([], ["-1"], ["thirty"]):   # the number of days is required, and 0 or more
+        r = maintenance("purge-sessions", *bad)
+        assert r.returncode != 0 and "purge-sessions <days>" in r.stderr, r.stderr
+    assert len(left()) == 4

@@ -69,8 +69,7 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
   client tools first on `PATH` (Debian/Ubuntu: `/usr/lib/postgresql/16/bin`).
 - **Migrations:** `alembic upgrade head` (PostgreSQL). The hardening migration back-fills tenant ids and REFUSES to run
   (rolling back fully) if existing data already crosses tenants. `alembic check` confirms models == migrations.
-- `python -m app.maintenance purge-idempotency 7` (run as the DB owner, the app role cannot delete; with compose:
-  `docker compose run --rm migrate python -m app.maintenance purge-idempotency 7`).
+- Housekeeping (`python -m app.maintenance`, as the DB owner): see Operations.
 
 ## Run
     pip install -r requirements-dev.txt                          # pinned; requirements.txt is runtime only
@@ -159,6 +158,14 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   The screens have been tested with a component test runner and a live API contract test, **not yet looked at by a person in a real browser or on a tablet**.
 
 ## Operations
+- **Housekeeping**, run as the DB owner (the app role cannot delete); with compose, in the `migrate` service:
+  `docker compose run --rm migrate python -m app.maintenance <command>`. Safe to run while the API is up; schedule
+  both daily, e.g. from cron.
+  - `purge-idempotency 7`: idempotency keys older than 7 days (default 7), past any client retry.
+  - `purge-sessions 30`: login sessions that ended (logout, logout-all, a reused refresh token, a password reset,
+    deactivation) or expired more than 30 days ago, with their refresh tokens; `<days>` is required, 0 or more.
+    Active sessions are never touched, nor the used refresh tokens of active sessions (a replay of one must still
+    end the session). Prints how many sessions and refresh tokens it deleted.
 - **Point-in-time recovery:** `db/postgresql.archiving.conf` (WAL archiving) and `scripts/pitr_drill.sh`, which archives WAL, takes a
   base backup, deletes data, restores to just before the delete and verifies. Passed on local PostgreSQL 16; CI runs it in a `postgres:16` container.
   Use UTC for `recovery_target_time` (a `TZH` timestamp silently drops the minutes of offsets such as +05:30).

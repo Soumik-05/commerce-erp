@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core import mail
@@ -302,3 +302,19 @@ def end_sessions(db: Session, tenant_id: int, user_id: int, reason: str) -> None
 def logout_everywhere(db: Session, ctx: Ctx) -> None:
     end_sessions(db, ctx.tenant_id, ctx.user_id, "logout_all")
     audit(db, ctx, "user", ctx.user_id, "logout_all")
+
+
+def purge_sessions(db: Session, days: int) -> tuple[int, int]:
+    """Deletes the login sessions that ended (revoked) or expired more than `days` ago, with their refresh tokens,
+    and returns how many of each. An active session is never touched: with days >= 0 the cutoff is not later than
+    now, and an ended or expired session never becomes active again. Used tokens of active sessions stay (a replay of
+    one must still be caught). For the database owner (python -m app.maintenance purge-sessions): the app role
+    cannot delete. Commits."""
+    if days < 0:
+        raise ValueError("days must be 0 or more")
+    cutoff = utcnow() - timedelta(days=days)
+    over = select(LoginSession.id).where(or_(LoginSession.revoked_at < cutoff, LoginSession.expires_at < cutoff))
+    tokens = db.execute(delete(RefreshToken).where(RefreshToken.session_id.in_(over))).rowcount
+    sessions = db.execute(delete(LoginSession).where(LoginSession.id.in_(over))).rowcount
+    db.commit()
+    return sessions, tokens

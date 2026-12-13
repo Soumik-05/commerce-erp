@@ -1,4 +1,9 @@
-"""Housekeeping:  python -m app.maintenance purge-idempotency [days]"""
+"""Housekeeping. Run as the database OWNER: the app role cannot delete (with compose, in the migrate service:
+docker compose run --rm migrate python -m app.maintenance ...).
+
+  python -m app.maintenance purge-idempotency [days]   idempotency keys older than days (default 7)
+  python -m app.maintenance purge-sessions <days>      login sessions that ended or expired more than days ago (0 or
+                                                       more), with their refresh tokens; active sessions stay"""
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -6,6 +11,7 @@ from sqlalchemy import delete
 
 from app.core.db import SessionLocal
 from app.core.idempotency import IdempotencyKey
+from app.modules.identity import service as identity
 
 
 def purge_idempotency(db, days: int = 7) -> int:
@@ -16,8 +22,22 @@ def purge_idempotency(db, days: int = 7) -> int:
     return n
 
 
-if __name__ == "__main__":
-    if len(sys.argv) < 2 or sys.argv[1] != "purge-idempotency":
+def _days(args: list[str]) -> int:
+    """The required <days> of purge-sessions: a whole number, 0 or more; anything else prints the usage."""
+    if len(args) != 1 or not args[0].isascii() or not args[0].isdigit():
         sys.exit(__doc__)
-    with SessionLocal() as s:
-        print(f"deleted {purge_idempotency(s, int(sys.argv[2]) if len(sys.argv) > 2 else 7)} keys")
+    return int(args[0])
+
+
+if __name__ == "__main__":
+    command = sys.argv[1] if len(sys.argv) > 1 else ""
+    if command == "purge-idempotency":
+        with SessionLocal() as s:
+            print(f"deleted {purge_idempotency(s, int(sys.argv[2]) if len(sys.argv) > 2 else 7)} keys")
+    elif command == "purge-sessions":
+        days = _days(sys.argv[2:])
+        with SessionLocal() as s:
+            sessions, tokens = identity.purge_sessions(s, days)
+        print(f"deleted {sessions} sessions and {tokens} refresh tokens")
+    else:
+        sys.exit(__doc__)
