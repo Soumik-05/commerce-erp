@@ -78,7 +78,8 @@ live("UI client against the live backend", () => {
     expect(part.status).toBe("partially_received"); expect(part.lines[0].received_qty).toBe("4.0000");
 
     await expect(api.payPO(po.id, "1", newIdempotencyKey())).rejects.toMatchObject({ status: 409 });   // not billed yet
-    const billDate = new Date().toISOString().slice(0, 10);  // UTC: never after the company's date in India
+    const periods = (await (await realFetch(`${BASE}/periods`, { headers: { Authorization: `Bearer ${token.get()}` } })).json()) as { today: string };
+    const billDate = periods.today;                          // the company's date (R24), never the machine's
     const bill = (await post(`/purchase-orders/${po.id}/bills`, { vendor_ref: "INV-1", bill_date: billDate,
       lines: [{ line_id: po.lines[0].id, qty: "4", unit_price: "12.50" }] })) as unknown as { status: string; value: string };
     expect([bill.status, bill.value]).toEqual(["posted", "50.00"]);      // 0.2.7: a matched bill makes it payable

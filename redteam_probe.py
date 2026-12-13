@@ -244,13 +244,12 @@ r = c.post(f"/sales-orders/{so['id']}/payments/{pid}/reverse", headers=hAcct, js
 rec("28 an accountant reverses their own payment", r == 200, f"payment by the accountant: {paid}; its reversal by them: {r}")
 
 # 29-32 supplier bills (0.2.7): three-way match, price limits and segregation of duties
-import datetime
 ratelimit.current().reset()
 hG = signup("G Co", "g@g.com"); G = tenant(hG, "G")
 for email, role in (("buyer@g.com", "purchaser"), ("acct@g.com", "accountant")):
     c.post("/users", headers=hG, json={"email": email, "password": PW, "role": role})
 po, _ = buy(G, G["steel"], "100")                             # 100 at 10.00, received
-TODAY = datetime.datetime.now(datetime.timezone.utc).date().isoformat()   # never after the company's date (India)
+TODAY = c.get("/periods", headers=hG).json()["today"]      # the company's date (R24), not the machine's
 def bill(h, ref, qty, price):
     return c.post(f"/purchase-orders/{po['id']}/bills", headers=h, json={"vendor_ref": ref, "bill_date": TODAY,
                   "lines": [{"line_id": po["lines"][0]["id"], "qty": qty, "unit_price": price}]})

@@ -18,6 +18,9 @@ from the UTC timestamp `created_at`. A posting at 00:30 on 1 December in India i
 30 November in UTC. The migration dated existing rows the same way, from their `created_at`, without changing a row
 (the append-only triggers stay on). `GET /reports/trial-balance?as_of=YYYY-MM-DD` and
 `GET /reports/profit-and-loss?as_of=...` count only the entries dated on or before that day; without `as_of`, all.
+No business date comes from the machine's clock or time zone (servers and CI run on UTC): code takes it from
+`finance.today` or `finance.posting_date`, a client from `GET /periods` (`today`), and a test
+(`tests/core/test_business_date_guard.py`) refuses `date.today()`, a naive `datetime.now()` and the like (R24).
 
 A posting can be dated: PO receive and supplier payment, sales order ship, invoice and payment, and production
 complete take an optional `posting_date` (ship, invoice and complete take it as their only body field). Without
