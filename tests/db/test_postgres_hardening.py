@@ -167,7 +167,8 @@ def start_api(url) -> subprocess.CompletedProcess:
     code = ("from fastapi.testclient import TestClient\nfrom app.main import app\n"
             "with TestClient(app) as c:\n    print('health', c.get('/health').status_code)")
     env = {k: v for k, v in os.environ.items() if k != "TEST_DATABASE_URL"}
-    env.update(DATABASE_URL=url.render_as_string(hide_password=False), ENV="production", SECRET_KEY="s" * 40)
+    env.update(DATABASE_URL=url.render_as_string(hide_password=False), ENV="production", SECRET_KEY="s" * 40,
+               EMAIL_BACKEND="disabled")  # production refuses to start without one
     return subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
 
 
@@ -330,7 +331,8 @@ def test_full_flow_on_migrated_db_as_least_privilege_role(scratch, tmp_path):
     apply_roles(scratch)
     app_url = make_url(scratch).set(username="erp_app", password="app-pass-123").render_as_string(hide_password=False)
     env = {k: v for k, v in os.environ.items() if k != "TEST_DATABASE_URL"}
-    env.update(DATABASE_URL=app_url, ENV="production", ALLOW_SIGNUP="false", SECRET_KEY="s" * 40)
+    env.update(DATABASE_URL=app_url, ENV="production", ALLOW_SIGNUP="false", SECRET_KEY="s" * 40,
+               EMAIL_BACKEND="disabled")
     email, password = "smoke@example.com", "smoke-password-123"
     r = subprocess.run([sys.executable, "-m", "app.bootstrap", "Smoke Co", email, password], cwd=ROOT, env=env,
                        capture_output=True, text=True)

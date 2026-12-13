@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from app import registry  # noqa: F401  (every table, before create_all)
+from app.core import mail
 from app.core import router as core_router
 from app.core.bodylimit import BodyLimit
 from app.core.config import settings
@@ -43,6 +44,12 @@ async def lifespan(_: FastAPI):
             raise RuntimeError(f"Refusing to start: {problem}; connect the API as erp_app (db/roles.sql)")
     else:
         Base.metadata.create_all(engine)  # dev/test convenience; production schema comes from Alembic
+    try:
+        email = mail.sender()  # EMAIL_BACKEND and its settings, checked now rather than at the first email
+    except ValueError as e:
+        raise RuntimeError(f"Refusing to start: {e}") from None
+    if not email.enabled:
+        log.warning("Email is off (EMAIL_BACKEND=disabled): features that need email answer 503")
     yield
 
 
@@ -53,6 +60,8 @@ app = FastAPI(title="Manufacturing ERP", version="0.2.0", lifespan=lifespan,
 for r in (identity_router, catalog_router, partners_router, inventory_router, production_router, procurement_router,
           production_operations, sales_router, inventory_reports, finance_router, core_router.router, imports_router):
     app.include_router(r)
+if not prod:
+    app.include_router(core_router.dev)  # GET /dev/outbox: the emails the outbox backend kept
 
 
 # Inside request_context (added below, so outside this one): a 413 still gets the request id and security headers.

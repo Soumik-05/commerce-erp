@@ -44,6 +44,10 @@ else:
     os.environ["DATABASE_URL"] = TEST_URL or f"sqlite:///{tempfile.mkdtemp()}/test.db"
 os.environ.setdefault("ENV", "dev")
 os.environ["ALLOW_SIGNUP"] = "true"  # tests sign companies up through the API; it is off unless set
+# Email goes to the outbox table, never to a mail server, whatever the shell has set (app/core/mail.py).
+os.environ["EMAIL_BACKEND"] = "outbox"
+for _name in [n for n in os.environ if n.startswith("SMTP_") or n == "PUBLIC_URL"]:
+    del os.environ[_name]
 os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough-32+chars"
 APP_DB_URL = os.environ["DATABASE_URL"]
 
@@ -189,6 +193,7 @@ def user(client, w, email, role):
 
 
 def run_py(code, **env):
-    e = {k: v for k, v in os.environ.items() if k not in ("SECRET_KEY", "ENV", "DATABASE_URL")}
+    """code in a fresh Python process; SECRET_KEY, ENV, DATABASE_URL and EMAIL_BACKEND only as given in env."""
+    e = {k: v for k, v in os.environ.items() if k not in ("SECRET_KEY", "ENV", "DATABASE_URL", "EMAIL_BACKEND")}
     e.update(env)
     return subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=e, capture_output=True, text=True)

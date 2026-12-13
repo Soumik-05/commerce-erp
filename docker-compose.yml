@@ -37,6 +37,17 @@ services:
       ALLOW_SIGNUP: "false"   # create the first admin with: python -m app.bootstrap
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}   # your reverse proxy's IP, so per-IP limits work
       CORS_ORIGINS: ${CORS_ORIGINS:-}                          # e.g. https://erp.example.com, only if the UI is on another origin
+      # Email (README "Email"): smtp, or disabled to turn it off (password reset by email then answers 503). The API
+      # refuses to start without it, with outbox, or with smtp and no SMTP_HOST, SMTP_FROM and https PUBLIC_URL.
+      # Put the values in .env next to this file (git-ignored, and kept out of the image by .dockerignore).
+      EMAIL_BACKEND: ${EMAIL_BACKEND:?set EMAIL_BACKEND to smtp or disabled}
+      PUBLIC_URL: ${PUBLIC_URL:-}                              # e.g. https://erp.example.com: links in emails
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}                                # default 587 (starttls) or 465 (ssl)
+      SMTP_TLS: ${SMTP_TLS:-}                                  # starttls (default) or ssl
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}                                # e.g. ERP <no-reply@example.com>
     depends_on:
       db: {condition: service_healthy}
       roles: {condition: service_completed_successfully}

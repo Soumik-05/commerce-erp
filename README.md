@@ -58,6 +58,7 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
     pytest -q                                                    # SQLite (fast); Postgres tests skip
     TEST_DATABASE_URL=postgresql+psycopg2://u:p@localhost/erp_test pytest -q    # full suite on PostgreSQL
     export SECRET_KEY=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 16) APP_DB_PASSWORD=$(openssl rand -hex 16)
+    export EMAIL_BACKEND=disabled                                # or smtp with its settings: see "Email"
     docker compose up --build    # migrate: alembic as the owner; roles: db/roles.sql as the owner; then the API as erp_app
     docker compose exec api python -m app.bootstrap "Company" admin@example.com 'long-password'   # first admin
     # Without compose: as the owner run `alembic upgrade head` and
@@ -68,13 +69,29 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
     API_URL=https://... SMOKE_EMAIL=... SMOKE_PASSWORD=... python scripts/smoke_e2e.py
     PG_URL=... ./scripts/backup.sh && PG_ADMIN_URL=... ./scripts/restore_test.sh <dump>   # nightly + verify
 
+## Email
+Code sends email through one sender (`app/core/mail.py`), chosen by `EMAIL_BACKEND`:
+- `outbox`, the default outside production: emails are saved in the `email_outbox` table and never sent. An admin
+  reads their own company's at `GET /dev/outbox` (`?to=`, `?limit=`). Not allowed in production, where the route does
+  not exist either.
+- `smtp`: sent through `SMTP_HOST`, as `SMTP_FROM` (e.g. `ERP <no-reply@example.com>`), encrypted with `SMTP_TLS=starttls`
+  (default, port 587) or `ssl` (port 465), or `SMTP_PORT`; there is no plain-text mode, and the server's certificate is
+  checked. `SMTP_USERNAME` and `SMTP_PASSWORD` log in, when set (both or neither). Links in emails start with
+  `PUBLIC_URL`, where users open the UI (https in production).
+- `disabled`: nothing is sent, features that need email answer 503, and the API logs a warning at startup.
+
+In production `EMAIL_BACKEND` must be set: the API refuses to start without it, with `outbox`, or with `smtp` and a
+missing or invalid setting. Keep the values in `.env` next to `docker-compose.yml` (git-ignored, and `.dockerignore`
+keeps every `.env` out of the image); compose passes them to the API.
+
 ## Code layout
 A modular monolith (`docs/refactor_plan.md`):
 
     app/main.py            app, middleware, error handler, /health, UI mount; includes every router
     app/registry.py        imports every models.py (for main.py and alembic/env.py)
     app/core/              config, db, security (hashing, JWT), deps, errors, ratelimit, types, audit,
-                           idempotency, numbering, http helpers, shared schemas, GET /reports/audit
+                           idempotency, numbering, mail (email senders, outbox), http helpers, shared schemas,
+                           GET /reports/audit, GET /dev/outbox (not in production)
     app/modules/<module>/  models.py, schemas.py, service.py, router.py for identity, catalog, partners,
                            inventory, procurement, production, sales, finance and imports
     tests/<module>/        tests by module; tests/flows: end to end; tests/db: migrations, triggers, roles, backups

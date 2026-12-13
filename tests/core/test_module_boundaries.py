@@ -26,7 +26,7 @@ OWNERS = {  # docs/refactor_plan.md section 3
     "boms": "production", "bom_lines": "production", "production_orders": "production",
     "purchase_orders": "procurement", "po_lines": "procurement", "sales_orders": "sales", "so_lines": "sales",
     "accounts": "finance", "journal_entries": "finance", "journal_lines": "finance",
-    "doc_counters": "core", "audit_log": "core", "idempotency_keys": "core",
+    "doc_counters": "core", "audit_log": "core", "idempotency_keys": "core", "email_outbox": "core",
 }
 SQL_CALLS = {"execute", "scalar", "scalars", "get", "add", "add_all", "query", "flush", "delete", "merge",
              "refresh", "exec_driver_sql"}

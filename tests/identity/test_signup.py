@@ -14,7 +14,8 @@ SIGNUP_CALL = ("from fastapi.testclient import TestClient\nfrom app.main import 
 def signup_in_fresh_process(tmp_path, env_name, **env):
     """One signup in a new process, so Settings is read from exactly this environment."""
     e = {k: v for k, v in os.environ.items() if k not in ("ALLOW_SIGNUP", "ENV", "DATABASE_URL", "TEST_DATABASE_URL")}
-    e.update(ENV=env_name, DATABASE_URL=f"sqlite:///{tmp_path.as_posix()}/{env_name}.db", SECRET_KEY="s" * 40, **env)
+    e.update(ENV=env_name, DATABASE_URL=f"sqlite:///{tmp_path.as_posix()}/{env_name}.db", SECRET_KEY="s" * 40,
+             EMAIL_BACKEND="disabled" if env_name == "production" else "outbox", **env)  # production needs one
     r = subprocess.run([sys.executable, "-c", SIGNUP_CALL], cwd=ROOT, env=e, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr[-1500:]
     return r.stdout.strip().splitlines()[-1]

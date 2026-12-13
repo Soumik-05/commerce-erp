@@ -57,6 +57,7 @@ jobs:
       POSTGRES_PASSWORD: ci-postgres-password-1234
       APP_DB_PASSWORD: ci-app-password-5678
       SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key
+      EMAIL_BACKEND: disabled   # required in production; no mail server in CI
     steps:
       - uses: actions/checkout@v7
       - name: Build and start the real stack (db -> migrate -> roles -> api)

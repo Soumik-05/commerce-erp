@@ -1,5 +1,5 @@
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 DEFAULT_SECRET = "change-me-in-production"
 
@@ -21,6 +21,16 @@ class Settings:
     cors_origins: tuple = tuple(o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip())
     max_body_bytes: int = int(os.getenv("MAX_BODY_BYTES", str(1024 * 1024)))  # request body; /imports/* has its own
     max_lines: int = 200
+    # Email (app/core/mail.py): smtp | outbox | disabled. Required in production; outbox elsewhere when unset. An
+    # empty value counts as unset, so compose can pass these through with empty defaults. Keep them in .env.
+    email_backend: str = (os.getenv("EMAIL_BACKEND") or "").strip().lower()
+    public_url: str = (os.getenv("PUBLIC_URL") or "").strip()   # where the UI is, for links in emails
+    smtp_host: str = os.getenv("SMTP_HOST") or ""
+    smtp_port: int = int(os.getenv("SMTP_PORT") or "0")         # 0: 587 for starttls, 465 for ssl
+    smtp_username: str = os.getenv("SMTP_USERNAME") or ""
+    smtp_password: str = field(default=os.getenv("SMTP_PASSWORD") or "", repr=False)
+    smtp_from: str = os.getenv("SMTP_FROM") or ""               # e.g. ERP <no-reply@example.com>
+    smtp_tls: str = (os.getenv("SMTP_TLS") or "starttls").strip().lower()   # starttls | ssl
 
     @property
     def is_production(self) -> bool:
