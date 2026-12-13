@@ -24,9 +24,10 @@ def test_token_without_required_claims_is_401_not_500(client, world):
 
 # ---- finding 8: guessable secret
 def test_forged_token_with_old_default_secret_is_rejected(client, world):
-    import jwt
-    forged = jwt.encode({"sub": "1", "tid": 1, "role": "admin", "exp": int(time.time()) + 600},
-                        "change-me-in-production", algorithm="HS256")
+    # The attacker's key is the old 23-byte default: PyJWT warns that it is too short, which is the point here.
+    with pytest.warns(jwt.warnings.InsecureKeyLengthWarning):
+        forged = jwt.encode({"sub": "1", "tid": 1, "role": "admin", "exp": int(time.time()) + 600},
+                            "change-me-in-production", algorithm="HS256")
     assert client.get("/reports/audit", headers={"Authorization": f"Bearer {forged}"}).status_code == 401
 
 
