@@ -13,11 +13,12 @@ from sqlalchemy.orm import Session
 from app.core import mail
 from app.core.audit import audit
 from app.core.context import Ctx
+from app.core.config import settings
 from app.core.db import SessionLocal, utcnow
 from app.core.security import hash_password
 from app.modules.finance import service as finance
 
-from .models import PasswordResetToken, Tenant, User
+from .models import LoginSession, PasswordResetToken, Tenant, User
 
 log = logging.getLogger("erp.identity")
 RESET_MINUTES = 30
@@ -95,6 +96,7 @@ def create_user(db: Session, ctx: Ctx, email: str, role: str, password: str) -> 
 
 def deactivate_user(db: Session, ctx: Ctx, user: User) -> None:
     user.active = False  # takes effect immediately: the token's user is re-checked on every request
+    end_sessions(db, user.tenant_id, user.id, "deactivated")
     audit(db, ctx, "user", user.id, "deactivate")
 
 
@@ -170,5 +172,40 @@ def reset_password(db: Session, token: str, password: str, ip: str) -> User | No
                .where(PasswordResetToken.tenant_id == user.tenant_id, PasswordResetToken.user_id == user.id,
                       PasswordResetToken.used_at.is_(None))
                .values(used_at=now))
+    end_sessions(db, user.tenant_id, user.id, "password_reset")
     audit(db, Ctx(user.id, user.tenant_id, user.role), "user", user.id, "password_reset", {"ip": ip})
     return user
+
+
+# ---- login sessions: one per login; every access token names one (sid) and works only while it is active
+def start_session(db: Session, user: User) -> LoginSession:
+    """A new session for a successful login, ending SESSION_MAX_DAYS after it. The caller commits."""
+    now = utcnow()
+    session = LoginSession(tenant_id=user.tenant_id, user_id=user.id, created_at=now,
+                           expires_at=now + timedelta(days=settings.session_max_days))
+    db.add(session)
+    db.flush()
+    return session
+
+
+def _live(session: LoginSession | None, user: User, now: datetime) -> bool:
+    return (session is not None and session.tenant_id == user.tenant_id and session.user_id == user.id
+            and session.revoked_at is None and _utc(session.expires_at) > now)
+
+
+def session_active(db: Session, user: User, session_id: int) -> bool:
+    """Whether the session an access token names is the user's own and neither ended nor expired."""
+    return _live(db.get(LoginSession, session_id), user, utcnow())
+
+
+def end_sessions(db: Session, tenant_id: int, user_id: int, reason: str) -> None:
+    """Ends every active session of a user, and so every access and refresh token of theirs. The caller commits."""
+    db.execute(update(LoginSession)
+               .where(LoginSession.tenant_id == tenant_id, LoginSession.user_id == user_id,
+                      LoginSession.revoked_at.is_(None))
+               .values(revoked_at=utcnow(), revoked_reason=reason))
+
+
+def logout_everywhere(db: Session, ctx: Ctx) -> None:
+    end_sessions(db, ctx.tenant_id, ctx.user_id, "logout_all")
+    audit(db, ctx, "user", ctx.user_id, "logout_all")

@@ -9,7 +9,8 @@ class Settings:
     env: str = os.getenv("ENV", "production")  # safe default; set ENV=dev locally
     database_url: str = os.getenv("DATABASE_URL", "sqlite:///./erp.db")
     secret_key: str = os.getenv("SECRET_KEY", DEFAULT_SECRET)
-    token_minutes: int = int(os.getenv("TOKEN_MINUTES", "60"))
+    token_minutes: int = int(os.getenv("TOKEN_MINUTES", "60"))      # access tokens
+    session_max_days: int = int(os.getenv("SESSION_MAX_DAYS", "7"))  # a login lasts at most this long
     algorithm: str = "HS256"
     allow_signup: bool = os.getenv("ALLOW_SIGNUP", "false").lower() == "true"  # off unless set, in every ENV
     # login failures per 15 min: one email from one IP (the lockout), one IP for any email, and one email from
@@ -45,3 +46,7 @@ settings = Settings()
 # Fails in EVERY environment: a guessable key lets anyone forge admin tokens.
 if settings.secret_key == DEFAULT_SECRET or len(settings.secret_key) < 32:
     raise RuntimeError("SECRET_KEY must be set and at least 32 characters (try: openssl rand -hex 32)")
+# a lifetime below 1 would end every session as it starts: refuse instead of running broken
+for _name, _value in (("TOKEN_MINUTES", settings.token_minutes), ("SESSION_MAX_DAYS", settings.session_max_days)):
+    if _value < 1:
+        raise RuntimeError(f"{_name} must be at least 1, not {_value}")

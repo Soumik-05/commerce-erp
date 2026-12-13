@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
@@ -61,7 +61,18 @@ def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Ses
             limiter.record(key, LOGIN_WINDOW)
         raise HTTPException(401, "Incorrect email or password")
     limiter.clear(pair_key)  # not the per-email count: the owner logging in must not reset a guesser's ceiling
-    return {"access_token": create_token(user.id, user.tenant_id, user.role), "token_type": "bearer"}
+    session = service.start_session(db, user)
+    db.commit()
+    return {"access_token": create_token(user.id, user.tenant_id, user.role, session.id), "token_type": "bearer",
+            "expires_in": settings.token_minutes * 60}
+
+
+@router.post("/auth/logout-all", status_code=204)
+def logout_all(ctx: Ctx = Depends(current), db: Session = Depends(get_db)):
+    """Ends every session of the caller, on every device: their access and refresh tokens stop working at once."""
+    service.logout_everywhere(db, ctx)
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.post("/auth/password-reset/request", status_code=202)

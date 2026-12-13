@@ -40,6 +40,10 @@ Sales order (draft -> confirmed -> shipped -> invoiced -> paid): `Dr COGS / Cr I
   (`RATE_RESET_IP`, also the cap on failed confirms from one IP). A reset ends every session that began before it
   (tokens carry their issue time; `users.password_changed_at`), lifts the login lockout from that IP, and is in the
   audit log with the request. With `EMAIL_BACKEND=disabled` the request answers 503.
+- Sessions: each login starts one (`login_sessions`), at most `SESSION_MAX_DAYS` long (7). Every access token names
+  its session and works only while it is active, checked on every request, so ending a session takes effect at once.
+  `POST /auth/logout-all` ends all of the caller's sessions; deactivating a user or resetting a password ends theirs.
+  The role always comes from the user row, never from the token.
 
 ## Database (PostgreSQL 16 in production; SQLite only for fast tests/dev)
 Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and a concurrent-approval race):

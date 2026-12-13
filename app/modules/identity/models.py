@@ -41,3 +41,19 @@ class PasswordResetToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LoginSession(Base):
+    """One login (a refresh-token family). Every access token names its session (sid) and works only while the
+    session does: until expires_at, a fixed time after login, or until revoked (logout, logout_all, reuse,
+    password_reset, deactivated)."""
+    __tablename__ = "login_sessions"
+    __table_args__ = (tfk("login_sessions", "user_id", "users"), tenant_unique("login_sessions"),
+                      Index("ix_login_sessions_user", "tenant_id", "user_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    user_id: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_reason: Mapped[str | None] = mapped_column(String(20))

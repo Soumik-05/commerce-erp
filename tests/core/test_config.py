@@ -14,6 +14,15 @@ def test_app_refuses_weak_secret(env):
     assert r.returncode != 0 and "SECRET_KEY" in r.stderr
 
 
+# ---- 0.2.2: a lifetime below 1 would end every session as it starts
+@pytest.mark.parametrize("name", ["TOKEN_MINUTES", "SESSION_MAX_DAYS"])
+@pytest.mark.parametrize("value", ["0", "-5"])
+def test_app_refuses_lifetimes_below_one(name, value):
+    r = run_py("import app.core.config", SECRET_KEY="k" * 32, **{name: value})
+    assert r.returncode != 0 and f"{name} must be at least 1, not {value}" in r.stderr
+    assert run_py("import app.core.config", SECRET_KEY="k" * 32, **{name: "1"}).returncode == 0
+
+
 # ---- 0.2.1: secrets live in .env files, which never reach an image
 def docker_excludes(path: str, patterns: list[str]) -> bool:
     """Whether Docker leaves path (relative to the build context, with /) out of the context: the last pattern that
