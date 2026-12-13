@@ -248,6 +248,9 @@ def refresh_session(db: Session, token: str, ip: str) -> Grant | None:
     user, now = db.get(User, session.user_id), utcnow()
     if not (user and user.active and _live(session, user, now)):
         return None
+    if mfa_required(user.role) and not session.mfa:  # opened without a code (before 0.2.3, or a role changed since)
+        session.revoked_at, session.revoked_reason = now, "mfa_required"
+        return None
     following = _successor(token)
     if row.used_at is None:
         if _utc(row.expires_at) <= now:
@@ -285,9 +288,14 @@ def _live(session: LoginSession | None, user: User, now: datetime) -> bool:
             and session.revoked_at is None and _utc(session.expires_at) > now)
 
 
-def session_active(db: Session, user: User, session_id: int) -> bool:
-    """Whether the session an access token names is the user's own and neither ended nor expired."""
-    return _live(db.get(LoginSession, session_id), user, utcnow())
+def session_problem(db: Session, user: User, session_id: int) -> str | None:
+    """Why the session an access token names does not work, or None when it does: "ended" when it is not the user's
+    own, ended or expired; "mfa" when the user's role requires two-factor and the session was opened without a code
+    (before two-factor was required, or the role changed since)."""
+    session = db.get(LoginSession, session_id)
+    if not _live(session, user, utcnow()):
+        return "ended"
+    return "mfa" if mfa_required(user.role) and not session.mfa else None
 
 
 def end_sessions(db: Session, tenant_id: int, user_id: int, reason: str) -> None:
@@ -324,7 +332,7 @@ def purge_sessions(db: Session, days: int) -> tuple[int, int]:
 # ---- two-factor authentication (roadmap 0.2.3): an authenticator app (TOTP) and 10 backup codes. Every change locks
 # the user row first, then the factor (the order everywhere: user, factor, session, token), so one user's codes are
 # checked one at a time: a code or a backup code cannot be used twice at once.
-MFA_REQUIRED_ROLES: frozenset[str] = frozenset()
+MFA_REQUIRED_ROLES = frozenset({"admin", "approver"})   # they enrol at their next login; they cannot turn it off
 SETUP_MINUTES = 15       # a setup not confirmed by then must start again
 BACKUP_CODES = 10
 MFA_UNAVAILABLE = "Two-factor authentication is not available; ask an administrator"
@@ -378,8 +386,11 @@ def mfa_status(db: Session, user: User) -> dict:
 
 
 def login_step(db: Session, user: User) -> str | None:
-    """What a login with the right password still needs: "code" when the user has two-factor on, else nothing."""
-    return "code" if mfa_enabled(db, user) else None
+    """What a login with the right password still needs: "code" when the user has two-factor on, "enrol" when their
+    role requires it and they have not set it up (they get no session before), else nothing."""
+    if mfa_enabled(db, user):
+        return "code"
+    return "enrol" if mfa_required(user.role) else None
 
 
 def begin_mfa_setup(db: Session, user: User) -> tuple[str, str]:
@@ -420,11 +431,33 @@ def confirm_mfa_setup(db: Session, user: User, code: str) -> list[str] | None:
     if step is None:
         return None
     factor.confirmed_at, factor.last_step = now, step
+    return _turned_on(db, user, factor)
+
+
+def _turned_on(db: Session, user: User, factor: MfaFactor) -> list[str]:
+    """The new factor's backup codes (returned to show once, stored as hashes) and the audit entry."""
     codes = mfa.new_backup_codes(BACKUP_CODES)
     db.add_all(MfaBackupCode(tenant_id=factor.tenant_id, factor_id=factor.id, code_hash=mfa.backup_code_hash(c))
                for c in codes)
     audit(db, Ctx(user.id, user.tenant_id, user.role), "user", user.id, "mfa_enabled")
     return codes
+
+
+def given_totp_secret(text: str) -> str | None:
+    """A TOTP secret someone holds (base32, at least 20 bytes), as enrol_with_secret takes it; None if it is not one."""
+    return mfa.given_secret(text)
+
+
+def enrol_with_secret(db: Session, user: User, secret: str) -> list[str]:
+    """Two-factor on at once with a secret the caller already holds (app.bootstrap, from the environment: the smoke
+    test's admin); returns the backup codes. The caller commits."""
+    db.flush()   # a user created in this transaction gets its id
+    now = utcnow()
+    factor = MfaFactor(tenant_id=user.tenant_id, user_id=user.id, created_at=now, confirmed_at=now,
+                       secret=mfa.keyring.encrypt(secret, user.tenant_id, user.id))
+    db.add(factor)
+    db.flush()
+    return _turned_on(db, user, factor)
 
 
 def check_mfa_code(db: Session, user: User, code: str, ip: str) -> bool:
@@ -462,6 +495,20 @@ def disable_mfa(db: Session, user: User, code: str, ip: str) -> bool:
         return False
     _revoke(_live_factor(db, user, lock=True), "disabled", utcnow())
     audit(db, Ctx(user.id, user.tenant_id, user.role), "user", user.id, "mfa_disabled")
+    return True
+
+
+def reset_mfa(db: Session, ctx: Ctx, user: User, detail: dict | None = None) -> bool:
+    """Revokes the user's factor (on or pending) and ends every session of theirs; audited. They set two-factor up
+    again, at their next login if their role requires it. False, with nothing changed, when they have none. The
+    caller commits."""
+    _lock_user(db, user)
+    factor = _live_factor(db, user, lock=True)
+    if factor is None:
+        return False
+    _revoke(factor, "reset", utcnow())
+    end_sessions(db, user.tenant_id, user.id, "mfa_reset")
+    audit(db, ctx, "user", user.id, "mfa_reset", detail)
     return True
 
 

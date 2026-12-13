@@ -123,6 +123,7 @@ def test_every_route_except_login_signup_and_health_refuses_a_missing_token_befo
     assert public == {("get", "/health"), ("post", "/auth/login"), ("post", "/auth/register-tenant"),
                       ("post", "/auth/password-reset/request"), ("post", "/auth/password-reset/confirm"),  # 0.2.1
                       ("post", "/auth/refresh"), ("post", "/auth/logout"),  # 0.2.2: the refresh cookie, not a token
-                      ("post", "/auth/login/code")}  # 0.2.3: the login's second step, with its own mfa_token
+                      ("post", "/auth/login/code"), ("post", "/auth/login/enrol"),  # 0.2.3: the login's second
+                      ("post", "/auth/login/enrol/confirm")}                         # step, with its mfa_token
     r = client.post("/auth/register-tenant", content=b"{not json", headers=JSON)   # public: still validated
     assert r.status_code == 422

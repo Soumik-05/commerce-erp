@@ -232,14 +232,26 @@ def signup(client, company="Acme Mfg", email="admin@acme.com"):
 
 
 def login(client, email, password="supersecret1"):
-    """Signs in, answering the code step with a fresh code when the user has two-factor authentication on."""
+    return {"Authorization": f"Bearer {login_response(client, email, password).json()['access_token']}"}
+
+
+def login_response(client, email, password="supersecret1"):
+    """Signs in as a person would; returns the answer that starts the session (access token, refresh cookie). With
+    two-factor on, the code step gets a fresh code; an admin or approver without it enrols first (the new secret is
+    kept for their later logins, and the backup codes are in this answer)."""
     r = client.post("/auth/login", data={"username": email, "password": password})
     assert r.status_code == 200, r.text
-    if "mfa" in r.json():
-        r = client.post("/auth/login/code", json={"mfa_token": r.json()["mfa_token"],
-                                                  "code": fresh_code(client.mfa_secrets[email])})
-        assert r.status_code == 200, r.text
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+    step, ticket = r.json().get("mfa"), r.json().get("mfa_token")
+    if step == "code":
+        r = client.post("/auth/login/code", json={"mfa_token": ticket, "code": fresh_code(client.mfa_secrets[email])})
+    elif step == "enrol":
+        setup = client.post("/auth/login/enrol", json={"mfa_token": ticket})
+        assert setup.status_code == 200, setup.text
+        client.mfa_secrets[email] = setup.json()["secret"]
+        r = client.post("/auth/login/enrol/confirm", json={"mfa_token": ticket,
+                                                           "code": fresh_code(client.mfa_secrets[email])})
+    assert r.status_code == 200, r.text
+    return r
 
 
 # ---- two-factor codes (roadmap 0.2.3). next_step() moves the app's TOTP clock (mfa.clock) one 30-second step on, so

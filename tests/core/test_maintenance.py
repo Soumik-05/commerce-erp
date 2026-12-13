@@ -7,6 +7,7 @@ import jwt
 import pytest
 import sqlalchemy as sa
 
+from app.core.audit import AuditLog
 from app.core.config import settings
 from app.core.db import SessionLocal
 from app.core.idempotency import IdempotencyKey
@@ -15,7 +16,7 @@ from app.modules.identity import mfa
 from app.modules.identity import service as identity
 from app.modules.identity.models import LoginSession, MfaFactor, RefreshToken
 
-from tests.conftest import APP_DB_URL, ROOT, enable_mfa, login, user
+from tests.conftest import APP_DB_URL, ROOT, enable_mfa, login, login_response, user
 
 
 def test_purge_removes_only_old_idempotency_keys(client):
@@ -33,7 +34,7 @@ def test_purge_removes_only_old_idempotency_keys(client):
 
 def sign_in(client):
     """A new session of the admin: (Authorization headers, session id), with one refresh rotation (two tokens)."""
-    r = client.post("/auth/login", data={"username": "admin@acme.com", "password": "supersecret1"})
+    r = login_response(client, "admin@acme.com")
     client.cookies.clear()
     cookie = r.headers["set-cookie"].split(";")[0]
     assert client.post("/auth/refresh", headers={"X-Requested-With": "x", "Cookie": cookie}).status_code == 200
@@ -148,16 +149,16 @@ def test_rotate_mfa_key_re_encrypts_every_secret_under_the_new_key(client, world
     pending = user(client, world, "q@acme.com", "sales")
     assert client.post("/auth/mfa/setup", headers=pending).status_code == 200     # pending secrets are kept too
     old_id, new_id = mfa.Keyring(old).current_id, mfa.Keyring(new).current_id
-    assert secrets_by_key() == [old_id, old_id]
+    assert secrets_by_key() == [old_id] * 3                  # with the admin's (required for admins)
     monkeypatch.setattr(mfa, "keyring", mfa.Keyring(new))
     r = client.post("/auth/login", data={"username": "p@acme.com", "password": "supersecret1"})
     assert client.post("/auth/login/code", json={"mfa_token": r.json()["mfa_token"], "code": "123456"}).status_code == 503
     r = maintenance("rotate-mfa-key", MFA_ENCRYPTION_KEY=new, MFA_ENCRYPTION_KEYS_OLD=old)
-    assert r.returncode == 0 and r.stdout.strip() == "re-encrypted 2 secrets; 0 were under the current key", r.stdout + r.stderr
-    assert secrets_by_key() == [new_id, new_id]
+    assert r.returncode == 0 and r.stdout.strip() == "re-encrypted 3 secrets; 0 were under the current key", r.stdout + r.stderr
+    assert secrets_by_key() == [new_id] * 3
     assert login(client, "p@acme.com")                  # the API with the new key only: codes work
     r = maintenance("rotate-mfa-key", MFA_ENCRYPTION_KEY=new, MFA_ENCRYPTION_KEYS_OLD=old)
-    assert r.returncode == 0 and r.stdout.strip() == "re-encrypted 0 secrets; 2 were under the current key"
+    assert r.returncode == 0 and r.stdout.strip() == "re-encrypted 0 secrets; 3 were under the current key"
 
 
 def test_rotate_mfa_key_names_the_users_whose_secret_no_key_opens(client, world):
@@ -165,6 +166,36 @@ def test_rotate_mfa_key_names_the_users_whose_secret_no_key_opens(client, world)
     lost = mfa.Keyring(settings.mfa_encryption_key).current_id
     r = maintenance("rotate-mfa-key", MFA_ENCRYPTION_KEY="d4" * 32)  # the old key is not given
     assert r.returncode == 1 and r.stdout.strip() == "re-encrypted 0 secrets; 0 were under the current key"
-    assert ("cannot decrypt the two-factor secret of p@acme.com: its key is in neither MFA_ENCRYPTION_KEY nor "
-            "MFA_ENCRYPTION_KEYS_OLD") in r.stderr, r.stderr
-    assert secrets_by_key() == [lost]                   # left as it was
+    for email in ("admin@acme.com", "p@acme.com"):
+        assert (f"cannot decrypt the two-factor secret of {email}: its key is in neither MFA_ENCRYPTION_KEY nor "
+                "MFA_ENCRYPTION_KEYS_OLD") in r.stderr, r.stderr
+    assert secrets_by_key() == [lost, lost]             # left as they were
+
+
+# ---- reset-mfa: a locked-out user (lost phone and backup codes, or a lost MFA_ENCRYPTION_KEY), even the only admin
+def test_reset_mfa_command_lets_a_locked_out_admin_enrol_again(client, world):
+    r = maintenance("reset-mfa", "ADMIN@acme.com")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.strip() == "two-factor authentication reset for admin@acme.com; they set it up again at their next sign-in"
+    assert client.get("/me", headers=world["h"]).json() == {"detail": "Session ended; sign in again"}
+    with SessionLocal() as db:
+        entry = db.scalars(sa.select(AuditLog).where(AuditLog.action == "mfa_reset")).one()
+        assert entry.detail == {"by": "app.maintenance"}
+    r = client.post("/auth/login", data={"username": "admin@acme.com", "password": "supersecret1"})
+    assert r.json()["mfa"] == "enrol"
+    r = maintenance("reset-mfa", "admin@acme.com")
+    assert r.returncode == 1 and "admin@acme.com has no two-factor authentication to reset" in r.stderr
+    r = maintenance("reset-mfa", "ghost@nowhere.com")
+    assert r.returncode == 1 and "no user ghost@nowhere.com" in r.stderr
+    for bad in ([], ["a@b.c", "d@e.f"]):
+        r = maintenance("reset-mfa", *bad)
+        assert r.returncode != 0 and "reset-mfa <email>" in r.stderr
+
+
+def test_reset_mfa_command_for_a_role_that_does_not_require_it(client, world):
+    enable_mfa(client, user(client, world, "p@acme.com", "purchaser"))
+    r = maintenance("reset-mfa", "p@acme.com")
+    assert r.returncode == 0 and r.stdout.strip() == ("two-factor authentication reset for p@acme.com; it stays off "
+                                                      "until they turn it on again")
+    assert "access_token" in client.post("/auth/login", data={"username": "p@acme.com",
+                                                              "password": "supersecret1"}).json()

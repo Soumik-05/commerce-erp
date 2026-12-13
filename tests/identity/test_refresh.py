@@ -15,7 +15,7 @@ from app.core.db import SessionLocal, utcnow
 from app.modules.identity import service as identity
 from app.modules.identity.models import LoginSession, RefreshToken
 
-from tests.conftest import ON_PG, reset_token, user
+from tests.conftest import ON_PG, login_response, reset_token, user
 
 COOKIE = "erp_refresh"
 XHR = {"X-Requested-With": "XMLHttpRequest"}
@@ -31,9 +31,8 @@ def set_cookie(r):
 
 
 def sign_in(client, email="admin@acme.com", password="supersecret1"):
-    """Logs in; returns (Authorization headers, refresh token)."""
-    r = client.post("/auth/login", data={"username": email, "password": password})
-    assert r.status_code == 200, r.text
+    """Logs in (with a code: the admin has two-factor on); returns (Authorization headers, refresh token)."""
+    r = login_response(client, email, password)
     return {"Authorization": f"Bearer {r.json()['access_token']}"}, set_cookie(r).value
 
 
@@ -79,7 +78,7 @@ def clock(monkeypatch):
 
 
 def test_login_sets_an_httponly_cookie_and_the_body_never_holds_the_refresh_token(client, world):
-    r = client.post("/auth/login", data={"username": "admin@acme.com", "password": "supersecret1"})
+    r = login_response(client, "admin@acme.com")   # the code step's answer starts the session
     c = set_cookie(r)
     assert c["httponly"] and c["samesite"].lower() == "strict" and c["path"] == "/auth" and not c["secure"]  # dev
     assert int(c["max-age"]) == 12 * 3600 and len(c.value) >= 43

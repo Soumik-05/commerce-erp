@@ -43,8 +43,11 @@ def current(token: str = Depends(oauth2), db: Session = Depends(get_db)) -> Ctx:
         raise HTTPException(401, "User not found or inactive")
     if identity.token_revoked(user, issued_at):
         raise HTTPException(401, "Session ended by a password change; sign in again")
-    if not identity.session_active(db, user, sid):  # logout, reuse, reset, deactivation: ends its tokens at once
+    problem = identity.session_problem(db, user, sid)
+    if problem == "ended":  # logout, reuse, reset, deactivation: ends its tokens at once
         raise HTTPException(401, "Session ended; sign in again")
+    if problem == "mfa":  # an admin or approver whose session was opened without a code
+        raise HTTPException(401, "Two-factor authentication required; sign in again")
     return Ctx(user.id, user.tenant_id, user.role, sid)  # role from DB, not the token
 
 

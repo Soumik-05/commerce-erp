@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -96,7 +97,7 @@ def _mask(obj, key=""):
         return {k: _mask(v, k) for k, v in obj.items()}
     if isinstance(obj, list):
         return [_mask(v, key) for v in obj]
-    if key == "access_token":
+    if key in ("access_token", "mfa_token", "secret", "otpauth_uri", "backup_codes"):   # random every run
         return "<token>"
     if (key == "at" or key.endswith("_at")) and obj is not None:
         return "<time>"
@@ -134,8 +135,24 @@ def transcript(sql_log: list | None = None) -> str:
     def j(r):
         return r.json()
 
+    from app.modules.identity import mfa
+    secrets, ahead = {}, [0.0]
+    mfa.clock = lambda: time.time() + ahead[0]   # each code from a step not used yet, as a later login's would be
+
+    def code(email):
+        ahead[0] += mfa.STEP
+        return mfa.totp(secrets[email], mfa.clock())
+
     def token(email, pw="supersecret1"):
+        """Signs in; an admin or approver enrols at the first login (0.2.3), then answers a code."""
         r = call(f"login {email}", "POST", "/auth/login", data={"username": email, "password": pw})
+        step, ticket = r.json().get("mfa"), r.json().get("mfa_token")
+        if step == "enrol":
+            secrets[email] = call(f"enrol {email}", "POST", "/auth/login/enrol", json={"mfa_token": ticket}).json()["secret"]
+            r = call(f"enrol confirm {email}", "POST", "/auth/login/enrol/confirm",
+                     json={"mfa_token": ticket, "code": code(email)})
+        elif step == "code":
+            r = call(f"code {email}", "POST", "/auth/login/code", json={"mfa_token": ticket, "code": code(email)})
         return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
     call("health", "GET", "/health")

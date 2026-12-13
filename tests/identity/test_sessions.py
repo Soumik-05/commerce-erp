@@ -10,7 +10,7 @@ from app.core.db import SessionLocal, utcnow
 from app.modules.identity import service as identity
 from app.modules.identity.models import LoginSession
 
-from tests.conftest import login, reset_token, user
+from tests.conftest import login, login_response, reset_token, user
 
 ENDED = {"detail": "Session ended; sign in again"}
 
@@ -35,7 +35,7 @@ def me(client, h):
 
 def test_each_login_starts_a_session_that_its_access_token_names(client, world):
     w = world
-    r = client.post("/auth/login", data={"username": "admin@acme.com", "password": "supersecret1"})
+    r = login_response(client, "admin@acme.com")   # the code step's answer starts the session
     body = r.json()
     assert set(body) == {"access_token", "token_type", "expires_in"} and body["token_type"] == "bearer"
     c = claims({"Authorization": f"Bearer {body['access_token']}"})

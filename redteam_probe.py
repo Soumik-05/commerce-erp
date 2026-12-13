@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.context import Ctx
 from app.modules.sales import service as sales
 from app.core.ratelimit import limiter
+from app.modules.identity import mfa
 
 Base.metadata.create_all(engine)
 c = TestClient(app, raise_server_exceptions=False)
@@ -23,8 +24,24 @@ def rec(name, hit, note): res.append((name, hit, note)); print(("VULN  " if hit 
 def signup(co, email):
     assert c.post("/auth/register-tenant", json={"company": co, "email": email, "password": PW}).status_code == 201
     return login(email)
+# Two-factor (0.2.3): admins and approvers enrol at their first login, then answer a code. Each code is from a step
+# no login has used yet (the app's TOTP clock moves 30 s on per code, as a later login would be); replays are refused.
+SECRETS, BACKUP, _ahead = {}, {}, [0.0]
+mfa.clock = lambda: time.time() + _ahead[0]
+def code(email, fresh=True):
+    _ahead[0] += mfa.STEP if fresh else 0
+    return mfa.totp(SECRETS[email], mfa.clock())
 def login(email, pw=PW):
-    r = c.post("/auth/login", data={"username": email, "password": pw}); return {"Authorization": "Bearer " + r.json()["access_token"]}
+    r = c.post("/auth/login", data={"username": email, "password": pw}).json()
+    if r.get("mfa") == "enrol":
+        SECRETS[email] = c.post("/auth/login/enrol", json={"mfa_token": r["mfa_token"]}).json()["secret"]
+        r = c.post("/auth/login/enrol/confirm", json={"mfa_token": r["mfa_token"], "code": code(email)}).json()
+        BACKUP[email] = r["backup_codes"]
+    elif r.get("mfa") == "code":
+        r = c.post("/auth/login/code", json={"mfa_token": r["mfa_token"], "code": code(email)}).json()
+    return {"Authorization": "Bearer " + r["access_token"]}
+def ticket(email, pw=PW): return c.post("/auth/login", data={"username": email, "password": pw}).json()["mfa_token"]
+def code_step(t, value): return c.post("/auth/login/code", json={"mfa_token": t, "code": value}).status_code
 def mk(h, path, body): return c.post(path, json=body, headers=h).json()["id"]
 def tenant(h, tag):
     return dict(h=h, steel=mk(h, "/items", {"sku": "STEEL", "name": "s", "kind": "raw"}),
@@ -145,4 +162,28 @@ rec("15 sales user can create a zero-price order (no price control)", r.status_c
 # 16 unlimited tenant signup, no verification
 n = sum(c.post("/auth/register-tenant", json={"company": f"Spam{i}", "email": f"s{i}@spam.com", "password": PW}).status_code == 201 for i in range(15))
 rec("16 unlimited unverified tenant signup", n == 15, f"{n}/15 created")
+
+# 17-22 two-factor (0.2.3): every admin and approver has it
+limiter.reset()
+t = ticket("a@a.com")
+r = c.get("/reports/audit", headers={"Authorization": "Bearer " + t})
+rec("17 the password step's mfa_token works as an access token", r.status_code == 200, f"status={r.status_code}")
+st = code_step(hA["Authorization"].split()[1], code("a@a.com"))
+rec("18 an access token accepted as an mfa_token (skips the password)", st == 200, f"status={st}")
+limiter.reset()
+t, right = ticket("a@a.com"), code("a@a.com")
+guesses = [code_step(t, f"{(int(right) + i) % 10**6:06d}") for i in range(1, 11)]
+rec("19 no rate limit on two-factor codes", 429 not in guesses, f"10 wrong codes -> {sorted(set(guesses))}")
+limiter.reset()
+used = code("a@a.com")
+first, again = code_step(ticket("a@a.com"), used), code_step(ticket("a@a.com"), used)
+backup = BACKUP["a@a.com"][0]
+b1, b2 = code_step(ticket("a@a.com"), backup), code_step(ticket("a@a.com"), backup)
+rec("20 a two-factor code or backup code works twice", again == 200 or b2 == 200,
+    f"code: {first} then {again}; backup code: {b1} then {b2}")
+r = c.post("/auth/mfa/disable", headers=hA, json={"code": code("a@a.com")})
+rec("21 an admin turns two-factor off", r.status_code == 204, f"status={r.status_code}")
+p2_id = c.get("/me", headers=p2).json()["id"]
+r = c.post(f"/users/{p2_id}/mfa/reset", headers=hB)
+rec("22 an admin resets another company's user's two-factor", r.status_code == 200, f"status={r.status_code}")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

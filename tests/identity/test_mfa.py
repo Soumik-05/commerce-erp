@@ -18,7 +18,7 @@ from app.main import app
 from app.modules.identity import mfa
 from app.modules.identity import router as auth
 from app.modules.identity import service as identity
-from app.modules.identity.models import LoginSession, MfaBackupCode, MfaFactor
+from app.modules.identity.models import LoginSession, MfaBackupCode, MfaFactor, User
 
 from tests.conftest import enable_mfa, fresh_code, next_step, reset_token, user
 
@@ -47,9 +47,17 @@ def bearer(r):
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
-def audits(action):
+def audits(action, email="p@acme.com"):
     with SessionLocal() as db:
-        return db.scalars(sa.select(AuditLog).where(AuditLog.action == action).order_by(AuditLog.id)).all()
+        uid = db.scalar(sa.select(User.id).where(User.email == email))
+        return db.scalars(sa.select(AuditLog).where(AuditLog.action == action, AuditLog.entity_id == uid)
+                          .order_by(AuditLog.id)).all()
+
+
+def factors(db, email="p@acme.com"):
+    """The factors of the purchaser (the admin has one too: two-factor is required for admins)."""
+    uid = db.scalar(sa.select(User.id).where(User.email == email))
+    return db.scalars(sa.select(MfaFactor).where(MfaFactor.user_id == uid).order_by(MfaFactor.id)).all()
 
 
 @pytest.fixture
@@ -110,7 +118,7 @@ def test_turning_it_on_takes_a_code_from_the_app_and_gives_ten_backup_codes_once
     assert len(set(codes)) == 10 and all(BACKUP.fullmatch(c) for c in codes)
     assert client.get("/auth/mfa", headers=h).json() == {"enabled": True, "required": False, "backup_codes_left": 10}
     with SessionLocal() as db:                                         # an encrypted secret and hashes, nothing else
-        f = db.scalars(sa.select(MfaFactor)).one()
+        f = factors(db)[0]
         assert f.secret.startswith(f"v1:{mfa.keyring.current_id}:") and secret not in f.secret
         assert mfa.keyring.decrypt(f.secret, f.tenant_id, f.user_id) == secret and f.confirmed_at is not None
         hashes = set(db.scalars(sa.select(MfaBackupCode.code_hash).where(MfaBackupCode.factor_id == f.id)))
@@ -129,7 +137,7 @@ def test_a_new_setup_replaces_a_pending_one_and_a_setup_expires(client, purchase
     assert first != second
     assert client.post("/auth/mfa/confirm", headers=h, json={"code": fresh_code(first)}).json() == WRONG
     with SessionLocal() as db:
-        rows = db.scalars(sa.select(MfaFactor).order_by(MfaFactor.id)).all()
+        rows = factors(db)
         assert [(r.revoked_reason, r.secret is None) for r in rows] == [("replaced", True), (None, False)]
     monkeypatch.setattr(identity, "utcnow", lambda: utcnow() + timedelta(minutes=16))
     r = client.post("/auth/mfa/confirm", headers=h, json={"code": fresh_code(second)})
@@ -203,7 +211,7 @@ def test_an_mfa_token_is_not_an_access_token_nor_the_other_way_round(client, pur
     assert client.get("/me", headers={"Authorization": f"Bearer {ticket}"}).status_code == 401
     access = purchaser["Authorization"].split()[1]
     with SessionLocal() as db:
-        f = db.scalars(sa.select(MfaFactor)).one()
+        f = factors(db)[0]
         uid, tid = f.user_id, f.tenant_id
     old = create_mfa_ticket(uid, tid, "code", issued_at=utcnow() - timedelta(minutes=11))
     for token in (access, "garbage", old, create_mfa_ticket(uid, tid, "enrol")):     # expired; another purpose
@@ -222,7 +230,7 @@ def test_a_password_reset_or_a_deactivation_spends_open_mfa_tokens(client, world
     assert r.json()["mfa"] == "code"                                    # a reset keeps two-factor on
     ticket = r.json()["mfa_token"]
     with SessionLocal() as db:
-        uid = db.scalars(sa.select(MfaFactor.user_id)).one()
+        uid = factors(db)[0].user_id
     assert client.post(f"/users/{uid}/deactivate", headers=world["h"]).status_code == 200
     assert code_step(client, ticket, fresh_code(secret)).json() == EXPIRED
 
@@ -266,7 +274,7 @@ def test_turning_it_off_takes_a_fresh_code(client, purchaser):
     assert client.get("/auth/mfa", headers=h).json() == {"enabled": False, "required": False, "backup_codes_left": 0}
     assert "access_token" in password_step(client)                      # a password is enough again
     with SessionLocal() as db:
-        f = db.scalars(sa.select(MfaFactor)).one()
+        f = factors(db)[0]
         assert (f.revoked_reason, f.secret) == ("disabled", None)       # the secret is gone
     assert [a.entity_id for a in audits("mfa_disabled")] == [f.user_id]
     secret, _ = enable_mfa(client, h)                                   # on again: the old backup codes are dead

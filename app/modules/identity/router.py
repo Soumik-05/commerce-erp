@@ -16,7 +16,7 @@ from app.core.security import (MFA_TICKET_MINUTES, create_mfa_ticket, create_tok
                                verify_password)
 
 from . import service
-from .schemas import MfaCode, MfaLoginCode, NewUser, RegisterTenant, ResetConfirm, ResetRequest
+from .schemas import MfaCode, MfaLoginCode, MfaToken, NewUser, RegisterTenant, ResetConfirm, ResetRequest
 
 router = APIRouter(tags=["auth"], route_class=AuthFirstRoute)
 LOGIN_WINDOW, REGISTER_WINDOW, RESET_WINDOW = 900, 3600, 3600
@@ -129,6 +129,30 @@ def login_code(body: MfaLoginCode, request: Request, db: Session = Depends(get_d
     return _granted(grant)
 
 
+@router.post("/auth/login/enrol")
+def login_enrol(body: MfaToken, db: Session = Depends(get_db)):
+    """An admin or approver without two-factor, at login: a new secret for their authenticator app."""
+    user = _ticket_user(db, body.mfa_token, "enrol")
+    with _mfa():
+        secret, uri = service.begin_mfa_setup(db, user)
+    db.commit()
+    return {"secret": secret, "otpauth_uri": uri}
+
+
+@router.post("/auth/login/enrol/confirm")
+def login_enrol_confirm(body: MfaLoginCode, request: Request, db: Session = Depends(get_db)):
+    """Turns two-factor on with a code from the app and starts the session; the backup codes come with it, once."""
+    user = _ticket_user(db, body.mfa_token, "enrol")
+    limits = _code_limits(user.id, _ip(request))
+    with _mfa():
+        codes = service.confirm_mfa_setup(db, user, body.code)
+    if codes is None:
+        raise _wrong_code(limits)
+    grant = service.start_session(db, user, mfa=True)
+    db.commit()
+    return _granted(grant, backup_codes=codes)
+
+
 @router.get("/auth/mfa")
 def mfa_status(ctx: Ctx = Depends(current), db: Session = Depends(get_db)):
     return service.mfa_status(db, service.get_user(db, ctx.user_id))
@@ -173,11 +197,11 @@ def _cookie() -> dict:
     return {"path": "/auth", "httponly": True, "samesite": "strict", "secure": settings.is_production}
 
 
-def _granted(grant: service.Grant) -> JSONResponse:
+def _granted(grant: service.Grant, **extra) -> JSONResponse:
     """The access token in the body (the client keeps it in memory), the refresh token in the cookie only."""
     u = grant.user
     r = JSONResponse({"access_token": create_token(u.id, u.tenant_id, u.role, grant.session_id, grant.issued_at),
-                      "token_type": "bearer", "expires_in": settings.token_minutes * 60})
+                      "token_type": "bearer", "expires_in": settings.token_minutes * 60, **extra})
     r.set_cookie(REFRESH_COOKIE, grant.refresh_token, max_age=grant.refresh_max_age, **_cookie())
     return r
 
@@ -283,6 +307,21 @@ def deactivate_user(user_id: int, ctx: Ctx = Depends(require("users.write")), db
     service.deactivate_user(db, ctx, user)
     db.commit()
     return {"id": user.id, "active": False}
+
+
+@router.post("/users/{user_id}/mfa/reset")
+def reset_user_mfa(user_id: int, ctx: Ctx = Depends(require("users.write")), db: Session = Depends(get_db)):
+    """A user lost their authenticator app and backup codes: their two-factor goes and their sessions end; they set it
+    up again (at their next login, for admins and approvers)."""
+    user = service.get_user(db, user_id)
+    if not user or user.tenant_id != ctx.tenant_id:
+        raise HTTPException(404, "User not found")
+    if user.id == ctx.user_id:
+        raise HTTPException(409, "You cannot reset your own two-factor authentication")
+    if not service.reset_mfa(db, ctx, user):
+        raise HTTPException(409, "Two-factor authentication is not set up for this user")
+    db.commit()
+    return {"id": user.id, "mfa": False}
 
 
 @router.get("/me")

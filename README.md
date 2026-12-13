@@ -18,7 +18,7 @@ Sales order (draft -> confirmed -> shipped -> invoiced -> paid): `Dr COGS / Cr I
 - Tenant isolation on every query; RBAC; approval threshold; no self-approval of POs.
 - Audit log of every state change.
 
-## Security hardening (red-teamed: 16 attacks, all blocked; see redteam_probe.py)
+## Security hardening (red-teamed: 22 attacks, all blocked; see redteam_probe.py)
 - Every referenced item/warehouse/vendor/customer is checked against the caller's tenant.
 - App refuses to start with a missing/default/short `SECRET_KEY` (any environment).
 - Login: bcrypt check always runs (no timing leak), lockout per email from one IP (`RATE_LOGIN_EMAIL_IP`, 5 per
@@ -85,12 +85,14 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
     export EMAIL_BACKEND=disabled                                # or smtp with its settings: see "Email"
     docker compose up --build    # migrate: alembic as the owner; roles: db/roles.sql as the owner; then the API as erp_app
     docker compose exec api python -m app.bootstrap "Company" admin@example.com 'long-password'   # first admin
+    # (they set up two-factor at their first sign-in; see "Two-factor authentication")
     # Without compose: as the owner run `alembic upgrade head` and
     #   psql -X -v ON_ERROR_STOP=1 -v app_password="$APP_DB_PASSWORD" -f db/roles.sql -d "$OWNER_URL"
     # then start the API with DATABASE_URL=postgresql+psycopg2://erp_app:...; it refuses to start as the owner.
     # post-deploy smoke test over HTTP, standard library only (it also runs inside the API image): an admin of a company
-    # kept for it (create it once with app.bootstrap); every run adds its own items and documents there
-    API_URL=https://... SMOKE_EMAIL=... SMOKE_PASSWORD=... python scripts/smoke_e2e.py
+    # kept for it, with two-factor on under SMOKE_TOTP_SECRET (create it once with app.bootstrap and
+    # BOOTSTRAP_TOTP_SECRET: see "Two-factor authentication"); every run adds its own items and documents there
+    API_URL=https://... SMOKE_EMAIL=... SMOKE_PASSWORD=... SMOKE_TOTP_SECRET=... python scripts/smoke_e2e.py
     PG_URL=... ./scripts/backup.sh && PG_ADMIN_URL=... ./scripts/restore_test.sh <dump>   # nightly + verify
 
 Tests run in parallel with `-n auto` (pytest-xdist, one worker per CPU; plain `pytest` runs them in one process).
@@ -115,7 +117,19 @@ missing or invalid setting. Keep the values in `.env` next to `docker-compose.ym
 keeps every `.env` out of the image); compose passes them to the API.
 
 ## Two-factor authentication
-Codes from any authenticator app (TOTP, RFC 6238: SHA-1, 6 digits, 30 seconds), plus 10 backup codes.
+Codes from any authenticator app (TOTP, RFC 6238: SHA-1, 6 digits, 30 seconds), plus 10 backup codes. Required for
+the `admin` and `approver` roles; optional for the others.
+- An admin or approver without it gets no session: `POST /auth/login` answers `{"mfa": "enrol", "mfa_token": ...}`,
+  `POST /auth/login/enrol` with that `mfa_token` answers a new secret and its `otpauth://` URI, and
+  `POST /auth/login/enrol/confirm` with a code from the app turns it on and starts the session; its answer carries
+  the 10 backup codes, shown this once. Every request also checks that an admin's or approver's session was opened
+  with a code (`login_sessions.mfa`): one opened before two-factor was required, or of a user whose role became
+  admin, answers 401 "Two-factor authentication required; sign in again", and its refresh token ends it. They cannot
+  turn two-factor off (403).
+- Lost phone and backup codes: an admin resets the user's two-factor (`POST /users/{id}/mfa/reset`, not their own;
+  in the audit log). The user's sessions end and they set it up again (at their next sign-in, for admins and
+  approvers). With no other admin, or after losing `MFA_ENCRYPTION_KEY`, the DB owner runs
+  `docker compose run --rm migrate python -m app.maintenance reset-mfa <email>` (audited, "by": "app.maintenance").
 - Turning it on, signed in: `POST /auth/mfa/setup` answers a new secret and its `otpauth://` URI (for a QR code);
   `POST /auth/mfa/confirm` with a code from the app turns it on and answers the 10 backup codes, shown this once. A
   setup not confirmed within 15 minutes must start again. `GET /auth/mfa` says whether it is on and how many backup
@@ -138,6 +152,20 @@ Codes from any authenticator app (TOTP, RFC 6238: SHA-1, 6 digits, 30 seconds), 
   `docker compose run --rm migrate python -m app.maintenance rotate-mfa-key`. It re-encrypts every secret with the
   current key and prints how many; it exits 1 and names the users whose secret no configured key opens. Once it
   reports none, remove the old keys from `MFA_ENCRYPTION_KEYS_OLD`. Backup codes are plain hashes and need no key.
+- The smoke test's admin (`scripts/smoke_e2e.py`) signs in with codes it computes from `SMOKE_TOTP_SECRET`, its
+  base32 TOTP secret. The value is never committed: locally it is only in `.env` (git-ignored), in CI it is a GitHub
+  Actions secret (the CI's `MFA_ENCRYPTION_KEY` is generated in each run and is not a secret). A code works once, so
+  a run within the same 30 seconds as the previous one waits for the next code.
+  - Generate a value (20 random bytes, base32):
+    `python -c "import base64, secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())"`
+  - Locally: add `SMOKE_TOTP_SECRET=<value>` to `.env`, load it into the shell (`set -a; . ./.env; set +a`), and
+    create the smoke admin with that secret: `docker compose exec -e BOOTSTRAP_TOTP_SECRET="$SMOKE_TOTP_SECRET" api
+    python -m app.bootstrap "Smoke Co" smoke@example.com '<password>'` (it prints the backup codes once; the secret
+    is read from the environment, never from the command line). For an admin that already exists, set
+    `SMOKE_TOTP_SECRET` to the secret its enrolment screen shows instead.
+  - CI: in GitHub, Settings > Secrets and variables > Actions > New repository secret named `SMOKE_TOTP_SECRET` (or
+    `gh secret set SMOKE_TOTP_SECRET`). The docker job creates its smoke admin with it and fails with a clear message
+    without it. GitHub does not give secrets to workflows run for pull requests from forks.
 
 ## Code layout
 A modular monolith (`docs/refactor_plan.md`):
@@ -202,13 +230,14 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
     deactivation) or expired more than 30 days ago, with their refresh tokens; `<days>` is required, 0 or more.
     Active sessions are never touched, nor the used refresh tokens of active sessions (a replay of one must still
     end the session). Prints how many sessions and refresh tokens it deleted.
-- **Key rotation**, as the DB owner: `rotate-mfa-key` (see "Two-factor authentication").
+- **Two-factor**, as the DB owner: `rotate-mfa-key` and `reset-mfa <email>` (see "Two-factor authentication").
 - **Point-in-time recovery:** `db/postgresql.archiving.conf` (WAL archiving) and `scripts/pitr_drill.sh`, which archives WAL, takes a
   base backup, deletes data, restores to just before the delete and verifies. Passed on local PostgreSQL 16; CI runs it in a `postgres:16` container.
   Use UTC for `recovery_target_time` (a `TZH` timestamp silently drops the minutes of offsets such as +05:30).
 - Every response carries `X-Request-ID` (a valid one from the proxy is kept); one access-log line per request; 500s return that id.
-- CI also builds and runs the real compose stack (db -> migrate -> roles -> api as `erp_app`), logs in, and runs the HTTP
-  smoke test from inside the API container.
+- CI also builds and runs the real compose stack (db -> migrate -> roles -> api as `erp_app`), checks that a new admin
+  must set up two-factor before getting a session, and runs the HTTP smoke test (with a code) from inside the API
+  container.
 
 ## Known gaps (still not a finished product)
 - No vendor *bill* matching (supplier invoice vs PO vs receipt); supplier payments exist (`POST /purchase-orders/{id}/payments`, `Dr AP / Cr Cash`, only up to the value received).

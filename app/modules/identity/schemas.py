@@ -39,6 +39,11 @@ class MfaCode(BaseModel):
     code: str = Field(min_length=1, max_length=40)
 
 
+class MfaToken(BaseModel):
+    """The mfa_token the password step answered with."""
+    mfa_token: str = Field(min_length=1, max_length=2000)
+
+
 class MfaLoginCode(MfaCode):
     """The second step of a login: the mfa_token the password step answered with, and a code."""
     mfa_token: str = Field(min_length=1, max_length=2000)

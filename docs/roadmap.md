@@ -146,8 +146,10 @@ screen in this step, since admins could not log in through the UI otherwise.
   generates a throwaway `MFA_ENCRYPTION_KEY`; only `SMOKE_TOTP_SECRET` is a repository secret. The enrolment screen
   draws the QR code in the browser.
 - Status: in progress. Done: two-factor for the users who turn it on, the encrypted secret and its key rotation
-  (commit "Two-factor authentication (TOTP) for users who turn it on"). Next: required for admins and approvers,
-  then the login screens.
+  (commit "Two-factor authentication (TOTP) for users who turn it on"); required for admins and approvers, the
+  admin's reset and `reset-mfa`, `app.bootstrap` with `BOOTSTRAP_TOTP_SECRET`, the smoke test with
+  `SMOKE_TOTP_SECRET` (commit "Two-factor authentication required for admins and approvers"). Next: the login
+  screens.
 
 **0.2.4 Redis-backed rate limiting.** A Redis version (production, selected by `REDIS_URL`) behind the limiter
 interface from 0.1b (R5); the in-memory version stays for tests and dev. Keys expire with the window, so memory

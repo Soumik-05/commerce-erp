@@ -29,6 +29,16 @@ def _key(secret: str) -> bytes:
     return base64.b32decode(s + "=" * (-len(s) % 8))
 
 
+def given_secret(text: str) -> str | None:
+    """A secret someone holds (BOOTSTRAP_TOTP_SECRET), as stored: base32 in capitals, no spaces or padding. None
+    unless it is base32 of at least 20 bytes."""
+    s = text.replace(" ", "").upper().rstrip("=")
+    try:
+        return s if s and len(_key(s)) >= SECRET_BYTES else None
+    except ValueError:   # not base32 (binascii.Error), or not ASCII
+        return None
+
+
 def _hotp(key: bytes, counter: int, digits: int) -> str:
     mac = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
     offset = mac[-1] & 0x0F

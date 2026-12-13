@@ -1,6 +1,10 @@
 """Create the first company + admin when signup is disabled:
     python -m app.bootstrap "J D Jones" admin@example.com 'a-long-password'
+The admin sets up two-factor authentication at their first login. With BOOTSTRAP_TOTP_SECRET in the environment
+(base32, at least 20 bytes; never on the command line) they start with it on, under that secret, and the backup
+codes are printed once: for the smoke test's admin, whose SMOKE_TOTP_SECRET is the same value (README).
 """
+import os
 import sys
 
 from app.core.db import SessionLocal
@@ -10,12 +14,22 @@ from app.modules.identity import service as identity
 def main(company: str, email: str, password: str):
     if len(password.encode()) > 72 or len(password) < 10:
         sys.exit("Password must be 10-72 bytes")
+    given = os.getenv("BOOTSTRAP_TOTP_SECRET") or ""   # empty: not set
+    secret = identity.given_totp_secret(given) if given else None
+    if given and secret is None:
+        sys.exit("BOOTSTRAP_TOTP_SECRET must be a base32 secret of at least 20 bytes (README: Two-factor "
+                 "authentication)")
     with SessionLocal() as db:
         if identity.user_by_email(db, email.lower()):
             sys.exit("That email already exists")
-        identity.create_company(db, company, email.lower(), password)
+        _, user = identity.create_company(db, company, email.lower(), password)
+        codes = identity.enrol_with_secret(db, user, secret) if secret else None
         db.commit()
-        print(f"Created company '{company}' with admin {email.lower()}")
+    print(f"Created company '{company}' with admin {email.lower()}")
+    if codes:
+        print("Two-factor authentication is on with BOOTSTRAP_TOTP_SECRET. Backup codes, each works once (keep them "
+              "safe; they are not shown again):")
+        print("\n".join(f"  {c}" for c in codes))
 
 
 if __name__ == "__main__":

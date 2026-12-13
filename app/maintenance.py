@@ -6,12 +6,16 @@ docker compose run --rm migrate python -m app.maintenance ...).
                                                        more), with their refresh tokens; active sessions stay
   python -m app.maintenance rotate-mfa-key             re-encrypts every two-factor secret with MFA_ENCRYPTION_KEY
                                                        (the previous keys in MFA_ENCRYPTION_KEYS_OLD); exit 1 if
-                                                       some secret no key opens"""
+                                                       some secret no key opens
+  python -m app.maintenance reset-mfa <email>          a user who lost their authenticator app and backup codes,
+                                                       even the only admin: their two-factor goes and their
+                                                       sessions end (audited); they set it up again"""
 import sys
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import delete
 
+from app.core.context import Ctx
 from app.core.db import SessionLocal
 from app.core.idempotency import IdempotencyKey
 from app.modules.identity import service as identity
@@ -57,5 +61,18 @@ if __name__ == "__main__":
             print(f"cannot decrypt the two-factor secret of {email}: its key is in neither MFA_ENCRYPTION_KEY nor "
                   "MFA_ENCRYPTION_KEYS_OLD", file=sys.stderr)
         sys.exit(1 if done.failed else 0)
+    elif command == "reset-mfa" and len(sys.argv) == 3:
+        email = sys.argv[2].strip().lower()
+        with SessionLocal() as s:
+            user = identity.user_by_email(s, email)
+            if user is None:
+                sys.exit(f"no user {email}")
+            ctx = Ctx(user.id, user.tenant_id, user.role)   # no signed-in actor: the detail says who
+            if not identity.reset_mfa(s, ctx, user, {"by": "app.maintenance"}):
+                sys.exit(f"{email} has no two-factor authentication to reset")
+            s.commit()
+            required = identity.mfa_required(user.role)
+        print(f"two-factor authentication reset for {email}; " + (
+            "they set it up again at their next sign-in" if required else "it stays off until they turn it on again"))
     else:
         sys.exit(__doc__)

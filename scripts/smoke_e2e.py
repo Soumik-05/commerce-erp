@@ -1,13 +1,24 @@
 """Post-deploy smoke test over HTTP: buy -> make -> sell -> get paid, then integrity checks.
-    API_URL=https://erp.example.com SMOKE_EMAIL=smoke@example.com SMOKE_PASSWORD=... python scripts/smoke_e2e.py
+    API_URL=https://erp.example.com SMOKE_EMAIL=smoke@example.com SMOKE_PASSWORD=... SMOKE_TOTP_SECRET=... \
+        python scripts/smoke_e2e.py
 API_URL defaults to http://localhost:8000. SMOKE_EMAIL and SMOKE_PASSWORD are an admin of a company kept for this
 test; create it once with `python -m app.bootstrap "Smoke test" smoke@example.com 'a-long-password'`. Every run adds
 its own items, partners, warehouse and documents to that company and they stay (the ledger is append-only by
-design): prefer staging. Standard library only, so it runs in the production image. Exits non-zero on any failure."""
+design): prefer staging. Standard library only, so it runs in the production image. Exits non-zero on any failure.
+
+The smoke admin has two-factor authentication on (it is required for admins): SMOKE_TOTP_SECRET is its base32 TOTP
+secret, from which this script computes the code (RFC 6238). Enrol the admin with it with
+`BOOTSTRAP_TOTP_SECRET=<the same value> python -m app.bootstrap ...` (README: Two-factor authentication). A code works
+once, so a run within the same 30 seconds as the previous one waits for the next code."""
+import base64
+import hashlib
+import hmac
 import json
 import os
 import secrets
+import struct
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,8 +37,17 @@ def check(ok, message):
         raise SmokeFailure(message)
 
 
-def call(method, path, body=None, *, form=None, token=None):
-    """One request with a JSON body (or a form, for login); any answer but 200 or 201 is a failure."""
+def totp(secret, at, digits=6):
+    """The code an authenticator app shows at Unix time `at` for this base32 secret (RFC 6238: SHA-1, 30 seconds)."""
+    s = secret.replace(" ", "").upper()
+    key = base64.b32decode(s + "=" * (-len(s) % 8))
+    mac = hmac.new(key, struct.pack(">Q", int(at // 30)), hashlib.sha1).digest()
+    offset = mac[-1] & 0x0F
+    return str((struct.unpack(">I", mac[offset:offset + 4])[0] & 0x7FFFFFFF) % 10 ** digits).zfill(digits)
+
+
+def request(method, path, body=None, *, form=None, token=None):
+    """(status, JSON answer) of one request with a JSON body (or a form, for login)."""
     headers, data = {"Accept": "application/json"}, None
     if form is not None:
         headers["Content-Type"], data = "application/x-www-form-urlencoded", urllib.parse.urlencode(form).encode()
@@ -40,15 +60,40 @@ def call(method, path, body=None, *, form=None, token=None):
             status, text = r.status, r.read().decode()
     except urllib.error.HTTPError as e:  # 4xx and 5xx arrive as exceptions; report them like any wrong answer
         status, text = e.code, e.read().decode()
+    return status, text
+
+
+def call(method, path, body=None, *, form=None, token=None):
+    """One request; any answer but 200 or 201 is a failure."""
+    status, text = request(method, path, body, form=form, token=token)
     check(status in (200, 201), f"{method} {path} -> {status} {text[:500]}")
     return json.loads(text)
+
+
+def sign_in(email, password):
+    """The access token: the password, then a code computed from SMOKE_TOTP_SECRET when the login asks for one."""
+    answer = call("POST", "/auth/login", form={"username": email, "password": password})
+    if "access_token" in answer:
+        return answer["access_token"]
+    check(answer.get("mfa") == "code", f"the smoke admin has no two-factor authentication yet (the login answered "
+          f"mfa={answer.get('mfa')!r}): create it with BOOTSTRAP_TOTP_SECRET set (README)")
+    secret = os.getenv("SMOKE_TOTP_SECRET") or ""
+    check(secret, "the login asks for a two-factor code: set SMOKE_TOTP_SECRET (README)")
+    body = {"mfa_token": answer["mfa_token"], "code": totp(secret, time.time())}
+    status, text = request("POST", "/auth/login/code", body)
+    if status == 401:  # the previous run, within these 30 seconds, used this code: wait for the next one
+        time.sleep(30 - time.time() % 30 + 1)
+        body["code"] = totp(secret, time.time())
+        status, text = request("POST", "/auth/login/code", body)
+    check(status == 200, f"POST /auth/login/code -> {status} {text[:500]}")
+    return json.loads(text)["access_token"]
 
 
 def main():
     email, password = os.getenv("SMOKE_EMAIL"), os.getenv("SMOKE_PASSWORD")
     if not email or not password:
         sys.exit(__doc__)
-    token = call("POST", "/auth/login", form={"username": email, "password": password})["access_token"]
+    token = sign_in(email, password)
 
     def get(path):
         return call("GET", path, token=token)

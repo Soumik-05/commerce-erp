@@ -1,6 +1,9 @@
 """Verifies the hardening migration, DB-level guarantees, roles and backup/restore on real PostgreSQL.
 Skipped unless TEST_DATABASE_URL points at PostgreSQL (the user needs CREATE DATABASE rights)."""
+import base64
+import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -345,11 +348,17 @@ def post(url, data=None, headers=None):
     return status, jar.get("erp_refresh")
 
 
-def check_sessions_in_production(base, email, password):
+def check_sessions_in_production(base, email, password, backup_code):
     """0.2.2 in a production process as erp_app: the refresh cookie is Secure, and the role may rotate and end
-    sessions (INSERT and UPDATE on login_sessions and refresh_tokens)."""
+    sessions (INSERT and UPDATE on login_sessions and refresh_tokens). 0.2.3: the admin signs in with a backup code
+    (UPDATE on mfa_backup_codes, INSERT on audit_log)."""
     form = urllib.parse.urlencode({"username": email, "password": password}).encode()
-    status, cookie = post(base + "/auth/login", form, {"Content-Type": "application/x-www-form-urlencoded"})
+    req = urllib.request.Request(base + "/auth/login", form, {"Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        answer = json.loads(r.read())
+    assert answer["mfa"] == "code"
+    body = json.dumps({"mfa_token": answer["mfa_token"], "code": backup_code}).encode()
+    status, cookie = post(base + "/auth/login/code", body, {"Content-Type": "application/json"})
     assert status == 200 and cookie["secure"] and cookie["httponly"] and cookie["path"] == "/auth"
     assert cookie["samesite"].lower() == "strict"
     xhr = {"X-Requested-With": "XMLHttpRequest"}
@@ -372,19 +381,28 @@ def test_full_flow_on_migrated_db_as_least_privilege_role(scratch, tmp_path):
     env.update(DATABASE_URL=app_url, ENV="production", ALLOW_SIGNUP="false", SECRET_KEY="s" * 40,
                EMAIL_BACKEND="disabled")
     email, password = "smoke@example.com", "smoke-password-123"
-    r = subprocess.run([sys.executable, "-m", "app.bootstrap", "Smoke Co", email, password], cwd=ROOT, env=env,
-                       capture_output=True, text=True)
+    totp_secret = base64.b32encode(os.urandom(20)).decode()   # as the README's command makes SMOKE_TOTP_SECRET
+    r = subprocess.run([sys.executable, "-m", "app.bootstrap", "Smoke Co", email, password], cwd=ROOT,
+                       env={**env, "BOOTSTRAP_TOTP_SECRET": totp_secret}, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+    backup_codes = re.findall(r"\b[0-9a-z]{4}(?:-[0-9a-z]{4}){3}\b", r.stdout)
     script = [sys.executable, "-I", "-S", os.path.join(ROOT, "scripts", "smoke_e2e.py")]
     with running_api(env, tmp_path / "api.log") as base:
-        smoke_env = {**env, "API_URL": base, "SMOKE_EMAIL": email, "SMOKE_PASSWORD": password}
-        for _ in range(2):  # a second run in the same company passes too
+        smoke_env = {**env, "API_URL": base, "SMOKE_EMAIL": email, "SMOKE_PASSWORD": password,
+                     "SMOKE_TOTP_SECRET": totp_secret}
+        # A second run in the same company passes too; it usually starts within the same 30 seconds as the first,
+        # whose code it may not use again, so it waits for the next code.
+        for _ in range(2):
             r = subprocess.run(script, cwd=ROOT, env=smoke_env, capture_output=True, text=True, timeout=300)
             assert r.returncode == 0 and "SMOKE OK" in r.stdout, (
                 r.stdout[-500:] + r.stderr[-1500:] + "\nAPI log:\n" + (tmp_path / "api.log").read_text()[-2000:])
         r = subprocess.run(script, cwd=ROOT, env={**smoke_env, "SMOKE_PASSWORD": "not-the-password"},
                            capture_output=True, text=True, timeout=300)
         assert r.returncode == 1 and "SMOKE FAILED: POST /auth/login -> 401" in r.stderr, r.stdout + r.stderr
-        check_sessions_in_production(base, email, password)
+        r = subprocess.run(script, cwd=ROOT, env={k: v for k, v in smoke_env.items() if k != "SMOKE_TOTP_SECRET"},
+                           capture_output=True, text=True, timeout=300)
+        assert r.returncode == 1 and ("SMOKE FAILED: the login asks for a two-factor code: set SMOKE_TOTP_SECRET"
+                                      in r.stderr), r.stdout + r.stderr
+        check_sessions_in_production(base, email, password, backup_codes[0])
     r = subprocess.run(script, cwd=ROOT, env=smoke_env, capture_output=True, text=True, timeout=300)  # API stopped
     assert r.returncode == 1 and f"SMOKE FAILED: cannot reach {base}" in r.stderr, r.stdout + r.stderr
