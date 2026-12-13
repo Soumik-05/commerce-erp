@@ -1,3 +1,5 @@
+from datetime import date
+
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
@@ -18,6 +20,7 @@ class Receipt(BaseModel):
 class ReceiveIn(BaseModel):
     warehouse_id: int
     lines: list[Receipt] = Field(min_length=1, max_length=settings.max_lines)
+    posting_date: date | None = None   # business date; default the company's today, never later
 
 
 class ReasonIn(BaseModel):

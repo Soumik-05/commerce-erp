@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -73,6 +74,11 @@ def find_so(db: Session, tenant_id: int, so_id: int) -> SalesOrder:
     return so
 
 
+def _postings(so_id: int) -> list[tuple[str, int]]:
+    """The journal entries of a sales order: its postings, kept in date order."""
+    return [("SO_SHIP", so_id), ("INVOICE", so_id), ("PAYMENT", so_id)]
+
+
 def _move(so: SalesOrder, frm: str, to: str):
     if so.status != frm:
         raise DomainError(409, f"Order is {so.status}, expected {frm}")
@@ -86,43 +92,44 @@ def confirm(db: Session, ctx: Ctx, so_id: int):
     return so
 
 
-def ship(db: Session, ctx: Ctx, so_id: int):
+def ship(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None):
     so = get_so(db, ctx, so_id)
     _move(so, "confirmed", "shipped")
-    day = finance.today(db, ctx.tenant_id)
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
     inventory.lock_balances(db, ctx.tenant_id, issues=[(ln.item_id, so.warehouse_id) for ln in so.lines])
     cogs = Decimal("0")
     for ln in sorted(so.lines, key=lambda l: l.item_id):  # rows locked above; ledger in item order
         cogs += inventory.issue(db, ctx, ln.item_id, so.warehouse_id, ln.qty, "SO_SHIP", so.id, entry_date=day)
     finance.post_journal(db, ctx.tenant_id, "SO_SHIP", so.id, f"Shipped {so.number}",
                          [("5000", cogs, 0), ("1200", 0, cogs)], entry_date=day)
-    audit(db, ctx, "sales_order", so.id, "ship", {"cogs": str(cogs)})
+    audit(db, ctx, "sales_order", so.id, "ship", {"cogs": str(cogs), "posting_date": day.isoformat()})
     return so
 
 
-def invoice(db: Session, ctx: Ctx, so_id: int):
+def invoice(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None):
     so = get_so(db, ctx, so_id)
     _move(so, "shipped", "invoiced")
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
     gross = so.net_total + so.tax_total
     finance.post_journal(db, ctx.tenant_id, "INVOICE", so.id, f"Invoice {so.number}",
-                         [("1100", gross, 0), ("4000", 0, so.net_total), ("2100", 0, so.tax_total)],
-                         entry_date=finance.today(db, ctx.tenant_id))
-    audit(db, ctx, "sales_order", so.id, "invoice", {"gross": str(gross)})
+                         [("1100", gross, 0), ("4000", 0, so.net_total), ("2100", 0, so.tax_total)], entry_date=day)
+    audit(db, ctx, "sales_order", so.id, "invoice", {"gross": str(gross), "posting_date": day.isoformat()})
     return so
 
 
-def receive_payment(db: Session, ctx: Ctx, so_id: int, amount: Decimal):
+def receive_payment(db: Session, ctx: Ctx, so_id: int, amount: Decimal, posting_date: date | None = None):
     so = get_so(db, ctx, so_id)
     if so.status != "invoiced":
         raise DomainError(409, "Only invoiced orders can be paid")
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
     due = so.net_total + so.tax_total - so.paid
     if amount <= 0 or amount > due:
         raise DomainError(409, "Payment must be positive and not exceed the amount due",
                           {"due": str(due)})
     finance.post_journal(db, ctx.tenant_id, "PAYMENT", so.id, f"Payment {so.number}",
-                         [("1000", amount, 0), ("1100", 0, amount)], entry_date=finance.today(db, ctx.tenant_id))
+                         [("1000", amount, 0), ("1100", 0, amount)], entry_date=day)
     so.paid += amount
     if so.paid == so.net_total + so.tax_total:
         so.status = "paid"
-    audit(db, ctx, "sales_order", so.id, "payment", {"amount": str(amount)})
+    audit(db, ctx, "sales_order", so.id, "payment", {"amount": str(amount), "posting_date": day.isoformat()})
     return so

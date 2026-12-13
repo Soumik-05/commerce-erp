@@ -99,6 +99,16 @@ def _balance(db: Session, tenant_id: int, item_id: int, wh_id: int) -> StockBala
     return locked[(tenant_id, item_id, wh_id)]
 
 
+def _in_date_order(db: Session, tenant_id: int, item_id: int, wh_id: int, day: date) -> None:
+    """An item's movements at a warehouse stay in date order, so its stock as of any date is a real point in its
+    history (never negative, valued as it was). The row is locked, so no other movement of it can land meanwhile."""
+    last = db.scalar(select(func.max(StockLedger.entry_date)).where(
+        StockLedger.tenant_id == tenant_id, StockLedger.item_id == item_id, StockLedger.warehouse_id == wh_id))
+    if last is not None and day < last:
+        raise DomainError(409, "This item already moved at this warehouse on a later date",
+                          {"item_id": item_id, "warehouse_id": wh_id, "last_movement_date": last.isoformat()})
+
+
 def receive(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
             unit_cost: Decimal, ref_type: str, ref_id: int, total_value: Decimal | None = None, *,
             entry_date: date) -> Decimal:
@@ -107,6 +117,7 @@ def receive(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
     bal = _balance(db, ctx.tenant_id, item_id, wh_id)
     if bal is None:
         raise RuntimeError("a row to receive into must be passed to lock_balances() in receipts")
+    _in_date_order(db, ctx.tenant_id, item_id, wh_id, entry_date)
     value = total_value if total_value is not None else (qty * unit_cost).quantize(Q2)
     bal.qty += qty
     bal.value += value
@@ -122,6 +133,7 @@ def issue(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
     if qty <= 0:
         raise DomainError(422, "Quantity must be positive")
     bal = _balance(db, ctx.tenant_id, item_id, wh_id)
+    _in_date_order(db, ctx.tenant_id, item_id, wh_id, entry_date)
     have = bal.qty if bal else Decimal("0")
     if have < qty:
         raise DomainError(409, "Insufficient stock",

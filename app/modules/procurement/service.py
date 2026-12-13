@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -18,6 +18,11 @@ from app.modules.partners import service as partners
 from .models import POLine, PurchaseOrder
 
 CENT = Decimal("0.01")
+
+
+def _postings(po_id: int) -> list[tuple[str, int]]:
+    """The journal entries of a PO: its postings, kept in date order."""
+    return [("PO_RECEIPT", po_id), ("SUPPLIER_PAYMENT", po_id)]
 
 
 def create_po(db: Session, ctx: Ctx, vendor_id: int, lines: list[dict]) -> PurchaseOrder:
@@ -97,12 +102,12 @@ def approve_po(db: Session, ctx: Ctx, po_id: int) -> PurchaseOrder:
 
 
 def receive_po(db: Session, ctx: Ctx, po_id: int, warehouse_id: int,
-               receipts: list[dict]) -> PurchaseOrder:
+               receipts: list[dict], posting_date: date | None = None) -> PurchaseOrder:
     po = get_po(db, ctx, po_id)
     if po.status not in ("approved", "partially_received"):
         raise DomainError(409, f"Cannot receive against a PO in status {po.status}")
     inventory.ensure_warehouse(db, ctx.tenant_id, warehouse_id)
-    day = finance.today(db, ctx.tenant_id)
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
     by_id = {ln.id: ln for ln in po.lines}
     unknown = [r["line_id"] for r in receipts if r["line_id"] not in by_id]
     if unknown:
@@ -119,7 +124,7 @@ def receive_po(db: Session, ctx: Ctx, po_id: int, warehouse_id: int,
     finance.post_journal(db, ctx.tenant_id, "PO_RECEIPT", po.id, f"Goods received {po.number}",
                          [("1200", total, 0), ("2000", 0, total)], entry_date=day)
     po.status = "received" if all(l.received_qty == l.qty for l in po.lines) else "partially_received"
-    audit(db, ctx, "purchase_order", po.id, "receive", {"value": str(total)})
+    audit(db, ctx, "purchase_order", po.id, "receive", {"value": str(total), "posting_date": day.isoformat()})
     return po
 
 
@@ -153,16 +158,17 @@ def received_value(db: Session, ctx: Ctx, po_id: int) -> Decimal:
     return inventory.ledger_value(db, ctx.tenant_id, "PO_RECEIPT", po_id)
 
 
-def pay_vendor(db: Session, ctx: Ctx, po_id: int, amount: Decimal) -> PurchaseOrder:
+def pay_vendor(db: Session, ctx: Ctx, po_id: int, amount: Decimal, posting_date: date | None = None) -> PurchaseOrder:
     """Supplier payment: Dr Accounts Payable / Cr Cash. Only for goods already received."""
     po = get_po(db, ctx, po_id)
     if po.status not in ("partially_received", "received"):
         raise DomainError(409, f"Nothing to pay: PO is {po.status}")
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
     due = received_value(db, ctx, po.id) - po.paid
     if amount <= 0 or amount > due:
         raise DomainError(409, "Payment must be positive and not exceed the amount due", {"due": str(due)})
     finance.post_journal(db, ctx.tenant_id, "SUPPLIER_PAYMENT", po.id, f"Supplier payment {po.number}",
-                         [("2000", amount, 0), ("1000", 0, amount)], entry_date=finance.today(db, ctx.tenant_id))
+                         [("2000", amount, 0), ("1000", 0, amount)], entry_date=day)
     po.paid += amount
-    audit(db, ctx, "purchase_order", po.id, "payment", {"amount": str(amount)})
+    audit(db, ctx, "purchase_order", po.id, "payment", {"amount": str(amount), "posting_date": day.isoformat()})
     return po

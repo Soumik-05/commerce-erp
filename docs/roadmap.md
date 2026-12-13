@@ -192,8 +192,9 @@ period.
     the stock balances. The results come back with the close and are stored with it in the audit log.
     `GET /periods/close-check?through=YYYY-MM` runs them without closing.
 - Status: in progress. Done: business dates on journal entries and stock movements, and the trial balance and P&L
-  as of a date (commit "Journal entries and stock movements get a business date"). Next: dated postings, then
-  period close with its pre-close checks.
+  as of a date (commit "Journal entries and stock movements get a business date"); dated postings, never in the
+  future, in date order per document and per item and warehouse (commit "Postings can be dated: posting_date, never
+  in the future, in date order"). Next: period close with its pre-close checks.
 
 **0.2.6 Reversal documents.** Reverse a posted document (PO receipt, production completion, shipment, payment)
 by posting opposite stock ledger rows and an opposite journal entry that reference the original. The original

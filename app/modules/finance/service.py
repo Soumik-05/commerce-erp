@@ -1,12 +1,15 @@
 """Chart of accounts and the general ledger. Only this module writes journal entries.
 
 Business dates (roadmap 0.2.5): every journal entry and stock movement carries the date it is posted on, the company's
-own date (finance_settings.timezone, India by default) rather than the UTC timestamp of created_at."""
+own date (finance_settings.timezone, India by default) rather than the UTC timestamp of created_at. A posting may be
+dated earlier than today, never later, and a document's postings stay in date order (inventory keeps each item's
+movements at a warehouse in date order too), so the books as of any date are a real point in their history."""
+from collections.abc import Iterable
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import DomainError
@@ -43,6 +46,23 @@ def today(db: Session, tenant_id: int) -> date:
     if zone is None:
         raise RuntimeError(f"company {tenant_id} has no finance_settings row (open_books() creates it)")
     return clock().astimezone(ZoneInfo(zone)).date()
+
+
+def posting_date(db: Session, tenant_id: int, requested: date | None = None,
+                 document: Iterable[tuple[str, int]] = ()) -> date:
+    """The business date of a posting about to be made: requested, or the company's today. Refused when after the
+    company's today (422), or before a posting the document already has (409). document: the (ref_type, ref_id) of
+    the document's journal entries. Call it before locking stock rows; post it with the date it returns."""
+    now = today(db, tenant_id)
+    day = requested or now
+    if day > now:
+        raise DomainError(422, "Posting date cannot be in the future", {"today": now.isoformat()})
+    refs = [and_(JournalEntry.ref_type == t, JournalEntry.ref_id == i) for t, i in document]
+    if refs:
+        last = db.scalar(select(func.max(JournalEntry.entry_date)).where(JournalEntry.tenant_id == tenant_id, or_(*refs)))
+        if last is not None and day < last:
+            raise DomainError(409, "This document already has a later posting", {"last_posting_date": last.isoformat()})
+    return day
 
 
 def ensure_account(db: Session, tenant_id: int, code: str, name: str, type_: str) -> None:

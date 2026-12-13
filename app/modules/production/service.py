@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -113,13 +114,13 @@ def release(db: Session, ctx: Ctx, order_id: int):
     return o
 
 
-def complete(db: Session, ctx: Ctx, order_id: int):
+def complete(db: Session, ctx: Ctx, order_id: int, posting_date: date | None = None):
     """Consume components at average cost, receive finished goods at the rolled-up cost."""
     o = get_order(db, ctx, order_id)
     if o.status != "released":
         raise DomainError(409, f"Cannot complete an order in status {o.status}")
     wh = o.warehouse_id
-    day = finance.today(db, ctx.tenant_id)   # no journal entry (value moves within inventory), but a business date
+    day = finance.posting_date(db, ctx.tenant_id, posting_date)   # no journal entry (value stays in inventory)
     inventory.lock_balances(db, ctx.tenant_id, issues=[(r["item_id"], wh) for r in requirements(db, ctx, o)],
                             receipts=[(o.item_id, wh)])  # every stock row, one sorted pass, before any movement
     reqs = requirements(db, ctx, o)  # on hand read again under the locks
@@ -134,5 +135,5 @@ def complete(db: Session, ctx: Ctx, order_id: int):
     inventory.receive(db, ctx, o.item_id, o.warehouse_id, o.qty, cost / o.qty, "MO_OUTPUT", o.id,
                       total_value=cost, entry_date=day)  # exact: no value created or lost by rounding
     o.status, o.cost = "completed", cost
-    audit(db, ctx, "production_order", o.id, "complete", {"cost": str(cost)})
+    audit(db, ctx, "production_order", o.id, "complete", {"cost": str(cost), "posting_date": day.isoformat()})
     return o

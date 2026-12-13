@@ -271,7 +271,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     db.flush()
     loaded = Decimal("0")
     stock = sorted(plan["stock"], key=lambda s: (items[s[0]].id, whs[s[1]].id))
-    day = finance.today(db, t)   # opening stock is dated the day it is loaded
+    day = finance.posting_date(db, t)   # opening stock is dated the day it is loaded
     inventory.lock_balances(db, t, receipts=[(items[sku].id, whs[wc].id) for sku, wc, *_ in stock])
     # Validation found no other movement for these rows, but a receipt or shipment may have committed since; with
     # the rows locked nothing new can, so look again (R19).

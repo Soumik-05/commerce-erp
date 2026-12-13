@@ -29,8 +29,8 @@ def get_po(po_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session
 @router.post("/purchase-orders/{po_id}/payments")
 def pay_po(po_id: int, b: PaymentIn, ctx: Ctx = Depends(require("finance.write")),
            db: Session = Depends(get_db), key: str | None = Idem):
-    return _run(db, ctx, key, f"po.pay.{po_id}", lambda: procurement.pay_vendor(db, ctx, po_id, b.amount),
-                po_dict, b.model_dump_json())
+    return _run(db, ctx, key, f"po.pay.{po_id}", lambda: procurement.pay_vendor(db, ctx, po_id, b.amount, b.posting_date),
+                po_dict, b.model_dump_json(exclude_none=True))
 
 
 @router.post("/purchase-orders/{po_id}/reject")
@@ -64,4 +64,5 @@ def approve_po(po_id: int, ctx: Ctx = Depends(require("purchase.approve")), db: 
 def receive_po(po_id: int, b: ReceiveIn, ctx: Ctx = Depends(require("purchase.receive")),
                db: Session = Depends(get_db), key: str | None = Idem):
     return _run(db, ctx, key, f"po.receive.{po_id}", lambda: procurement.receive_po(
-        db, ctx, po_id, b.warehouse_id, [l.model_dump() for l in b.lines]), po_dict, b.model_dump_json())
+        db, ctx, po_id, b.warehouse_id, [l.model_dump() for l in b.lines], b.posting_date), po_dict,
+        b.model_dump_json(exclude_none=True))

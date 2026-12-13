@@ -6,7 +6,7 @@ from app.core.db import get_db
 from app.core.deps import AuthFirstRoute, require
 from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
-from app.core.schemas import PaymentIn
+from app.core.schemas import PaymentIn, PostingIn, posting_body
 
 from . import service as sales
 from .schemas import SOIn, so_dict
@@ -41,18 +41,21 @@ def confirm_so(so_id: int, ctx: Ctx = Depends(require("sales.write")), db: Sessi
 
 
 @router.post("/sales-orders/{so_id}/ship")
-def ship_so(so_id: int, ctx: Ctx = Depends(require("sales.write")), db: Session = Depends(get_db),
-            key: str | None = Idem):
-    return _run(db, ctx, key, f"so.ship.{so_id}", lambda: sales.ship(db, ctx, so_id), so_dict)
+def ship_so(so_id: int, b: PostingIn | None = None, ctx: Ctx = Depends(require("sales.write")),
+            db: Session = Depends(get_db), key: str | None = Idem):
+    return _run(db, ctx, key, f"so.ship.{so_id}", lambda: sales.ship(db, ctx, so_id, b and b.posting_date), so_dict,
+                posting_body(b))
 
 
 @router.post("/sales-orders/{so_id}/invoice")
-def invoice_so(so_id: int, ctx: Ctx = Depends(require("sales.write")), db: Session = Depends(get_db),
-               key: str | None = Idem):
-    return _run(db, ctx, key, f"so.invoice.{so_id}", lambda: sales.invoice(db, ctx, so_id), so_dict)
+def invoice_so(so_id: int, b: PostingIn | None = None, ctx: Ctx = Depends(require("sales.write")),
+               db: Session = Depends(get_db), key: str | None = Idem):
+    return _run(db, ctx, key, f"so.invoice.{so_id}", lambda: sales.invoice(db, ctx, so_id, b and b.posting_date),
+                so_dict, posting_body(b))
 
 
 @router.post("/sales-orders/{so_id}/payments")
 def pay_so(so_id: int, b: PaymentIn, ctx: Ctx = Depends(require("finance.write")),
            db: Session = Depends(get_db), key: str | None = Idem):
-    return _run(db, ctx, key, f"so.pay.{so_id}", lambda: sales.receive_payment(db, ctx, so_id, b.amount), so_dict, b.model_dump_json())
+    return _run(db, ctx, key, f"so.pay.{so_id}", lambda: sales.receive_payment(db, ctx, so_id, b.amount, b.posting_date),
+                so_dict, b.model_dump_json(exclude_none=True))

@@ -18,6 +18,19 @@ from the UTC timestamp `created_at`. A posting at 00:30 on 1 December in India i
 (the append-only triggers stay on). `GET /reports/trial-balance?as_of=YYYY-MM-DD` and
 `GET /reports/profit-and-loss?as_of=...` count only the entries dated on or before that day; without `as_of`, all.
 
+A posting can be dated: PO receive and supplier payment, sales order ship, invoice and payment, and production
+complete take an optional `posting_date` (ship, invoice and complete take it as their only body field). Without
+it, the posting is dated the company's today. Rules, so that the books as of any date are a real point in their
+history (they balance, GL inventory equals the stock value, no stock is negative):
+- never after the company's today: 422 "Posting date cannot be in the future" (`detail.today`);
+- a document's postings stay in date order (a PO's receipts and payments; a sales order's shipment, invoice and
+  payments): 409 "This document already has a later posting" (`detail.last_posting_date`);
+- an item's movements at a warehouse stay in date order, whatever the document: 409 "This item already moved at
+  this warehouse on a later date" (`detail.item_id`, `warehouse_id`, `last_movement_date`).
+
+The same day is always fine. A refused posting writes nothing. The date is part of the request an
+`Idempotency-Key` is bound to. The Excel import's opening stock is dated the day it is loaded.
+
 ## Guarantees (each has a test)
 - Append-only `stock_ledger`; `stock_balances` must reconcile to it (`/reports/stock-ledger/reconcile`).
 - Stock can never go negative (409 + full rollback, plus a DB CHECK constraint).

@@ -431,6 +431,68 @@ def books_at(monkeypatch):
     return move
 
 
+def posting_dates() -> tuple[set, set]:
+    """{(ref_type, entry_date)} of every journal entry, and of every stock movement, in the test's database."""
+    from app.core.db import SessionLocal
+    from app.modules.finance.models import JournalEntry
+    from app.modules.inventory.models import StockLedger
+    with SessionLocal() as db:
+        return ({(e.ref_type, e.entry_date) for e in db.scalars(sa.select(JournalEntry))},
+                {(r.ref_type, r.entry_date) for r in db.scalars(sa.select(StockLedger))})
+
+
+def posting_counts() -> tuple[int, int]:
+    """How many journal entries and stock movements the test's database holds."""
+    from app.core.db import SessionLocal
+    from app.modules.finance.models import JournalEntry
+    from app.modules.inventory.models import StockLedger
+    with SessionLocal() as db:
+        return tuple(db.scalar(sa.select(sa.func.count()).select_from(t)) for t in (JournalEntry, StockLedger))
+
+
+def one_of_each(client, w, day) -> dict[str, tuple[str, dict]]:
+    """In world w, a document waiting for each kind of posting, its earlier postings dated day:
+    {kind: (path, body)}. POST the body, with a posting_date added, to the path to make that posting."""
+    at = {"posting_date": day}
+
+    def post(path, body=None):
+        r = client.post(path, headers=w["h"], json=body)
+        assert r.status_code in (200, 201), r.text
+        return r.json()
+
+    def bought(receive):
+        po = post("/purchase-orders", {"vendor_id": w["vendor"], "lines": [
+            {"item_id": w["steel"], "qty": "100", "unit_price": "10"}, {"item_id": w["bolt"], "qty": "400", "unit_price": "1"}]})
+        post(f"/purchase-orders/{po['id']}/approve")
+        receipt = {"warehouse_id": w["wh"], "lines": [{"line_id": l["id"], "qty": l["qty"]} for l in po["lines"]]}
+        if receive:
+            post(f"/purchase-orders/{po['id']}/receive", {**receipt, **at})
+        return po["id"], receipt
+
+    def released():
+        mo = post("/production-orders", {"item_id": w["widget"], "warehouse_id": w["wh"], "qty": "10"})
+        post(f"/production-orders/{mo['id']}/release")
+        return mo["id"]
+
+    def sold(*steps):
+        so = post("/sales-orders", {"customer_id": w["cust"], "warehouse_id": w["wh"],
+                                    "lines": [{"item_id": w["widget"], "qty": "1", "unit_price": "500"}]})
+        post(f"/sales-orders/{so['id']}/confirm")
+        for step in steps:
+            post(f"/sales-orders/{so['id']}/{step}", at)
+        return so["id"]
+
+    received, _ = bought(True)
+    pending, receipt = bought(False)
+    post(f"/production-orders/{released()}/complete", at)     # 10 widgets to sell
+    return {"PO receipt": (f"/purchase-orders/{pending}/receive", receipt),
+            "supplier payment": (f"/purchase-orders/{received}/payments", {"amount": "100"}),
+            "production completion": (f"/production-orders/{released()}/complete", {}),
+            "shipment": (f"/sales-orders/{sold()}/ship", {}),
+            "invoice": (f"/sales-orders/{sold('ship')}/invoice", {}),
+            "customer payment": (f"/sales-orders/{sold('ship', 'invoice')}/payments", {"amount": "100"})}
+
+
 def po(client, w, price="10", qty="2", h=None):
     r = client.post("/purchase-orders", headers=h or w["h"], json={"vendor_id": w["vendor"], "lines": [
         {"item_id": w["steel"], "qty": qty, "unit_price": price}]})

@@ -6,6 +6,7 @@ from app.core.db import get_db
 from app.core.deps import AuthFirstRoute, require
 from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
+from app.core.schemas import PostingIn, posting_body
 
 from . import service as production
 from .schemas import BOMIn, MOIn, mo_dict
@@ -58,6 +59,7 @@ def release_mo(order_id: int, ctx: Ctx = Depends(require("production.write")), d
 
 
 @operations.post("/production-orders/{order_id}/complete")
-def complete_mo(order_id: int, ctx: Ctx = Depends(require("production.write")), db: Session = Depends(get_db),
-                key: str | None = Idem):
-    return _run(db, ctx, key, f"mo.complete.{order_id}", lambda: production.complete(db, ctx, order_id), mo_dict)
+def complete_mo(order_id: int, b: PostingIn | None = None, ctx: Ctx = Depends(require("production.write")),
+                db: Session = Depends(get_db), key: str | None = Idem):
+    return _run(db, ctx, key, f"mo.complete.{order_id}",
+                lambda: production.complete(db, ctx, order_id, b and b.posting_date), mo_dict, posting_body(b))

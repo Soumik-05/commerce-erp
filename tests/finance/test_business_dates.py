@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import func, select
 
-from tests.conftest import book, make_widgets, signup, stock_up
+from tests.conftest import book, make_widgets, posting_dates, signup, stock_up
 
 NOV_30_LATE = "2026-11-30T18:29:59+00:00"    # 23:59:59 on 30 November in India
 DEC_1_EARLY = "2026-11-30T18:30:00+00:00"    # 00:00:00 on 1 December in India, still 30 November in UTC
@@ -14,16 +14,6 @@ DEC_1_EARLY = "2026-11-30T18:30:00+00:00"    # 00:00:00 on 1 December in India, 
 
 def D(x):
     return Decimal(str(x))
-
-
-def dated():
-    """{(ref_type, entry_date)} of every journal entry, and of every stock movement."""
-    from app.core.db import SessionLocal
-    from app.modules.finance.models import JournalEntry
-    from app.modules.inventory.models import StockLedger
-    with SessionLocal() as db:
-        return ({(e.ref_type, e.entry_date) for e in db.scalars(select(JournalEntry))},
-                {(r.ref_type, r.entry_date) for r in db.scalars(select(StockLedger))})
 
 
 def sell(client, w, qty="4", price="500"):
@@ -50,7 +40,7 @@ def test_every_posting_is_dated_with_the_company_date_in_india(client, world, bo
     r = client.post("/imports/commit", headers=other, files={"file": ("x.xlsx", workbook, "application/octet-stream")})
     assert r.status_code == 200 and r.json()["committed"], r.text
     nov30, dec1 = date(2026, 11, 30), date(2026, 12, 1)
-    journals, stock = dated()
+    journals, stock = posting_dates()
     assert journals == {("PO_RECEIPT", nov30), ("SO_SHIP", dec1), ("INVOICE", dec1), ("PAYMENT", dec1),
                         ("SUPPLIER_PAYMENT", dec1), ("OPENING", dec1)}
     assert stock == {("PO_RECEIPT", nov30), ("MO_CONSUME", dec1), ("MO_OUTPUT", dec1), ("SO_SHIP", dec1),
