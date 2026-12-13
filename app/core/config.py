@@ -11,6 +11,9 @@ class Settings:
     secret_key: str = os.getenv("SECRET_KEY", DEFAULT_SECRET)
     token_minutes: int = int(os.getenv("TOKEN_MINUTES", "60"))      # access tokens
     session_max_days: int = int(os.getenv("SESSION_MAX_DAYS", "7"))  # a login lasts at most this long
+    refresh_idle_hours: int = int(os.getenv("REFRESH_IDLE_HOURS", "12"))  # an unused refresh token lasts this long
+    # a rotated refresh token presented again this soon gets the same successor (a lost response), not theft
+    refresh_reuse_grace_seconds: int = int(os.getenv("REFRESH_REUSE_GRACE_SECONDS", "10"))
     algorithm: str = "HS256"
     allow_signup: bool = os.getenv("ALLOW_SIGNUP", "false").lower() == "true"  # off unless set, in every ENV
     # login failures per 15 min: one email from one IP (the lockout), one IP for any email, and one email from
@@ -47,6 +50,13 @@ settings = Settings()
 if settings.secret_key == DEFAULT_SECRET or len(settings.secret_key) < 32:
     raise RuntimeError("SECRET_KEY must be set and at least 32 characters (try: openssl rand -hex 32)")
 # a lifetime below 1 would end every session as it starts: refuse instead of running broken
-for _name, _value in (("TOKEN_MINUTES", settings.token_minutes), ("SESSION_MAX_DAYS", settings.session_max_days)):
+for _name, _value in (("TOKEN_MINUTES", settings.token_minutes), ("SESSION_MAX_DAYS", settings.session_max_days),
+                      ("REFRESH_IDLE_HOURS", settings.refresh_idle_hours)):
     if _value < 1:
         raise RuntimeError(f"{_name} must be at least 1, not {_value}")
+# a long window would let a stolen, already-rotated token through; 0 makes every reuse theft
+if not 0 <= settings.refresh_reuse_grace_seconds <= 60:
+    raise RuntimeError(f"REFRESH_REUSE_GRACE_SECONDS must be between 0 and 60, not {settings.refresh_reuse_grace_seconds}")
+# the API sends credentials (the refresh cookie) to the origins listed: "*" would mean to every site
+if "*" in settings.cors_origins:
+    raise RuntimeError("CORS_ORIGINS must list the UI's origins, not *: the refresh cookie is sent with credentials")

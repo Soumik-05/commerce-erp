@@ -1,4 +1,5 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
@@ -17,6 +18,7 @@ router = APIRouter(tags=["auth"], route_class=AuthFirstRoute)
 LOGIN_WINDOW, REGISTER_WINDOW, RESET_WINDOW = 900, 3600, 3600
 DUMMY_HASH = hash_password("dummy-password-for-timing")  # equalises login time for unknown emails
 RESET_LIMITED = "Too many reset requests; try again later"
+REFRESH_COOKIE, SESSION_ENDED = "erp_refresh", "Session ended; sign in again"
 
 
 def _ip(request: Request) -> str:
@@ -61,10 +63,62 @@ def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Ses
             limiter.record(key, LOGIN_WINDOW)
         raise HTTPException(401, "Incorrect email or password")
     limiter.clear(pair_key)  # not the per-email count: the owner logging in must not reset a guesser's ceiling
-    session = service.start_session(db, user)
+    grant = service.start_session(db, user)
     db.commit()
-    return {"access_token": create_token(user.id, user.tenant_id, user.role, session.id), "token_type": "bearer",
-            "expires_in": settings.token_minutes * 60}
+    return _granted(grant)
+
+
+def _cookie() -> dict:
+    """The refresh cookie: never readable by scripts, sent only to /auth/* and never by another site; HTTPS only in
+    production."""
+    return {"path": "/auth", "httponly": True, "samesite": "strict", "secure": settings.is_production}
+
+
+def _granted(grant: service.Grant) -> JSONResponse:
+    """The access token in the body (the client keeps it in memory), the refresh token in the cookie only."""
+    u = grant.user
+    r = JSONResponse({"access_token": create_token(u.id, u.tenant_id, u.role, grant.session_id, grant.issued_at),
+                      "token_type": "bearer", "expires_in": settings.token_minutes * 60})
+    r.set_cookie(REFRESH_COOKIE, grant.refresh_token, max_age=grant.refresh_max_age, **_cookie())
+    return r
+
+
+def _cleared(r: Response) -> Response:
+    r.delete_cookie(REFRESH_COOKIE, **_cookie())
+    return r
+
+
+def _from_the_app(request: Request) -> str | None:
+    """Refresh and logout act on the cookie alone, so they also need X-Requested-With: a cross-site form or image
+    cannot add a header, and a script on another origin needs a CORS preflight that only CORS_ORIGINS pass (and
+    SameSite=Strict already keeps the cookie from other sites). Returns the refresh token, if it is one."""
+    if not request.headers.get("x-requested-with"):
+        raise HTTPException(403, "Missing X-Requested-With header")
+    token = request.cookies.get(REFRESH_COOKIE)
+    return token if token and len(token) <= 128 else None
+
+
+@router.post("/auth/refresh")
+def refresh(request: Request, db: Session = Depends(get_db)):
+    """A new access token and refresh token for the one in the cookie, which is then used up. Every failure is 401
+    and clears the cookie: the client signs in again."""
+    token = _from_the_app(request)
+    grant = service.refresh_session(db, token, _ip(request)) if token else None
+    db.commit()  # the rotation, or the end of a session whose token was replayed
+    if grant is None:
+        return _cleared(JSONResponse({"detail": SESSION_ENDED}, status_code=401))
+    return _granted(grant)
+
+
+@router.post("/auth/logout", status_code=204)
+def logout(request: Request, db: Session = Depends(get_db)):
+    """Ends this device's session (the one its refresh cookie belongs to) and clears the cookie. Other devices stay
+    signed in (POST /auth/logout-all ends them all). Always 204, so it can be repeated."""
+    token = _from_the_app(request)
+    if token:
+        service.end_session(db, token)
+        db.commit()
+    return _cleared(Response(status_code=204))
 
 
 @router.post("/auth/logout-all", status_code=204)

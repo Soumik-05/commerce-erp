@@ -44,6 +44,14 @@ Sales order (draft -> confirmed -> shipped -> invoiced -> paid): `Dr COGS / Cr I
   its session and works only while it is active, checked on every request, so ending a session takes effect at once.
   `POST /auth/logout-all` ends all of the caller's sessions; deactivating a user or resetting a password ends theirs.
   The role always comes from the user row, never from the token.
+- Refresh tokens: login also sets `erp_refresh`, an httpOnly, `SameSite=Strict` cookie sent only to `/auth/*`
+  (`Secure` in production) and never put in a response body; only its SHA-256 is stored. `POST /auth/refresh` swaps
+  it for a new access token and a new refresh token, and it is used up. An unused one lasts `REFRESH_IDLE_HOURS` (12),
+  never past its session. A used one presented again within `REFRESH_REUSE_GRACE_SECONDS` (10, at most 60) of its
+  rotation gets the same pair back (a lost response, two tabs at once): the successor is an HMAC of it under a key
+  from `SECRET_KEY`, so nothing reversible is stored. Any other reuse is theft: the whole session ends, and it is in
+  the audit log. `POST /auth/logout` ends this device's session. Refresh and logout need an `X-Requested-With`
+  header (CSRF); with `CORS_ORIGINS` set, credentials are allowed for those origins only (`*` refuses to start).
 
 ## Database (PostgreSQL 16 in production; SQLite only for fast tests/dev)
 Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and a concurrent-approval race):
@@ -161,7 +169,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   smoke test passed) and CI runs them on every push; base images are not pinned by digest and there is no reverse
   proxy yet (roadmap 0.2.9). Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
 - No point-in-time recovery / WAL archiving, connection pooler, or replica. Backups are logical dumps.
-- Rate limiting is in-process (one worker); use Redis for several. No refresh tokens or MFA/SSO.
+- Rate limiting is in-process (one worker); use Redis for several. No MFA/SSO.
 - No reversal/return documents, period close, partial shipments, reservations, multi-currency;
   GST is a flat rate (no CGST/SGST/IGST split, no e-invoicing).
 - No frontend and no AI layer yet. No monitoring beyond health check and logs. No load testing.

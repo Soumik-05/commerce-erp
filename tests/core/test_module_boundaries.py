@@ -22,7 +22,7 @@ APP = ROOT / "app"
 WIRING = {APP / "main.py", APP / "registry.py"}   # includes every router / imports every models.py
 OWNERS = {  # docs/refactor_plan.md section 3
     "tenants": "identity", "users": "identity", "password_reset_tokens": "identity",
-    "login_sessions": "identity", "items": "catalog", "partners": "partners",
+    "login_sessions": "identity", "refresh_tokens": "identity", "items": "catalog", "partners": "partners",
     "warehouses": "inventory", "stock_balances": "inventory", "stock_ledger": "inventory",
     "boms": "production", "bom_lines": "production", "production_orders": "production",
     "purchase_orders": "procurement", "po_lines": "procurement", "sales_orders": "sales", "so_lines": "sales",

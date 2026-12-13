@@ -57,3 +57,19 @@ class LoginSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_reason: Mapped[str | None] = mapped_column(String(20))
+
+
+class RefreshToken(Base):
+    """A refresh token of a login session, kept as a SHA-256 only. Each is used once: used_at is when it was rotated.
+    Its successor is derived from it (identity.service._successor), so a token presented again within the grace
+    window can be given that same successor, which only its hash records."""
+    __tablename__ = "refresh_tokens"
+    __table_args__ = (tfk("refresh_tokens", "session_id", "login_sessions"),
+                      Index("ix_refresh_tokens_session", "tenant_id", "session_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    session_id: Mapped[int] = mapped_column(Integer)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

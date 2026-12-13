@@ -69,7 +69,8 @@ app.add_middleware(BodyLimit, limit=settings.max_body_bytes, overrides={imports_
 
 if settings.cors_origins:  # only when a browser UI on another origin needs the API
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["*"],
-                       allow_headers=["Authorization", "Content-Type", "Idempotency-Key"])
+                       allow_credentials=True,  # the refresh cookie; never with "*" (core.config refuses it)
+                       allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Requested-With"])
 
 
 _RID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")

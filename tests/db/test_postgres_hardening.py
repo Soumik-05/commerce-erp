@@ -6,8 +6,11 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from contextlib import contextmanager
+from http.cookies import SimpleCookie
 
 import pytest
 import sqlalchemy as sa
@@ -323,6 +326,35 @@ def running_api(env, log_path):
         proc.wait(timeout=30)
 
 
+def post(url, data=None, headers=None):
+    """(status, Set-Cookie of erp_refresh or None) of a POST, 4xx included."""
+    req = urllib.request.Request(url, data=data, headers=headers or {}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            status, cookies = r.status, r.headers.get_all("Set-Cookie") or []
+    except urllib.error.HTTPError as e:
+        status, cookies = e.code, e.headers.get_all("Set-Cookie") or []
+    jar = SimpleCookie()
+    for c in cookies:
+        jar.load(c)
+    return status, jar.get("erp_refresh")
+
+
+def check_sessions_in_production(base, email, password):
+    """0.2.2 in a production process as erp_app: the refresh cookie is Secure, and the role may rotate and end
+    sessions (INSERT and UPDATE on login_sessions and refresh_tokens)."""
+    form = urllib.parse.urlencode({"username": email, "password": password}).encode()
+    status, cookie = post(base + "/auth/login", form, {"Content-Type": "application/x-www-form-urlencoded"})
+    assert status == 200 and cookie["secure"] and cookie["httponly"] and cookie["path"] == "/auth"
+    assert cookie["samesite"].lower() == "strict"
+    xhr = {"X-Requested-With": "XMLHttpRequest"}
+    status, renewed = post(base + "/auth/refresh", headers={**xhr, "Cookie": f"erp_refresh={cookie.value}"})
+    assert status == 200 and renewed["secure"] and renewed.value != cookie.value
+    status, cleared = post(base + "/auth/logout", headers={**xhr, "Cookie": f"erp_refresh={renewed.value}"})
+    assert status == 204 and cleared["max-age"] == "0" and cleared["secure"]
+    assert post(base + "/auth/refresh", headers={**xhr, "Cookie": f"erp_refresh={renewed.value}"})[0] == 401
+
+
 def test_full_flow_on_migrated_db_as_least_privilege_role(scratch, tmp_path):
     """R21: the real app under uvicorn, on a DB built ONLY from migrations (triggers + composite FKs), as the
     restricted role, driven over HTTP by scripts/smoke_e2e.py as a deployment is. The script runs with -I -S (no
@@ -347,5 +379,6 @@ def test_full_flow_on_migrated_db_as_least_privilege_role(scratch, tmp_path):
         r = subprocess.run(script, cwd=ROOT, env={**smoke_env, "SMOKE_PASSWORD": "not-the-password"},
                            capture_output=True, text=True, timeout=300)
         assert r.returncode == 1 and "SMOKE FAILED: POST /auth/login -> 401" in r.stderr, r.stdout + r.stderr
+        check_sessions_in_production(base, email, password)
     r = subprocess.run(script, cwd=ROOT, env=smoke_env, capture_output=True, text=True, timeout=300)  # API stopped
     assert r.returncode == 1 and f"SMOKE FAILED: cannot reach {base}" in r.stderr, r.stdout + r.stderr

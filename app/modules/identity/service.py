@@ -1,6 +1,8 @@
 """Tenants, users, roles and permissions. Other modules check permissions with allowed() and read tenant
 settings with tenant_settings(); nothing outside this module reads the tenants or users tables."""
+import base64
 import hashlib
+import hmac
 import logging
 import secrets
 from dataclasses import dataclass
@@ -18,7 +20,7 @@ from app.core.db import SessionLocal, utcnow
 from app.core.security import hash_password
 from app.modules.finance import service as finance
 
-from .models import LoginSession, PasswordResetToken, Tenant, User
+from .models import LoginSession, PasswordResetToken, RefreshToken, Tenant, User
 
 log = logging.getLogger("erp.identity")
 RESET_MINUTES = 30
@@ -177,15 +179,104 @@ def reset_password(db: Session, token: str, password: str, ip: str) -> User | No
     return user
 
 
-# ---- login sessions: one per login; every access token names one (sid) and works only while it is active
-def start_session(db: Session, user: User) -> LoginSession:
-    """A new session for a successful login, ending SESSION_MAX_DAYS after it. The caller commits."""
+# ---- login sessions: one per login; every access token names one (sid) and works only while it is active.
+# A session's refresh tokens form a chain: each is used once, and its successor is derived from it.
+_SUCCESSOR_KEY = hmac.new(settings.secret_key.encode(), b"erp refresh-token successor", hashlib.sha256).digest()
+
+
+@dataclass(frozen=True)
+class Grant:
+    """What a login or a refresh hands out. The same grant gives the same access token (issued_at is its iat)."""
+    user: User
+    session_id: int
+    refresh_token: str      # for the cookie only, never a response body; the database keeps its hash
+    refresh_max_age: int    # seconds it stays usable
+    issued_at: datetime
+
+
+def _successor(token: str) -> str:
+    """The refresh token that follows this one: HMAC-SHA256 of it under a key derived from SECRET_KEY. Derived rather
+    than stored, so a token presented again within the grace window gets the same successor back while the database
+    holds only hashes. Without SECRET_KEY nobody can compute it, and whoever has that key can sign access tokens."""
+    mac = hmac.new(_SUCCESSOR_KEY, token.encode(), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(mac).rstrip(b"=").decode()
+
+
+def _seconds(until: datetime, now: datetime) -> int:
+    return max(0, int((_utc(until) - now).total_seconds()))
+
+
+def _add_refresh(db: Session, session: LoginSession, token: str, now: datetime) -> RefreshToken:
+    """A refresh token of the session, usable for REFRESH_IDLE_HOURS and never past the session's end."""
+    row = RefreshToken(tenant_id=session.tenant_id, session_id=session.id, token_hash=_hash_token(token),
+                       created_at=now,
+                       expires_at=min(now + timedelta(hours=settings.refresh_idle_hours), _utc(session.expires_at)))
+    db.add(row)
+    return row
+
+
+def start_session(db: Session, user: User) -> Grant:
+    """A new session for a successful login, ending SESSION_MAX_DAYS after it, with its first refresh token (random).
+    The caller commits."""
     now = utcnow()
     session = LoginSession(tenant_id=user.tenant_id, user_id=user.id, created_at=now,
                            expires_at=now + timedelta(days=settings.session_max_days))
     db.add(session)
     db.flush()
-    return session
+    token = secrets.token_urlsafe(32)
+    row = _add_refresh(db, session, token, now)
+    return Grant(user, session.id, token, _seconds(row.expires_at, now), now)
+
+
+def _locked(db: Session, model, row_id: int):
+    return db.scalar(select(model).where(model.id == row_id).with_for_update()
+                     .execution_options(populate_existing=True))
+
+
+def refresh_session(db: Session, token: str, ip: str) -> Grant | None:
+    """Rotates a refresh token: marks it used and grants its successor. None when it does not work: unknown,
+    expired, or its session or user has ended. A used token presented again within REFRESH_REUSE_GRACE_SECONDS of its
+    rotation, while its successor is unused, gets that same successor and access token again (a lost response, two
+    tabs at once). Any other reuse is theft: the whole session ends. The caller commits in every case.
+    Locks the session, then the token (the order everywhere: user, session, token)."""
+    found = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == _hash_token(token)))
+    if found is None:
+        return None
+    session = _locked(db, LoginSession, found.session_id)
+    row = _locked(db, RefreshToken, found.id)
+    user, now = db.get(User, session.user_id), utcnow()
+    if not (user and user.active and _live(session, user, now)):
+        return None
+    following = _successor(token)
+    if row.used_at is None:
+        if _utc(row.expires_at) <= now:
+            return None  # unused for too long: over, not stolen
+        row.used_at = now
+        new = _add_refresh(db, session, following, now)
+        return Grant(user, session.id, following, _seconds(new.expires_at, now), now)
+    rotated_at = _utc(row.used_at)
+    nxt = db.scalar(select(RefreshToken).where(RefreshToken.tenant_id == session.tenant_id,
+                                               RefreshToken.session_id == session.id,
+                                               RefreshToken.token_hash == _hash_token(following))
+                    .with_for_update().execution_options(populate_existing=True))
+    if (nxt is not None and nxt.used_at is None and _utc(nxt.expires_at) > now
+            and now - rotated_at <= timedelta(seconds=settings.refresh_reuse_grace_seconds)):
+        return Grant(user, session.id, following, _seconds(nxt.expires_at, now), rotated_at)
+    session.revoked_at, session.revoked_reason = now, "reuse"
+    audit(db, Ctx(user.id, user.tenant_id, user.role), "user", user.id, "refresh_token_reuse",
+          {"ip": ip, "session": session.id})
+    log.warning("refresh token reused: session %s of user %s ended", session.id, user.id)
+    return None
+
+
+def end_session(db: Session, token: str) -> None:
+    """Logout: ends the session this refresh token (used or not) belongs to. The caller commits."""
+    found = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == _hash_token(token)))
+    if found is None:
+        return
+    session = _locked(db, LoginSession, found.session_id)
+    if session.revoked_at is None:
+        session.revoked_at, session.revoked_reason = utcnow(), "logout"
 
 
 def _live(session: LoginSession | None, user: User, now: datetime) -> bool:
@@ -199,7 +290,9 @@ def session_active(db: Session, user: User, session_id: int) -> bool:
 
 
 def end_sessions(db: Session, tenant_id: int, user_id: int, reason: str) -> None:
-    """Ends every active session of a user, and so every access and refresh token of theirs. The caller commits."""
+    """Ends every active session of a user, and so every access and refresh token of theirs. The caller commits.
+    Locks the user first, so two of these for one user queue up instead of locking sessions in different orders."""
+    db.execute(select(User.id).where(User.tenant_id == tenant_id, User.id == user_id).with_for_update())
     db.execute(update(LoginSession)
                .where(LoginSession.tenant_id == tenant_id, LoginSession.user_id == user_id,
                       LoginSession.revoked_at.is_(None))
