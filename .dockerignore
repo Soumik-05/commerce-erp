@@ -6,3 +6,5 @@ frontend/dist
 .pytest_cache
 .ruff_cache
 backups
+# secrets: no .env file, in any folder, may reach an image (.gitignore keeps them out of git)
+**/.env
