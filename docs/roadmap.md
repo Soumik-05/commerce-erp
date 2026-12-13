@@ -68,8 +68,9 @@ The GitHub Actions run on cc14a08 failed in two jobs (test and docker; pitr and 
   R20 and R21 fixed with their commits.
 
 ### 0.2 Close the README "known gaps"
-Each item is a separate step, in this order. Decided 2026-12-13: email and password reset (0.2.1), MFA (0.2.3) and
-the order of the frontend screens (0.2.8).
+Each item is a separate step, in this order. Decided 2026-12-13: email and password reset (0.2.1), MFA and the smoke
+test's TOTP secret (0.2.3), accounts payable at the supplier bill (0.2.7), and the frontend screens and their order
+(0.2.8).
 
 **0.2.1 Email and password reset.** Email goes through an `EmailSender` interface in `app/core`. Development and
 tests: an outbox, emails saved to a table (owned by core, like `audit_log`) that admins can read in development
@@ -96,12 +97,26 @@ user's MFA (audited). TOTP attempts are rate limited. The login screen gets the 
 screen in this step, since admins could not log in through the UI otherwise.
 - Behaviour change: every admin and approver login needs a code. The test helpers (`signup` and `login` in
   `tests/conftest.py`), `redteam_probe.py` and `scripts/api_fingerprint.py` enrol and answer codes; existing
-  assertions stay. Decision needed before coding: how `scripts/smoke_e2e.py` (standard library only, logs in as
-  an admin) answers codes, for example from a `SMOKE_TOTP_SECRET` (RFC 6238 needs only `hmac`).
+  assertions stay.
+- Smoke test: `scripts/smoke_e2e.py` logs in with codes it computes from `SMOKE_TOTP_SECRET`, the smoke admin's
+  base32 TOTP secret, with the standard library only (RFC 6238 with `hmac`). The value is never committed: locally
+  it is only in `.env` (git-ignored), in CI it is a GitHub Actions secret. The CI docker job enrols its fresh smoke
+  admin with that secret, so `app.bootstrap` gets a way to enrol a new admin with a TOTP secret read from the
+  environment (never from the command line). Replayed codes are refused, so a run in the same 30-second step as
+  the previous one waits for the next code. How to set it (the README documents this when the step is built):
+  - generate a value (20 random bytes in base32):
+    `python -c "import base64, secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())"`
+  - locally: add `SMOKE_TOTP_SECRET=<value>` to `.env`, enrol the smoke admin with the same value (`app.bootstrap`
+    for a new admin, or the secret the enrolment screen shows), and load `.env` into the shell that runs the
+    script (`set -a; . ./.env; set +a`);
+  - CI: in GitHub, Settings > Secrets and variables > Actions > New repository secret named `SMOKE_TOTP_SECRET`
+    (or `gh secret set SMOKE_TOTP_SECRET`); the docker job passes it to the bootstrap and smoke steps. GitHub does
+    not give secrets to workflows run for pull requests from forks.
 - Acceptance: an admin or approver without MFA can do nothing but enrol; login without the code fails when MFA is
   on; wrong and replayed codes fail; each backup code works once and only hashes are stored; an MFA reset is in
   the audit log and the user enrols again; other roles can turn MFA off only with a fresh code, admins and
-  approvers cannot; brute force on the code is rate limited.
+  approvers cannot; brute force on the code is rate limited; the smoke test passes with `SMOKE_TOTP_SECRET` in the
+  hardening test and in the CI docker job.
 
 **0.2.4 Redis-backed rate limiting.** A Redis version (production, selected by `REDIS_URL`) behind the limiter
 interface from 0.1b (R5); the in-memory version stays for tests and dev. Keys expire with the window, so memory
@@ -123,24 +138,34 @@ rows are never changed.
   receipt whose stock was already used is refused (no negative stock); the reconcile report stays consistent;
   the append-only triggers stay untouched.
 
-**0.2.7 Supplier bill with three-way match.** A supplier bill document with lines against PO lines; billed
-quantity cannot exceed received quantity; price differences beyond a tolerance need approval. Decision needed
-before coding: move AP from receipt to bill (receipt posts Dr Inventory / Cr GRNI, bill posts Dr GRNI / Cr AP,
-plus a price variance), or keep AP at receipt and use the bill as a control only. The first is standard but
-changes current receipt postings and their tests.
-- Acceptance: over-billing is refused; a price variance posts to its own account; supplier payments are
-  limited to approved bills; AP plus GRNI equals received value minus payments; idempotent bill posting.
+**0.2.7 Supplier bill with three-way match.** A supplier bill document with lines against PO lines. Accounts
+payable moves from the receipt to the bill:
+- Postings: a receipt posts Dr Inventory / Cr GRNI (a new liability account, "Goods Received Not Invoiced"). A
+  matched bill posts Dr GRNI / Cr AP, and a price difference within tolerance goes to a new expense account,
+  "Purchase Price Variance". A quantity or price beyond tolerance blocks the bill until it is approved (by
+  `purchase.approve`, as for POs). Supplier payments are limited to the billed, unpaid amount.
+- Cut-over: posted journals are never edited, so the change applies to receipts after the migration. Receipts
+  posted before it keep their Dr Inventory / Cr AP entries and stay payable as today (received value minus
+  payments), without a bill. The migration records, per PO line, the quantity received before it, so only
+  quantity received after it can be billed, and adds the two new accounts to every existing tenant.
+- GRNI report: goods received and not yet billed, per vendor, PO and line; its total equals the GRNI account.
+- Behaviour change: receipts credit GRNI instead of AP, and supplier payments (today
+  `POST /purchase-orders/{id}/payments`) are limited to billed, unpaid amounts instead of received value; the
+  affected tests change explicitly in the same commit.
+- Acceptance: a bill within tolerance posts at once, and one beyond it (quantity or price) is blocked until
+  approved; a price variance posts to its own account; payments never exceed the billed, unpaid amount;
+  receipts from before the migration keep their postings and stay payable as before; the GRNI report equals the
+  GRNI account; books balance; bill posting is idempotent.
 
 **0.2.8 Missing frontend screens**, in this order, each with the backend endpoints it needs first:
 1. Sales orders, invoices and payments (order list, create, confirm, ship, invoice, receive payment).
-2. Finance reports: trial balance, P&L, journals and stock valuation (journals need an endpoint that lists
-   journal entries).
-3. User admin: invite users, set roles (approver included), reset MFA. Needs `GET /users` and endpoints to
-   invite (by email, through the `EmailSender` of 0.2.1), change a role and reset MFA (0.2.3).
+2. Finance reports: trial balance, P&L, journals, stock valuation, and AR and AP lists. Journals need an endpoint
+   that lists journal entries; after 0.2.7 the AP list shows unpaid supplier bills and, from before 0.2.7,
+   unpaid receipts.
+3. User admin: invite users, set roles (approver included), reset MFA, deactivate users. Needs `GET /users` and
+   endpoints to invite (by email, through the `EmailSender` of 0.2.1), change a role and reset MFA (0.2.3);
+   deactivation exists (`POST /users/{user_id}/deactivate`).
 4. Production orders.
-
-Not in this list, though in the earlier plan: AR and AP lists, and deactivating users (the endpoint exists);
-confirm before building screens 2 and 3.
 - Acceptance: component tests for each screen (happy path, plain-language error, idempotency key reused on
   retry); the live contract test covers order-to-cash; a person checks the screens on a tablet in a real
   browser (the README notes this was never done).
