@@ -3,7 +3,10 @@ docker compose run --rm migrate python -m app.maintenance ...).
 
   python -m app.maintenance purge-idempotency [days]   idempotency keys older than days (0 or more, default 7)
   python -m app.maintenance purge-sessions <days>      login sessions that ended or expired more than days ago (0 or
-                                                       more), with their refresh tokens; active sessions stay"""
+                                                       more), with their refresh tokens; active sessions stay
+  python -m app.maintenance rotate-mfa-key             re-encrypts every two-factor secret with MFA_ENCRYPTION_KEY
+                                                       (the previous keys in MFA_ENCRYPTION_KEYS_OLD); exit 1 if
+                                                       some secret no key opens"""
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -46,5 +49,13 @@ if __name__ == "__main__":
         with SessionLocal() as s:
             sessions, tokens = identity.purge_sessions(s, days)
         print(f"deleted {sessions} sessions and {tokens} refresh tokens")
+    elif command == "rotate-mfa-key" and len(sys.argv) == 2:
+        with SessionLocal() as s:
+            done = identity.rotate_mfa_key(s)
+        print(f"re-encrypted {done.re_encrypted} secrets; {done.current} were under the current key")
+        for email in done.failed:
+            print(f"cannot decrypt the two-factor secret of {email}: its key is in neither MFA_ENCRYPTION_KEY nor "
+                  "MFA_ENCRYPTION_KEYS_OLD", file=sys.stderr)
+        sys.exit(1 if done.failed else 0)
     else:
         sys.exit(__doc__)

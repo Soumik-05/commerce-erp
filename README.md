@@ -52,6 +52,9 @@ Sales order (draft -> confirmed -> shipped -> invoiced -> paid): `Dr COGS / Cr I
   from `SECRET_KEY`, so nothing reversible is stored. Any other reuse is theft: the whole session ends, and it is in
   the audit log. `POST /auth/logout` ends this device's session. Refresh and logout need an `X-Requested-With`
   header (CSRF); with `CORS_ORIGINS` set, credentials are allowed for those origins only (`*` refuses to start).
+- Two-factor authentication (TOTP, any authenticator app): see "Two-factor authentication". The secret is stored
+  encrypted (AES-256-GCM under `MFA_ENCRYPTION_KEY`), backup codes as SHA-256 only; a code works once, and failed
+  codes are rate limited per user and per IP.
 
 ## Database (PostgreSQL 16 in production; SQLite only for fast tests/dev)
 Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and a concurrent-approval race):
@@ -78,6 +81,7 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
     pytest -q -n auto                                            # SQLite (fast); Postgres tests skip
     TEST_DATABASE_URL=postgresql+psycopg2://u:p@localhost/erp_test pytest -q -n auto   # full suite on PostgreSQL
     export SECRET_KEY=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 16) APP_DB_PASSWORD=$(openssl rand -hex 16)
+    export MFA_ENCRYPTION_KEY=$(openssl rand -hex 32)            # back it up: see "Two-factor authentication"
     export EMAIL_BACKEND=disabled                                # or smtp with its settings: see "Email"
     docker compose up --build    # migrate: alembic as the owner; roles: db/roles.sql as the owner; then the API as erp_app
     docker compose exec api python -m app.bootstrap "Company" admin@example.com 'long-password'   # first admin
@@ -109,6 +113,31 @@ Code sends email through one sender (`app/core/mail.py`), chosen by `EMAIL_BACKE
 In production `EMAIL_BACKEND` must be set: the API refuses to start without it, with `outbox`, or with `smtp` and a
 missing or invalid setting. Keep the values in `.env` next to `docker-compose.yml` (git-ignored, and `.dockerignore`
 keeps every `.env` out of the image); compose passes them to the API.
+
+## Two-factor authentication
+Codes from any authenticator app (TOTP, RFC 6238: SHA-1, 6 digits, 30 seconds), plus 10 backup codes.
+- Turning it on, signed in: `POST /auth/mfa/setup` answers a new secret and its `otpauth://` URI (for a QR code);
+  `POST /auth/mfa/confirm` with a code from the app turns it on and answers the 10 backup codes, shown this once. A
+  setup not confirmed within 15 minutes must start again. `GET /auth/mfa` says whether it is on and how many backup
+  codes are left; `POST /auth/mfa/disable` with a code turns it off.
+- Signing in with it on takes two steps: `POST /auth/login` with the password answers
+  `{"mfa": "code", "mfa_token": ..., "expires_in": 600}` and no session; `POST /auth/login/code` with that
+  `mfa_token` and a code (from the app, or a backup code) starts the session. The `mfa_token` lasts 10 minutes, is
+  signed with a key of its own (it never passes as an access token), and stops working after a password change or a
+  deactivation. A password reset leaves two-factor on.
+- A code works once: one for the same or an earlier 30-second step than the last one accepted is refused, and each
+  backup code works once (its use is in the audit log, with how many are left). Codes from the previous and next
+  step are accepted (clock drift). Failed codes per 15 minutes: 5 per user from anywhere (`RATE_MFA_USER`), 20 per
+  IP (`RATE_MFA_IP`); a right code does not reset them. Turning it on or off is in the audit log.
+- `MFA_ENCRYPTION_KEY` (64 hex characters: `openssl rand -hex 32`) encrypts the secrets: required in every
+  environment (the API, the migrate service and app.maintenance refuse to start without it, or with the
+  `SECRET_KEY` value). Keep it in `.env` and back it up apart from the database dumps: without it no stored secret
+  can be read. Each secret is stored as `v1:<key id>:...`, the key id being 8 hex characters derived from the key.
+- Rotating the key: put the new key in `MFA_ENCRYPTION_KEY` and the previous one in `MFA_ENCRYPTION_KEYS_OLD`
+  (comma-separated if several; these only decrypt), restart, then run
+  `docker compose run --rm migrate python -m app.maintenance rotate-mfa-key`. It re-encrypts every secret with the
+  current key and prints how many; it exits 1 and names the users whose secret no configured key opens. Once it
+  reports none, remove the old keys from `MFA_ENCRYPTION_KEYS_OLD`. Backup codes are plain hashes and need no key.
 
 ## Code layout
 A modular monolith (`docs/refactor_plan.md`):
@@ -173,6 +202,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
     deactivation) or expired more than 30 days ago, with their refresh tokens; `<days>` is required, 0 or more.
     Active sessions are never touched, nor the used refresh tokens of active sessions (a replay of one must still
     end the session). Prints how many sessions and refresh tokens it deleted.
+- **Key rotation**, as the DB owner: `rotate-mfa-key` (see "Two-factor authentication").
 - **Point-in-time recovery:** `db/postgresql.archiving.conf` (WAL archiving) and `scripts/pitr_drill.sh`, which archives WAL, takes a
   base backup, deletes data, restores to just before the delete and verifies. Passed on local PostgreSQL 16; CI runs it in a `postgres:16` container.
   Use UTC for `recovery_target_time` (a `TZH` timestamp silently drops the minutes of offsets such as +05:30).
@@ -187,7 +217,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   smoke test passed) and CI runs them on every push; base images are not pinned by digest and there is no reverse
   proxy yet (roadmap 0.2.9). Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
 - No point-in-time recovery / WAL archiving, connection pooler, or replica. Backups are logical dumps.
-- Rate limiting is in-process (one worker); use Redis for several. No MFA/SSO.
+- Rate limiting is in-process (one worker); use Redis for several. No SSO.
 - No reversal/return documents, period close, partial shipments, reservations, multi-currency;
   GST is a flat rate (no CGST/SGST/IGST split, no e-invoicing).
 - No frontend and no AI layer yet. No monitoring beyond health check and logs. No load testing.

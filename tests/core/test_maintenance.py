@@ -11,10 +11,11 @@ from app.core.config import settings
 from app.core.db import SessionLocal
 from app.core.idempotency import IdempotencyKey
 from app.maintenance import purge_idempotency
+from app.modules.identity import mfa
 from app.modules.identity import service as identity
-from app.modules.identity.models import LoginSession, RefreshToken
+from app.modules.identity.models import LoginSession, MfaFactor, RefreshToken
 
-from tests.conftest import APP_DB_URL, ROOT
+from tests.conftest import APP_DB_URL, ROOT, enable_mfa, login, user
 
 
 def test_purge_removes_only_old_idempotency_keys(client):
@@ -98,8 +99,8 @@ def test_purge_sessions_with_zero_days_still_never_touches_an_active_session(cli
         identity.purge_sessions(db, days=-1)   # a cutoff in the future would reach sessions that are still active
 
 
-def maintenance(*args):
-    env = {**os.environ, "DATABASE_URL": APP_DB_URL}   # the test runs as the database owner
+def maintenance(*args, **env):
+    env = {**os.environ, "DATABASE_URL": APP_DB_URL, **env}   # the test runs as the database owner
     return subprocess.run([sys.executable, "-m", "app.maintenance", *args], cwd=ROOT, env=env,
                           capture_output=True, text=True, timeout=120)
 
@@ -131,3 +132,39 @@ def test_purge_idempotency_refuses_a_negative_number_of_days(client):
     assert r.returncode == 0 and r.stdout.strip() == "deleted 0 keys", r.stdout + r.stderr
     r = maintenance("purge-idempotency", "0")                          # 0 is allowed: every key made before now
     assert r.returncode == 0 and r.stdout.strip() == "deleted 1 keys", r.stdout + r.stderr
+
+
+# ---- rotate-mfa-key: two-factor secrets re-encrypted under the current MFA_ENCRYPTION_KEY
+def secrets_by_key():
+    with SessionLocal() as db:
+        boxes = db.scalars(sa.select(MfaFactor.secret).where(MfaFactor.secret.is_not(None))).all()
+    return sorted(b.split(":")[1] for b in boxes)
+
+
+def test_rotate_mfa_key_re_encrypts_every_secret_under_the_new_key(client, world, monkeypatch):
+    old, new = settings.mfa_encryption_key, "c3" * 32
+    on = user(client, world, "p@acme.com", "purchaser")
+    enable_mfa(client, on)
+    pending = user(client, world, "q@acme.com", "sales")
+    assert client.post("/auth/mfa/setup", headers=pending).status_code == 200     # pending secrets are kept too
+    old_id, new_id = mfa.Keyring(old).current_id, mfa.Keyring(new).current_id
+    assert secrets_by_key() == [old_id, old_id]
+    monkeypatch.setattr(mfa, "keyring", mfa.Keyring(new))
+    r = client.post("/auth/login", data={"username": "p@acme.com", "password": "supersecret1"})
+    assert client.post("/auth/login/code", json={"mfa_token": r.json()["mfa_token"], "code": "123456"}).status_code == 503
+    r = maintenance("rotate-mfa-key", MFA_ENCRYPTION_KEY=new, MFA_ENCRYPTION_KEYS_OLD=old)
+    assert r.returncode == 0 and r.stdout.strip() == "re-encrypted 2 secrets; 0 were under the current key", r.stdout + r.stderr
+    assert secrets_by_key() == [new_id, new_id]
+    assert login(client, "p@acme.com")                  # the API with the new key only: codes work
+    r = maintenance("rotate-mfa-key", MFA_ENCRYPTION_KEY=new, MFA_ENCRYPTION_KEYS_OLD=old)
+    assert r.returncode == 0 and r.stdout.strip() == "re-encrypted 0 secrets; 2 were under the current key"
+
+
+def test_rotate_mfa_key_names_the_users_whose_secret_no_key_opens(client, world):
+    enable_mfa(client, user(client, world, "p@acme.com", "purchaser"))
+    lost = mfa.Keyring(settings.mfa_encryption_key).current_id
+    r = maintenance("rotate-mfa-key", MFA_ENCRYPTION_KEY="d4" * 32)  # the old key is not given
+    assert r.returncode == 1 and r.stdout.strip() == "re-encrypted 0 secrets; 0 were under the current key"
+    assert ("cannot decrypt the two-factor secret of p@acme.com: its key is in neither MFA_ENCRYPTION_KEY nor "
+            "MFA_ENCRYPTION_KEYS_OLD") in r.stderr, r.stderr
+    assert secrets_by_key() == [lost]                   # left as it was

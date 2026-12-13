@@ -1,6 +1,7 @@
 import os, sys, tempfile, time, statistics
 os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/rt.db"
 os.environ["SECRET_KEY"] = "k" * 40; os.environ["ENV"] = "production"; os.environ["RATE_REGISTER"] = "8"
+os.environ["MFA_ENCRYPTION_KEY"] = os.urandom(32).hex(); os.environ.pop("MFA_ENCRYPTION_KEYS_OLD", None)
 os.environ["ALLOW_SIGNUP"] = "true"  # signup is off unless set; the probes sign companies up and attack the signup limit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from decimal import Decimal as D

@@ -140,6 +140,14 @@ screen in this step, since admins could not log in through the UI otherwise.
   the audit log and the user enrols again; other roles can turn MFA off only with a fresh code, admins and
   approvers cannot; brute force on the code is rate limited; the smoke test passes with `SMOKE_TOTP_SECRET` in the
   hardening test and in the CI docker job.
+- Decided 2026-12-13: the TOTP secret is encrypted (AES-256-GCM) under a required `MFA_ENCRYPTION_KEY`; each stored
+  secret names its key, `MFA_ENCRYPTION_KEYS_OLD` decrypts only, and `python -m app.maintenance rotate-mfa-key`
+  re-encrypts every secret with the current key. A lost-device recovery command (`reset-mfa`) for the DB owner. CI
+  generates a throwaway `MFA_ENCRYPTION_KEY`; only `SMOKE_TOTP_SECRET` is a repository secret. The enrolment screen
+  draws the QR code in the browser.
+- Status: in progress. Done: two-factor for the users who turn it on, the encrypted secret and its key rotation
+  (commit "Two-factor authentication (TOTP) for users who turn it on"). Next: required for admins and approvers,
+  then the login screens.
 
 **0.2.4 Redis-backed rate limiting.** A Redis version (production, selected by `REDIS_URL`) behind the limiter
 interface from 0.1b (R5); the in-memory version stays for tests and dev. Keys expire with the window, so memory

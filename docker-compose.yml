@@ -13,6 +13,9 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg2://erp:${POSTGRES_PASSWORD}@db:5432/erp
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      # two-factor secrets are encrypted with it (rotate-mfa-key runs here; README "Two-factor authentication")
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?set MFA_ENCRYPTION_KEY (openssl rand -hex 32)}
+      MFA_ENCRYPTION_KEYS_OLD: ${MFA_ENCRYPTION_KEYS_OLD:-}
     depends_on: {db: {condition: service_healthy}}
     restart: "no"
   roles:     # then, as the OWNER, creates or updates the least-privilege erp_app role (db/roles.sql), then exits
@@ -33,6 +36,8 @@ services:
       # Only ever erp_app: in production the API refuses to start as the owner or a superuser.
       DATABASE_URL: postgresql+psycopg2://erp_app:${APP_DB_PASSWORD:?set APP_DB_PASSWORD}@db:5432/erp
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?set MFA_ENCRYPTION_KEY (openssl rand -hex 32)}
+      MFA_ENCRYPTION_KEYS_OLD: ${MFA_ENCRYPTION_KEYS_OLD:-}   # previous keys, comma-separated: decrypt only
       ENV: production
       ALLOW_SIGNUP: "false"   # create the first admin with: python -m app.bootstrap
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}   # your reverse proxy's IP, so per-IP limits work

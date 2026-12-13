@@ -14,6 +14,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -57,6 +58,8 @@ os.environ["EMAIL_BACKEND"] = "outbox"
 for _name in [n for n in os.environ if n.startswith("SMTP_") or n == "PUBLIC_URL"]:
     del os.environ[_name]
 os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough-32+chars"
+os.environ["MFA_ENCRYPTION_KEY"] = "5ec0" * 16   # 64 hex characters: encrypts two-factor secrets (tests only)
+os.environ.pop("MFA_ENCRYPTION_KEYS_OLD", None)
 APP_DB_URL = os.environ["DATABASE_URL"]
 
 import pytest
@@ -64,6 +67,7 @@ from fastapi.testclient import TestClient
 
 from app.core.db import Base, engine
 from app.main import app
+from app.modules.identity import mfa
 
 
 def _drop_crashed_runs_databases(admin):
@@ -217,6 +221,7 @@ def client(fresh_db):
     from app.core.ratelimit import limiter
     limiter.reset()
     with TestClient(app) as c:
+        c.mfa_secrets = {}   # email -> TOTP secret, for the users of this test who turned two-factor on
         yield c
 
 
@@ -227,9 +232,43 @@ def signup(client, company="Acme Mfg", email="admin@acme.com"):
 
 
 def login(client, email, password="supersecret1"):
+    """Signs in, answering the code step with a fresh code when the user has two-factor authentication on."""
     r = client.post("/auth/login", data={"username": email, "password": password})
     assert r.status_code == 200, r.text
+    if "mfa" in r.json():
+        r = client.post("/auth/login/code", json={"mfa_token": r.json()["mfa_token"],
+                                                  "code": fresh_code(client.mfa_secrets[email])})
+        assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+# ---- two-factor codes (roadmap 0.2.3). next_step() moves the app's TOTP clock (mfa.clock) one 30-second step on, so
+# every code a helper makes is from a step no login has used yet, as a login a minute later would be; a code used
+# twice is still refused.
+_totp_ahead = [0.0]
+mfa.clock = lambda: time.time() + _totp_ahead[0]
+
+
+def next_step() -> float:
+    """Moves the app's TOTP clock one step on and returns its time."""
+    _totp_ahead[0] += mfa.STEP
+    return mfa.clock()
+
+
+def fresh_code(secret: str) -> str:
+    return mfa.totp(secret, next_step())
+
+
+def enable_mfa(client, h) -> tuple[str, list[str]]:
+    """Turns two-factor authentication on for the user of h (setup, then a code); returns the secret and the backup
+    codes, and keeps the secret for login()."""
+    r = client.post("/auth/mfa/setup", headers=h)
+    assert r.status_code == 200, r.text
+    secret = r.json()["secret"]
+    r = client.post("/auth/mfa/confirm", headers=h, json={"code": fresh_code(secret)})
+    assert r.status_code == 200, r.text
+    client.mfa_secrets[client.get("/me", headers=h).json()["email"]] = secret
+    return secret, r.json()["backup_codes"]
 
 
 @pytest.fixture

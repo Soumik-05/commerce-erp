@@ -5,11 +5,11 @@ import hashlib
 import hmac
 import logging
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core import mail
@@ -20,7 +20,8 @@ from app.core.db import SessionLocal, utcnow
 from app.core.security import hash_password
 from app.modules.finance import service as finance
 
-from .models import LoginSession, PasswordResetToken, RefreshToken, Tenant, User
+from . import mfa
+from .models import LoginSession, MfaBackupCode, MfaFactor, PasswordResetToken, RefreshToken, Tenant, User
 
 log = logging.getLogger("erp.identity")
 RESET_MINUTES = 30
@@ -215,11 +216,11 @@ def _add_refresh(db: Session, session: LoginSession, token: str, now: datetime) 
     return row
 
 
-def start_session(db: Session, user: User) -> Grant:
+def start_session(db: Session, user: User, mfa: bool = False) -> Grant:
     """A new session for a successful login, ending SESSION_MAX_DAYS after it, with its first refresh token (random).
-    The caller commits."""
+    mfa: the login took a code too. The caller commits."""
     now = utcnow()
-    session = LoginSession(tenant_id=user.tenant_id, user_id=user.id, created_at=now,
+    session = LoginSession(tenant_id=user.tenant_id, user_id=user.id, created_at=now, mfa=mfa,
                            expires_at=now + timedelta(days=settings.session_max_days))
     db.add(session)
     db.flush()
@@ -318,3 +319,182 @@ def purge_sessions(db: Session, days: int) -> tuple[int, int]:
     sessions = db.execute(delete(LoginSession).where(LoginSession.id.in_(over))).rowcount
     db.commit()
     return sessions, tokens
+
+
+# ---- two-factor authentication (roadmap 0.2.3): an authenticator app (TOTP) and 10 backup codes. Every change locks
+# the user row first, then the factor (the order everywhere: user, factor, session, token), so one user's codes are
+# checked one at a time: a code or a backup code cannot be used twice at once.
+MFA_REQUIRED_ROLES: frozenset[str] = frozenset()
+SETUP_MINUTES = 15       # a setup not confirmed by then must start again
+BACKUP_CODES = 10
+MFA_UNAVAILABLE = "Two-factor authentication is not available; ask an administrator"
+
+
+class MfaProblem(Exception):
+    """A two-factor request that cannot go ahead: the status and message to answer with."""
+
+    def __init__(self, status: int, detail: str):
+        super().__init__(detail)
+        self.status, self.detail = status, detail
+
+
+def mfa_required(role: str) -> bool:
+    return role in MFA_REQUIRED_ROLES
+
+
+def _lock_user(db: Session, user: User) -> User:
+    return db.scalar(select(User).where(User.tenant_id == user.tenant_id, User.id == user.id)
+                     .with_for_update().execution_options(populate_existing=True))
+
+
+def _live_factor(db: Session, user: User, lock: bool = False) -> MfaFactor | None:
+    q = select(MfaFactor).where(MfaFactor.tenant_id == user.tenant_id, MfaFactor.user_id == user.id,
+                                MfaFactor.revoked_at.is_(None))
+    if lock:
+        q = q.with_for_update().execution_options(populate_existing=True)
+    return db.scalar(q)
+
+
+def _revoke(factor: MfaFactor, reason: str, now: datetime) -> None:
+    factor.revoked_at, factor.revoked_reason, factor.secret = now, reason, None   # no secret kept once revoked
+
+
+def _backup_codes_left(db: Session, factor: MfaFactor) -> int:
+    return db.scalar(select(func.count()).select_from(MfaBackupCode)
+                     .where(MfaBackupCode.tenant_id == factor.tenant_id, MfaBackupCode.factor_id == factor.id,
+                            MfaBackupCode.used_at.is_(None)))
+
+
+def mfa_enabled(db: Session, user: User) -> bool:
+    factor = _live_factor(db, user)
+    return factor is not None and factor.confirmed_at is not None
+
+
+def mfa_status(db: Session, user: User) -> dict:
+    factor = _live_factor(db, user)
+    on = factor is not None and factor.confirmed_at is not None
+    return {"enabled": on, "required": mfa_required(user.role),
+            "backup_codes_left": _backup_codes_left(db, factor) if on else 0}
+
+
+def login_step(db: Session, user: User) -> str | None:
+    """What a login with the right password still needs: "code" when the user has two-factor on, else nothing."""
+    return "code" if mfa_enabled(db, user) else None
+
+
+def begin_mfa_setup(db: Session, user: User) -> tuple[str, str]:
+    """A new secret, kept pending (encrypted) until a code from the app confirms it; replaces a pending one. Returns
+    the secret and its otpauth:// URI (for the QR code). The caller commits."""
+    _lock_user(db, user)
+    factor, now = _live_factor(db, user, lock=True), utcnow()
+    if factor is not None and factor.confirmed_at is not None:
+        raise MfaProblem(409, "Two-factor authentication is already on")
+    if factor is not None:
+        _revoke(factor, "replaced", now)
+        db.flush()   # before the new row: one live factor per user (ux_mfa_factors_live)
+    secret = mfa.new_secret()
+    db.add(MfaFactor(tenant_id=user.tenant_id, user_id=user.id, created_at=now,
+                     secret=mfa.keyring.encrypt(secret, user.tenant_id, user.id)))
+    return secret, mfa.otpauth_uri(secret, db.get(Tenant, user.tenant_id).name, user.email)
+
+
+def _secret(factor: MfaFactor) -> str:
+    try:
+        return mfa.keyring.decrypt(factor.secret, factor.tenant_id, factor.user_id)
+    except ValueError:
+        log.error("cannot decrypt the two-factor secret of user %s: its key is in neither MFA_ENCRYPTION_KEY nor "
+                  "MFA_ENCRYPTION_KEYS_OLD", factor.user_id)
+        raise MfaProblem(503, MFA_UNAVAILABLE)
+
+
+def confirm_mfa_setup(db: Session, user: User, code: str) -> list[str] | None:
+    """Turns two-factor on with a code from the app for the pending secret, and returns the 10 backup codes (shown
+    this once). None, with nothing changed, when the code is wrong. The caller commits."""
+    _lock_user(db, user)
+    factor, now = _live_factor(db, user, lock=True), utcnow()
+    if factor is not None and factor.confirmed_at is not None:
+        raise MfaProblem(409, "Two-factor authentication is already on")
+    if factor is None or _utc(factor.created_at) <= now - timedelta(minutes=SETUP_MINUTES):
+        raise MfaProblem(400, "Setup expired; start again")
+    step = mfa.matching_step(_secret(factor), code, mfa.clock(), factor.last_step) if mfa.is_totp_code(code) else None
+    if step is None:
+        return None
+    factor.confirmed_at, factor.last_step = now, step
+    codes = mfa.new_backup_codes(BACKUP_CODES)
+    db.add_all(MfaBackupCode(tenant_id=factor.tenant_id, factor_id=factor.id, code_hash=mfa.backup_code_hash(c))
+               for c in codes)
+    audit(db, Ctx(user.id, user.tenant_id, user.role), "user", user.id, "mfa_enabled")
+    return codes
+
+
+def check_mfa_code(db: Session, user: User, code: str, ip: str) -> bool:
+    """Whether code is the user's second factor, and spends it: a code from the app for a step after the last one
+    accepted, or one of their unused backup codes (audited, with how many are left). The caller commits when True."""
+    _lock_user(db, user)
+    factor = _live_factor(db, user, lock=True)
+    if factor is None or factor.confirmed_at is None:
+        return False
+    if mfa.is_totp_code(code):
+        step = mfa.matching_step(_secret(factor), code, mfa.clock(), factor.last_step)
+        if step is None:
+            return False
+        factor.last_step = step
+        return True
+    digest = mfa.backup_code_hash(code)
+    spent = digest is not None and db.execute(
+        update(MfaBackupCode).where(MfaBackupCode.tenant_id == factor.tenant_id, MfaBackupCode.factor_id == factor.id,
+                                    MfaBackupCode.code_hash == digest, MfaBackupCode.used_at.is_(None))
+        .values(used_at=utcnow())).rowcount == 1
+    if spent:
+        audit(db, Ctx(user.id, user.tenant_id, user.role), "user", user.id, "mfa_backup_code_used",
+              {"left": _backup_codes_left(db, factor), "ip": ip})
+    return spent
+
+
+def disable_mfa(db: Session, user: User, code: str, ip: str) -> bool:
+    """Turns two-factor off, with a code (from the app or a backup code), for a role that does not require it. False,
+    with nothing changed, when the code is wrong. The caller commits."""
+    if mfa_required(user.role):
+        raise MfaProblem(403, "Two-factor authentication is required for your role")
+    if not mfa_enabled(db, user):
+        raise MfaProblem(409, "Two-factor authentication is not on")
+    if not check_mfa_code(db, user, code, ip):
+        return False
+    _revoke(_live_factor(db, user, lock=True), "disabled", utcnow())
+    audit(db, Ctx(user.id, user.tenant_id, user.role), "user", user.id, "mfa_disabled")
+    return True
+
+
+def mark_session_mfa(db: Session, ctx: Ctx) -> None:
+    """The request's session now counts as opened with a second factor (two-factor was just turned on in it)."""
+    db.execute(update(LoginSession).where(LoginSession.tenant_id == ctx.tenant_id, LoginSession.id == ctx.session_id,
+                                          LoginSession.user_id == ctx.user_id).values(mfa=True))
+
+
+@dataclass
+class MfaRotation:
+    re_encrypted: int = 0
+    current: int = 0              # already under the current key
+    failed: list[str] = field(default_factory=list)   # emails of the users whose secret no configured key opens
+
+
+def rotate_mfa_key(db: Session) -> MfaRotation:
+    """Re-encrypts every stored two-factor secret (pending ones too) under the current MFA_ENCRYPTION_KEY; the old
+    keys of MFA_ENCRYPTION_KEYS_OLD open them. A secret that no key opens is left as it is and its user listed. For
+    the database owner (python -m app.maintenance rotate-mfa-key). Commits."""
+    out = MfaRotation()
+    factors = db.scalars(select(MfaFactor).where(MfaFactor.secret.is_not(None)).order_by(MfaFactor.id)
+                         .with_for_update()).all()
+    for factor in factors:
+        if mfa.keyring.key_id(factor.secret) == mfa.keyring.current_id:
+            out.current += 1
+            continue
+        try:
+            secret = mfa.keyring.decrypt(factor.secret, factor.tenant_id, factor.user_id)
+        except ValueError:
+            out.failed.append(db.get(User, factor.user_id).email)
+            continue
+        factor.secret = mfa.keyring.encrypt(secret, factor.tenant_id, factor.user_id)
+        out.re_encrypted += 1
+    db.commit()
+    return out

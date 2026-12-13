@@ -40,6 +40,26 @@ def test_app_refuses_a_reuse_window_over_a_minute_or_below_zero():
         assert run_py("import app.core.config", SECRET_KEY="k" * 32, REFRESH_REUSE_GRACE_SECONDS=value).returncode == 0
 
 
+# ---- 0.2.3: the key that encrypts two-factor secrets, and the old ones that still decrypt after a rotation
+@pytest.mark.parametrize("value", ["", "abc", "g" * 64, "a1" * 31, "a1" * 33])
+def test_app_refuses_a_missing_or_malformed_mfa_key(value):
+    r = run_py("import app.core.config", SECRET_KEY="k" * 32, MFA_ENCRYPTION_KEY=value)
+    assert r.returncode != 0 and "MFA_ENCRYPTION_KEY must be 64 hex characters (try: openssl rand -hex 32)" in r.stderr
+
+
+def test_app_refuses_the_secret_key_as_mfa_key_and_bad_old_keys():
+    r = run_py("import app.core.config", SECRET_KEY="a1" * 32, MFA_ENCRYPTION_KEY="A1" * 32)
+    assert r.returncode != 0 and "MFA_ENCRYPTION_KEY must not be the same as SECRET_KEY" in r.stderr
+    key = dict(SECRET_KEY="k" * 32, MFA_ENCRYPTION_KEY="b2" * 32)
+    r = run_py("import app.core.config", **key, MFA_ENCRYPTION_KEYS_OLD="c3" * 32 + ",nope")
+    assert r.returncode != 0 and "MFA_ENCRYPTION_KEYS_OLD must be keys of 64 hex characters, separated by commas" in r.stderr
+    r = run_py("import app.core.config", **key, MFA_ENCRYPTION_KEYS_OLD="c3" * 32 + "," + "B2" * 32)
+    assert r.returncode != 0 and "MFA_ENCRYPTION_KEYS_OLD must not list the current MFA_ENCRYPTION_KEY" in r.stderr
+    code = "from app.core.config import settings as s; print(len(s.mfa_encryption_keys_old), 'b2' in repr(s))"
+    r = run_py(code, **key, MFA_ENCRYPTION_KEYS_OLD=f" {'c3' * 32} , {'d4' * 32},")
+    assert r.returncode == 0 and r.stdout.split() == ["2", "False"], r.stderr   # keys never in a repr (logs)
+
+
 PREFLIGHT = """
 from fastapi.testclient import TestClient
 from app.main import app

@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, Numeric, String
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, Numeric, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, Money, tenant_unique, tfk, utcnow
@@ -57,6 +57,8 @@ class LoginSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_reason: Mapped[str | None] = mapped_column(String(20))
+    # opened with a second factor (a code), not with the password alone
+    mfa: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
 
 class RefreshToken(Base):
@@ -72,4 +74,37 @@ class RefreshToken(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MfaFactor(Base):
+    """A user's authenticator app: its TOTP secret, encrypted (mfa.Keyring). Pending from setup until a code confirms
+    it (confirmed_at); live until revoked (revoked_reason: replaced by a new setup, disabled, reset), and a revoked
+    factor keeps no secret. At most one live factor per user. last_step is the last 30-second step whose code was
+    accepted: a code works once, and no older code after it."""
+    __tablename__ = "mfa_factors"
+    __table_args__ = (tfk("mfa_factors", "user_id", "users"), tenant_unique("mfa_factors"),
+                      Index("ux_mfa_factors_live", "tenant_id", "user_id", unique=True,
+                            postgresql_where=text("revoked_at IS NULL"), sqlite_where=text("revoked_at IS NULL")))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    user_id: Mapped[int] = mapped_column(Integer)
+    secret: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_reason: Mapped[str | None] = mapped_column(String(20))
+    last_step: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class MfaBackupCode(Base):
+    """One of a factor's 10 backup codes, kept as a SHA-256 only (mfa.backup_code_hash). Works once (used_at), and
+    only while its factor is live."""
+    __tablename__ = "mfa_backup_codes"
+    __table_args__ = (tfk("mfa_backup_codes", "factor_id", "mfa_factors"),
+                      Index("ix_mfa_backup_codes_factor", "tenant_id", "factor_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    factor_id: Mapped[int] = mapped_column(Integer)
+    code_hash: Mapped[str] = mapped_column(String(64))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

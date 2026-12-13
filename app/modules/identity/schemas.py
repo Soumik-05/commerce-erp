@@ -32,3 +32,13 @@ class NewUser(BaseModel):
     role: str
     _lower = field_validator("email")(lambda v: v.lower())
     _pw = field_validator("password")(_pw)
+
+
+class MfaCode(BaseModel):
+    """A code from the authenticator app (6 digits) or a backup code."""
+    code: str = Field(min_length=1, max_length=40)
+
+
+class MfaLoginCode(MfaCode):
+    """The second step of a login: the mfa_token the password step answered with, and a code."""
+    mfa_token: str = Field(min_length=1, max_length=2000)

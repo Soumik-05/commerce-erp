@@ -1,4 +1,5 @@
 import os
+import re
 from dataclasses import dataclass, field
 
 DEFAULT_SECRET = "change-me-in-production"
@@ -27,6 +28,15 @@ class Settings:
     # one IP for any address (no sweeping), which also caps failed confirms from one IP
     rate_reset_email: int = int(os.getenv("RATE_RESET_EMAIL", "5"))
     rate_reset_ip: int = int(os.getenv("RATE_RESET_IP", "20"))
+    # two-factor codes per 15 min: failures for one user (from anywhere) and from one IP (for any user)
+    rate_mfa_user: int = int(os.getenv("RATE_MFA_USER") or "5")
+    rate_mfa_ip: int = int(os.getenv("RATE_MFA_IP") or "20")
+    # Two-factor secrets are stored encrypted with this key (64 hex characters: openssl rand -hex 32). After a
+    # rotation the previous keys go in MFA_ENCRYPTION_KEYS_OLD (comma-separated): they only decrypt, until
+    # `python -m app.maintenance rotate-mfa-key` has re-encrypted every secret with the current key.
+    mfa_encryption_key: str = field(default=(os.getenv("MFA_ENCRYPTION_KEY") or "").strip(), repr=False)
+    mfa_encryption_keys_old: tuple = field(repr=False, default=tuple(
+        k.strip() for k in (os.getenv("MFA_ENCRYPTION_KEYS_OLD") or "").split(",") if k.strip()))
     cors_origins: tuple = tuple(o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip())
     max_body_bytes: int = int(os.getenv("MAX_BODY_BYTES", str(1024 * 1024)))  # request body; /imports/* has its own
     max_lines: int = 200
@@ -50,6 +60,16 @@ settings = Settings()
 # Fails in EVERY environment: a guessable key lets anyone forge admin tokens.
 if settings.secret_key == DEFAULT_SECRET or len(settings.secret_key) < 32:
     raise RuntimeError("SECRET_KEY must be set and at least 32 characters (try: openssl rand -hex 32)")
+# Fails in every environment too: without the key no two-factor secret can be stored or read.
+_HEX_KEY = re.compile(r"[0-9a-fA-F]{64}")
+if not _HEX_KEY.fullmatch(settings.mfa_encryption_key):
+    raise RuntimeError("MFA_ENCRYPTION_KEY must be 64 hex characters (try: openssl rand -hex 32)")
+if settings.mfa_encryption_key.lower() == settings.secret_key.lower():
+    raise RuntimeError("MFA_ENCRYPTION_KEY must not be the same as SECRET_KEY")
+if not all(_HEX_KEY.fullmatch(k) for k in settings.mfa_encryption_keys_old):
+    raise RuntimeError("MFA_ENCRYPTION_KEYS_OLD must be keys of 64 hex characters, separated by commas")
+if settings.mfa_encryption_key.lower() in (k.lower() for k in settings.mfa_encryption_keys_old):
+    raise RuntimeError("MFA_ENCRYPTION_KEYS_OLD must not list the current MFA_ENCRYPTION_KEY")
 # a lifetime below 1 would end every session as it starts: refuse instead of running broken
 for _name, _value in (("TOKEN_MINUTES", settings.token_minutes), ("SESSION_MAX_DAYS", settings.session_max_days),
                       ("REFRESH_IDLE_HOURS", settings.refresh_idle_hours)):

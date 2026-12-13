@@ -16,6 +16,11 @@ jobs:
       PG_ADMIN_URL: postgresql://erp:erp@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v7
+      - name: A throwaway MFA_ENCRYPTION_KEY for this run (generated here, never a repository secret)
+        run: |
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          echo "MFA_ENCRYPTION_KEY=$key" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v7
         with: {python-version: "3.13"}
       - name: PostgreSQL 16 client tools first on PATH (the runner's newer pg_dump/pg_restore write what 16 rejects)
@@ -60,6 +65,11 @@ jobs:
       EMAIL_BACKEND: disabled   # required in production; no mail server in CI
     steps:
       - uses: actions/checkout@v7
+      - name: A throwaway MFA_ENCRYPTION_KEY for this run (generated here, never a repository secret)
+        run: |
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          echo "MFA_ENCRYPTION_KEY=$key" >> "$GITHUB_ENV"
       - name: Build and start the real stack (db -> migrate -> roles -> api)
         run: docker compose up -d --build
       - name: Wait for healthy API
@@ -96,6 +106,11 @@ jobs:
       DATABASE_URL: postgresql+psycopg2://erp:erp@localhost:5432/erp_live
     steps:
       - uses: actions/checkout@v7
+      - name: A throwaway MFA_ENCRYPTION_KEY for this run (generated here, never a repository secret)
+        run: |
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          echo "MFA_ENCRYPTION_KEY=$key" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v7
         with: {python-version: "3.13"}
       - uses: actions/setup-node@v7

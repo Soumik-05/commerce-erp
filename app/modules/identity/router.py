@@ -1,3 +1,6 @@
+from contextlib import contextmanager
+
+import jwt
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
@@ -9,16 +12,19 @@ from app.core.context import Ctx
 from app.core.db import get_db
 from app.core.deps import AuthFirstRoute, current, require
 from app.core.ratelimit import limiter
-from app.core.security import create_token, hash_password, verify_password
+from app.core.security import (MFA_TICKET_MINUTES, create_mfa_ticket, create_token, decode_mfa_ticket, hash_password,
+                               verify_password)
 
 from . import service
-from .schemas import NewUser, RegisterTenant, ResetConfirm, ResetRequest
+from .schemas import MfaCode, MfaLoginCode, NewUser, RegisterTenant, ResetConfirm, ResetRequest
 
 router = APIRouter(tags=["auth"], route_class=AuthFirstRoute)
 LOGIN_WINDOW, REGISTER_WINDOW, RESET_WINDOW = 900, 3600, 3600
 DUMMY_HASH = hash_password("dummy-password-for-timing")  # equalises login time for unknown emails
 RESET_LIMITED = "Too many reset requests; try again later"
 REFRESH_COOKIE, SESSION_ENDED = "erp_refresh", "Session ended; sign in again"
+TOO_MANY = "Too many failed attempts; try again later"
+MFA_WINDOW, WRONG_CODE, MFA_EXPIRED = 900, "Incorrect code", "Sign-in expired; enter your password again"
 
 
 def _ip(request: Request) -> str:
@@ -55,7 +61,7 @@ def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Ses
               f"login:ip:{ip}": settings.rate_login_ip,          # this IP, any address
               f"login:email:{who}": settings.rate_login_email}   # this address from every IP: a higher ceiling
     if any(limiter.count(key, LOGIN_WINDOW) >= n for key, n in limits.items()):
-        raise HTTPException(429, "Too many failed attempts; try again later")
+        raise HTTPException(429, TOO_MANY)
     user = service.user_by_email(db, email)
     ok = verify_password(form.password, user.password_hash if user else DUMMY_HASH)  # always one bcrypt check
     if not (user and ok and user.active):
@@ -63,9 +69,102 @@ def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Ses
             limiter.record(key, LOGIN_WINDOW)
         raise HTTPException(401, "Incorrect email or password")
     limiter.clear(pair_key)  # not the per-email count: the owner logging in must not reset a guesser's ceiling
+    step = service.login_step(db, user)
+    if step:  # two-factor: no session yet, only proof that the password was right, for the next step
+        return {"mfa": step, "mfa_token": create_mfa_ticket(user.id, user.tenant_id, step),
+                "expires_in": MFA_TICKET_MINUTES * 60}
     grant = service.start_session(db, user)
     db.commit()
     return _granted(grant)
+
+
+# ---- two-factor authentication (roadmap 0.2.3)
+@contextmanager
+def _mfa():
+    try:
+        yield
+    except service.MfaProblem as e:
+        raise HTTPException(e.status, e.detail)
+
+
+def _ticket_user(db: Session, token: str, purpose: str):
+    """The user an mfa_token from the password step names, while it is valid: unexpired, for this step, its user
+    active and its password unchanged since; 401 otherwise."""
+    try:
+        claims = decode_mfa_ticket(token)
+        user_id, tenant_id, issued_at = int(claims["sub"]), int(claims["tid"]), float(claims["iat"])
+        user = service.get_user(db, user_id) if claims.get("purpose") == purpose else None
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+        user = None
+    if not (user and user.active and user.tenant_id == tenant_id and not service.token_revoked(user, issued_at)):
+        raise HTTPException(401, MFA_EXPIRED)
+    return user
+
+
+def _code_limits(user_id: int, ip: str) -> dict[str, int]:
+    """Failed codes per 15 minutes: for this user from anywhere, and from this IP for anyone. A right code does not
+    reset them: whoever has the password must not get more guesses each time the owner signs in."""
+    limits = {f"mfa:user:{user_id}": settings.rate_mfa_user, f"mfa:ip:{ip}": settings.rate_mfa_ip}
+    if any(limiter.count(key, MFA_WINDOW) >= n for key, n in limits.items()):
+        raise HTTPException(429, TOO_MANY)
+    return limits
+
+
+def _wrong_code(limits: dict[str, int]) -> HTTPException:
+    for key in limits:
+        limiter.record(key, MFA_WINDOW)
+    return HTTPException(401, WRONG_CODE)
+
+
+@router.post("/auth/login/code")
+def login_code(body: MfaLoginCode, request: Request, db: Session = Depends(get_db)):
+    """The second step of a login with two-factor on: a code from the app or a backup code."""
+    user = _ticket_user(db, body.mfa_token, "code")
+    limits = _code_limits(user.id, _ip(request))
+    with _mfa():
+        if not service.check_mfa_code(db, user, body.code, _ip(request)):
+            raise _wrong_code(limits)
+    grant = service.start_session(db, user, mfa=True)
+    db.commit()
+    return _granted(grant)
+
+
+@router.get("/auth/mfa")
+def mfa_status(ctx: Ctx = Depends(current), db: Session = Depends(get_db)):
+    return service.mfa_status(db, service.get_user(db, ctx.user_id))
+
+
+@router.post("/auth/mfa/setup")
+def mfa_setup(ctx: Ctx = Depends(current), db: Session = Depends(get_db)):
+    """A new secret for an authenticator app; two-factor is on once /auth/mfa/confirm gets a code for it."""
+    with _mfa():
+        secret, uri = service.begin_mfa_setup(db, service.get_user(db, ctx.user_id))
+    db.commit()
+    return {"secret": secret, "otpauth_uri": uri}
+
+
+@router.post("/auth/mfa/confirm")
+def mfa_confirm(body: MfaCode, request: Request, ctx: Ctx = Depends(current), db: Session = Depends(get_db)):
+    """Turns two-factor on with a code from the app; answers the backup codes, shown this once."""
+    limits = _code_limits(ctx.user_id, _ip(request))
+    with _mfa():
+        codes = service.confirm_mfa_setup(db, service.get_user(db, ctx.user_id), body.code)
+    if codes is None:
+        raise _wrong_code(limits)
+    service.mark_session_mfa(db, ctx)
+    db.commit()
+    return {"backup_codes": codes}
+
+
+@router.post("/auth/mfa/disable", status_code=204)
+def mfa_disable(body: MfaCode, request: Request, ctx: Ctx = Depends(current), db: Session = Depends(get_db)):
+    """Turns two-factor off, with a code; not for roles that require it."""
+    limits = _code_limits(ctx.user_id, _ip(request))
+    with _mfa():
+        if not service.disable_mfa(db, service.get_user(db, ctx.user_id), body.code, _ip(request)):
+            raise _wrong_code(limits)
+    db.commit()
+    return Response(status_code=204)
 
 
 def _cookie() -> dict:

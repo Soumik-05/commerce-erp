@@ -25,6 +25,7 @@ os.environ.setdefault("DATABASE_URL", "sqlite://")
 os.environ["ENV"] = "dev"
 os.environ["ALLOW_SIGNUP"] = "true"  # the transcript signs companies up; it is off unless set
 os.environ["SECRET_KEY"] = "fingerprint-secret-key-0123456789abcdef"
+os.environ["MFA_ENCRYPTION_KEY"] = "f1" * 32
 
 from fastapi.routing import APIRoute  # noqa: E402
 

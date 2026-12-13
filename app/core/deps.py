@@ -45,7 +45,7 @@ def current(token: str = Depends(oauth2), db: Session = Depends(get_db)) -> Ctx:
         raise HTTPException(401, "Session ended by a password change; sign in again")
     if not identity.session_active(db, user, sid):  # logout, reuse, reset, deactivation: ends its tokens at once
         raise HTTPException(401, "Session ended; sign in again")
-    return Ctx(user.id, user.tenant_id, user.role)  # role from DB, not the token
+    return Ctx(user.id, user.tenant_id, user.role, sid)  # role from DB, not the token
 
 
 def require(perm: str):

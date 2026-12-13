@@ -8,3 +8,4 @@ class Ctx:
     user_id: int
     tenant_id: int
     role: str
+    session_id: int | None = None   # the login session of the request's access token (none outside a request)
