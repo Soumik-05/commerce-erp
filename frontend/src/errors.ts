@@ -16,6 +16,10 @@ const KNOWN: Record<string, string> = {
   "This file could not be read as an Excel .xlsx workbook": "That file could not be opened as an Excel workbook. Save it as .xlsx and try again.",
   "Incorrect email or password": "Email or password is wrong. Please try again.",
   "Too many failed attempts; try again later": "Too many failed attempts. Please wait a few minutes and try again.",
+  "Too many reset requests; try again later": "Too many password reset attempts. Please wait an hour and try again.",
+  "This reset link is invalid or has expired": "This link has expired or was already used. Ask for a new one below.",
+  "Password reset by email is not configured; ask an administrator":
+    "Password reset by email is not set up for this system. Please ask an administrator.",
   "Stock moved while the import ran; opening stock must come first. Nothing was saved":
     "Stock was received or shipped while the import was running, so nothing was saved. Opening stock must be loaded before any other movement.",
   "Another request changed the same data at the same moment; please retry":

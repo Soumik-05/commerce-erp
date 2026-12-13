@@ -15,7 +15,7 @@ const base = { "GET /purchase-orders/7": PO, "GET /items": ITEMS, "GET /warehous
 describe("login", () => {
   it("shows a plain-language message for a wrong password and sends the form encoded", async () => {
     const calls = mockApi({ "POST /auth/login": () => ({ status: 401, body: { detail: "Incorrect email or password" } }) });
-    render(<AuthProvider><Login /></AuthProvider>);
+    render(<MemoryRouter><AuthProvider><Login /></AuthProvider></MemoryRouter>);   // the screen links to "forgot password"
     await userEvent.type(screen.getByLabelText("Email"), "a@b.com");
     await userEvent.type(screen.getByLabelText("Password"), "wrongpass");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));

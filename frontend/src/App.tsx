@@ -1,5 +1,6 @@
-import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
+import { HashRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth";
+import ForgotPassword from "./pages/ForgotPassword";
 import Home from "./pages/Home";
 import Import from "./pages/Import";
 import Master from "./pages/Master";
@@ -8,11 +9,19 @@ import NewPO from "./pages/NewPO";
 import PODetail from "./pages/PODetail";
 import POList from "./pages/POList";
 import { ReceiveForm, ReceiveList } from "./pages/Receive";
+import ResetPassword from "./pages/ResetPassword";
 
 function Shell() {
   const { me, loading, signOut } = useAuth();
+  const { pathname } = useLocation();
+  if (pathname === "/reset-password") return <ResetPassword />;   // the link in the reset email, signed in or not
   if (loading) return <p className="center">Loading…</p>;
-  if (!me) return <Login />;
+  if (!me) return (
+    <Routes>
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="*" element={<Login />} />
+    </Routes>
+  );
   return (
     <>
       <header><b>{me.company}</b><span>{me.email}</span><button onClick={signOut}>Sign out</button></header>

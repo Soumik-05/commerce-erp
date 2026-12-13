@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../auth";
 import { ErrorBox, msg } from "../ui";
 
@@ -19,6 +20,7 @@ export default function Login() {
         <ErrorBox error={error} />
         <button className="primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
       </form>
+      <p><Link to="/forgot-password">Forgot password?</Link></p>
     </main>
   );
 }

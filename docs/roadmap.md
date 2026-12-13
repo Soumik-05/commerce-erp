@@ -83,9 +83,20 @@ limited per email and per IP, and the answer is the same whether or not the emai
   an expired token fails; the old password stops working; the database holds only token hashes; a deactivated
   user cannot reset; tests read the link from the outbox and make no network call; only admins can read the
   outbox, and not in production; `.dockerignore` excludes `.env` in every folder.
+- Decided 2026-12-13, before coding: `EMAIL_BACKEND` is `smtp`, `outbox` or `disabled`. Outside production it
+  defaults to `outbox`; in production it must be set, `outbox` is refused, and `smtp` needs `SMTP_HOST`, `SMTP_FROM`
+  and an https `PUBLIC_URL` (the API refuses to start otherwise). `disabled` is allowed, logged at startup, and the
+  reset request then answers 503 "Password reset by email is not configured; ask an administrator". The CI docker
+  job and the production-mode tests set `disabled`. A reset ends every session: `users.password_changed_at`, and any
+  token issued before it gets 401. The "Forgot password?" link and the reset screen are built in this step.
+- Status: done 2026-12-13 (commits "Keep .env files in every folder out of the Docker image", "Send email through
+  EMAIL_BACKEND: smtp, a development outbox, or disabled", "Reset a forgotten password by email; a reset ends every
+  session", "Forgot-password and reset-password screens"). Tests: `tests/core/test_config.py`,
+  `tests/core/test_mail.py`, `tests/identity/test_password_reset.py`, `frontend/src/test/reset.test.tsx`.
 
 **0.2.2 Refresh tokens.** Short access token (15 min) and a rotating refresh token (stored hashed, one family per
-login). Reusing an old refresh token revokes the family; logout and deactivation revoke all of a user's tokens.
+login). Reusing an old refresh token revokes the family; logout, deactivation and a password reset revoke all of a
+user's tokens (a reset already ends access tokens issued before it, since 0.2.1).
 The UI keeps the refresh token in an httpOnly cookie and the access token in memory only (R14).
 - Acceptance: refresh returns a new pair and invalidates the old refresh token; replaying it revokes the family
   (the newer token stops working too); a deactivated user cannot refresh; access tokens still carry no

@@ -43,6 +43,9 @@ export const api = {
     token.set(r.access_token);
   },
   me: () => request<Me>("GET", "/me"),
+  requestPasswordReset: (email: string) => request<{ detail: string }>("POST", "/auth/password-reset/request", { email }),
+  confirmPasswordReset: (token: string, password: string) =>
+    request<{ detail: string }>("POST", "/auth/password-reset/confirm", { token, password }),
   createItem: (b: { sku: string; name: string; kind: string; uom: string; reorder_level: string; sale_price: string }) =>
     request<{ id: number }>("POST", "/items", b),
   createPartner: (b: { kind: string; name: string; gstin: string | null }) => request<{ id: number }>("POST", "/partners", b),
