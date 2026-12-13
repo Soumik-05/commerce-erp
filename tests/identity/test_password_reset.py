@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from app.core import mail
 from app.core.config import settings
 from app.core.db import SessionLocal, utcnow
-from app.core.ratelimit import limiter
+from app.core import ratelimit
 from app.main import app
 from app.modules.identity import service as identity
 from app.modules.identity.models import PasswordResetToken
@@ -215,7 +215,7 @@ def test_the_answer_is_sent_before_the_email_and_takes_as_long_for_any_address(c
     known, unknown = [], []
     for _ in range(9):                                     # interleaved, medians: robust to a busy machine
         for email, times in (("ann@acme.com", known), ("ghost@nowhere.com", unknown)):
-            limiter.reset()                               # the timing, not the limits
+            ratelimit.current().reset()                   # the timing, not the limits
             status, body, sent, _ = post_like_a_server(REQUEST, {"email": email})
             assert (status, body) == (202, SENT)
             times.append(sent)

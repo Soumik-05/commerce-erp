@@ -12,7 +12,7 @@ from app.core.db import Base, engine, SessionLocal
 from app.core.config import settings
 from app.core.context import Ctx
 from app.modules.sales import service as sales
-from app.core.ratelimit import limiter
+from app.core import ratelimit
 from app.modules.identity import mfa
 
 Base.metadata.create_all(engine)
@@ -115,12 +115,12 @@ forged = jwt.encode({"sub": "1", "tid": 1, "role": "admin", "exp": int(time.time
 r = c.get("/reports/audit", headers={"Authorization": "Bearer " + forged})
 rec("8 token forged with the default SECRET_KEY accepted", r.status_code == 200, f"status={r.status_code}")
 
-limiter.reset()
+ratelimit.current().reset()
 # 9 no brute-force protection
 codes = [c.post("/auth/login", data={"username": "a@a.com", "password": f"wrong{i}"}).status_code for i in range(25)]
 rec("9 no login rate limit / lockout", set(codes) == {401}, f"25 bad attempts -> {set(codes)}")
 
-limiter.reset()
+ratelimit.current().reset()
 # 10 user enumeration by timing
 def t(email):
     xs = []
@@ -130,7 +130,7 @@ def t(email):
 te, tn = t("a@a.com"), t("nobody@nowhere.com")
 rec("10 login timing reveals which emails exist", te > 5 * tn, f"existing={te*1000:.0f}ms vs unknown={tn*1000:.0f}ms")
 
-limiter.reset()
+ratelimit.current().reset()
 # 11 split POs under approval threshold
 # p2 is an approver: only admin and the approver role may approve (R6), so the probe tests the cumulative limit
 for e, role in (("p1@a.com", "purchaser"), ("p2@a.com", "approver")): c.post("/users", headers=hA, json={"email": e, "password": PW, "role": role})
@@ -164,17 +164,17 @@ n = sum(c.post("/auth/register-tenant", json={"company": f"Spam{i}", "email": f"
 rec("16 unlimited unverified tenant signup", n == 15, f"{n}/15 created")
 
 # 17-22 two-factor (0.2.3): every admin and approver has it
-limiter.reset()
+ratelimit.current().reset()
 t = ticket("a@a.com")
 r = c.get("/reports/audit", headers={"Authorization": "Bearer " + t})
 rec("17 the password step's mfa_token works as an access token", r.status_code == 200, f"status={r.status_code}")
 st = code_step(hA["Authorization"].split()[1], code("a@a.com"))
 rec("18 an access token accepted as an mfa_token (skips the password)", st == 200, f"status={st}")
-limiter.reset()
+ratelimit.current().reset()
 t, right = ticket("a@a.com"), code("a@a.com")
 guesses = [code_step(t, f"{(int(right) + i) % 10**6:06d}") for i in range(1, 11)]
 rec("19 no rate limit on two-factor codes", 429 not in guesses, f"10 wrong codes -> {sorted(set(guesses))}")
-limiter.reset()
+ratelimit.current().reset()
 used = code("a@a.com")
 first, again = code_step(ticket("a@a.com"), used), code_step(ticket("a@a.com"), used)
 backup = BACKUP["a@a.com"][0]
@@ -186,4 +186,17 @@ rec("21 an admin turns two-factor off", r.status_code == 204, f"status={r.status
 p2_id = c.get("/me", headers=p2).json()["id"]
 r = c.post(f"/users/{p2_id}/mfa/reset", headers=hB)
 rec("22 an admin resets another company's user's two-factor", r.status_code == 200, f"status={r.status_code}")
+
+# 23 a burst of guesses released together, so they all pass the limit check before any is counted (R22)
+import threading
+from concurrent.futures import ThreadPoolExecutor
+ratelimit.current().reset()
+start = threading.Barrier(20)
+def guess(i):
+    start.wait()
+    return c.post("/auth/login", data={"username": "a@a.com", "password": f"burst-guess-{i}"}).status_code
+with ThreadPoolExecutor(20) as pool:
+    burst = list(pool.map(guess, range(20)))
+rec("23 a parallel burst gets more password guesses than the lockout allows", burst.count(401) > 5,
+    f"20 guesses at once -> {burst.count(401)} checked, {burst.count(429)} refused (limit 5)")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

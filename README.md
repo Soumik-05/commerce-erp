@@ -18,12 +18,14 @@ Sales order (draft -> confirmed -> shipped -> invoiced -> paid): `Dr COGS / Cr I
 - Tenant isolation on every query; RBAC; approval threshold; no self-approval of POs.
 - Audit log of every state change.
 
-## Security hardening (red-teamed: 22 attacks, all blocked; see redteam_probe.py)
+## Security hardening (red-teamed: 23 attacks, all blocked; see redteam_probe.py)
 - Every referenced item/warehouse/vendor/customer is checked against the caller's tenant.
 - App refuses to start with a missing/default/short `SECRET_KEY` (any environment).
 - Login: bcrypt check always runs (no timing leak), lockout per email from one IP (`RATE_LOGIN_EMAIL_IP`, 5 per
   15 min) so a stranger cannot lock the owner out, plus per-IP (`RATE_LOGIN_IP`, 20) and a higher per-email ceiling
-  across all IPs (`RATE_LOGIN_EMAIL`, 50); the in-process limiter's memory is bounded. 72-byte password cap,
+  across all IPs (`RATE_LOGIN_EMAIL`, 50); the in-process limiter's memory is bounded. An attempt is checked and
+  counted in one atomic step against all its limits, so a burst of parallel guesses gets no more than the limit
+  (R22). 72-byte password cap,
   case-insensitive emails; self-service signup is off unless `ALLOW_SIGNUP=true` (any `ENV`) and rate limited.
 - Idempotency keys are bound to user + request body. Document rows are locked (`FOR UPDATE`) and
   re-read before every state change. PO approval limit is cumulative per vendor over 24h.

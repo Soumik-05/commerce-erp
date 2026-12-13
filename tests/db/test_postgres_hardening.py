@@ -5,21 +5,19 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import contextmanager
 from http.cookies import SimpleCookie
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import make_url
 
-from tests.conftest import APP_DB_URL, scratch_db_name, stock_up
+from tests.conftest import APP_DB_URL, running_api, scratch_db_name, stock_up
 
 URL = os.getenv("TEST_DATABASE_URL") or ""
 pytestmark = pytest.mark.skipif(not URL.startswith("postgresql"), reason="needs PostgreSQL (TEST_DATABASE_URL)")
@@ -300,38 +298,6 @@ def test_backup_retention_deletes_only_old_files(tmp_path):
     r = run_script("backup.sh", {"PG_URL": plain(URL), "BACKUP_DIR": str(tmp_path), "RETENTION_DAYS": "14"})
     assert r.returncode == 0, r.stderr
     assert not old.exists() and len(list(tmp_path.glob("erp_*.dump"))) == 1
-
-
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-@contextmanager
-def running_api(env, log_path):
-    """The real app under uvicorn (lifespan included) with env; yields its base URL once /health answers 200.
-    Its output goes to log_path, not a pipe: nobody reads a pipe while the server runs, and a full one blocks it."""
-    port = free_port()
-    with open(log_path, "w") as log:
-        proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
-                                cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-    base, deadline = f"http://127.0.0.1:{port}", time.monotonic() + 60
-    try:
-        while True:
-            assert proc.poll() is None, f"the API exited with {proc.returncode}:\n" + log_path.read_text()[-2000:]
-            try:
-                with urllib.request.urlopen(base + "/health", timeout=2) as r:
-                    if r.status == 200:
-                        break
-            except OSError:  # not listening yet
-                pass
-            assert time.monotonic() < deadline, "the API did not answer /health in 60 s:\n" + log_path.read_text()[-2000:]
-            time.sleep(0.3)
-        yield base
-    finally:
-        proc.terminate()
-        proc.wait(timeout=30)
 
 
 def post(url, data=None, headers=None):

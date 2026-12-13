@@ -159,6 +159,14 @@ interface from 0.1b (R5); the in-memory version stays for tests and dev. Keys ex
 cannot grow without bound.
 - Acceptance: the existing lockout and signup tests pass on both versions; two app instances sharing one Redis
   enforce one combined limit; with Redis down the API answers 503 on login instead of failing open.
+- Decided 2026-12-13, before coding: limits are checked and counted in one atomic step (R22, found while designing
+  this step). `RATE_LIMIT_BACKEND` is `memory` or `redis`: `memory` outside production when unset; in production it
+  must be set (`memory` only for a single process, logged); `redis` needs `REDIS_URL`, and a `REDIS_URL` with
+  `memory` is refused. Redis keys are HMACs of the counter names (no email or IP in Redis), under
+  `RATE_LIMIT_PREFIX`. Compose runs Valkey (BSD-3; same protocol and client) with a password, no persistence and
+  `maxmemory 128mb` with `allkeys-lru`; the API logs a warning when Redis memory passes 80% of maxmemory.
+- Status: in progress. Done: limits checked and counted in one atomic step (commit "Check and count rate limits in
+  one atomic step", fixes R22). Next: the Redis limiter, then compose and CI.
 
 **0.2.5 Period close.** Journal entries get a business `entry_date` (posting date) separate from `created_at`.
 Accounting periods (month) can be closed and reopened by an admin (audited). No posting may be dated in a closed

@@ -6,12 +6,11 @@ from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
-from app.core import mail
+from app.core import mail, ratelimit
 from app.core.config import settings
 from app.core.context import Ctx
 from app.core.db import get_db
 from app.core.deps import AuthFirstRoute, current, require
-from app.core.ratelimit import limiter
 from app.core.security import (MFA_TICKET_MINUTES, create_mfa_ticket, create_token, decode_mfa_ticket, hash_password,
                                verify_password)
 
@@ -41,14 +40,12 @@ def _lockout_key(email: str, ip: str) -> str:
 def register_tenant(body: RegisterTenant, request: Request, db: Session = Depends(get_db)):
     if not settings.allow_signup:
         raise HTTPException(403, "Signup is disabled; ask an administrator")
-    key = f"reg:{_ip(request)}"
-    if limiter.count(key, REGISTER_WINDOW) >= settings.rate_register_ip:
-        raise HTTPException(429, "Too many signups from this address")
-    limiter.record(key, REGISTER_WINDOW)
-    if service.user_by_email(db, body.email):
-        raise HTTPException(409, "Email already registered")
-    tenant, user = service.create_company(db, body.company, body.email, body.password)
-    db.commit()
+    with ratelimit.attempt({f"reg:{_ip(request)}": settings.rate_register_ip}, REGISTER_WINDOW,
+                           "Too many signups from this address", every=True):
+        if service.user_by_email(db, body.email):
+            raise HTTPException(409, "Email already registered")
+        tenant, user = service.create_company(db, body.company, body.email, body.password)
+        db.commit()
     return {"tenant_id": tenant.id, "user_id": user.id}
 
 
@@ -60,15 +57,13 @@ def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Ses
     limits = {pair_key: settings.rate_login_email_ip,           # the lockout: this address from this IP
               f"login:ip:{ip}": settings.rate_login_ip,          # this IP, any address
               f"login:email:{who}": settings.rate_login_email}   # this address from every IP: a higher ceiling
-    if any(limiter.count(key, LOGIN_WINDOW) >= n for key, n in limits.items()):
-        raise HTTPException(429, TOO_MANY)
-    user = service.user_by_email(db, email)
-    ok = verify_password(form.password, user.password_hash if user else DUMMY_HASH)  # always one bcrypt check
-    if not (user and ok and user.active):
-        for key in limits:
-            limiter.record(key, LOGIN_WINDOW)
-        raise HTTPException(401, "Incorrect email or password")
-    limiter.clear(pair_key)  # not the per-email count: the owner logging in must not reset a guesser's ceiling
+    with ratelimit.attempt(limits, LOGIN_WINDOW, TOO_MANY) as attempt:
+        user = service.user_by_email(db, email)
+        ok = verify_password(form.password, user.password_hash if user else DUMMY_HASH)  # always one bcrypt check
+        if not (user and ok and user.active):
+            attempt.fail()
+            raise HTTPException(401, "Incorrect email or password")
+    ratelimit.clear(pair_key)  # not the per-email count: the owner logging in must not reset a guesser's ceiling
     step = service.login_step(db, user)
     if step:  # two-factor: no session yet, only proof that the password was right, for the next step
         return {"mfa": step, "mfa_token": create_mfa_ticket(user.id, user.tenant_id, step),
@@ -101,18 +96,15 @@ def _ticket_user(db: Session, token: str, purpose: str):
     return user
 
 
-def _code_limits(user_id: int, ip: str) -> dict[str, int]:
+def _code_attempt(user_id: int, ip: str):
     """Failed codes per 15 minutes: for this user from anywhere, and from this IP for anyone. A right code does not
     reset them: whoever has the password must not get more guesses each time the owner signs in."""
-    limits = {f"mfa:user:{user_id}": settings.rate_mfa_user, f"mfa:ip:{ip}": settings.rate_mfa_ip}
-    if any(limiter.count(key, MFA_WINDOW) >= n for key, n in limits.items()):
-        raise HTTPException(429, TOO_MANY)
-    return limits
+    return ratelimit.attempt({f"mfa:user:{user_id}": settings.rate_mfa_user, f"mfa:ip:{ip}": settings.rate_mfa_ip},
+                             MFA_WINDOW, TOO_MANY)
 
 
-def _wrong_code(limits: dict[str, int]) -> HTTPException:
-    for key in limits:
-        limiter.record(key, MFA_WINDOW)
+def _wrong_code(attempt: ratelimit.Attempt) -> HTTPException:
+    attempt.fail()
     return HTTPException(401, WRONG_CODE)
 
 
@@ -120,10 +112,9 @@ def _wrong_code(limits: dict[str, int]) -> HTTPException:
 def login_code(body: MfaLoginCode, request: Request, db: Session = Depends(get_db)):
     """The second step of a login with two-factor on: a code from the app or a backup code."""
     user = _ticket_user(db, body.mfa_token, "code")
-    limits = _code_limits(user.id, _ip(request))
-    with _mfa():
+    with _code_attempt(user.id, _ip(request)) as attempt, _mfa():
         if not service.check_mfa_code(db, user, body.code, _ip(request)):
-            raise _wrong_code(limits)
+            raise _wrong_code(attempt)
     grant = service.start_session(db, user, mfa=True)
     db.commit()
     return _granted(grant)
@@ -143,11 +134,10 @@ def login_enrol(body: MfaToken, db: Session = Depends(get_db)):
 def login_enrol_confirm(body: MfaLoginCode, request: Request, db: Session = Depends(get_db)):
     """Turns two-factor on with a code from the app and starts the session; the backup codes come with it, once."""
     user = _ticket_user(db, body.mfa_token, "enrol")
-    limits = _code_limits(user.id, _ip(request))
-    with _mfa():
+    with _code_attempt(user.id, _ip(request)) as attempt, _mfa():
         codes = service.confirm_mfa_setup(db, user, body.code)
-    if codes is None:
-        raise _wrong_code(limits)
+        if codes is None:
+            raise _wrong_code(attempt)
     grant = service.start_session(db, user, mfa=True)
     db.commit()
     return _granted(grant, backup_codes=codes)
@@ -170,11 +160,10 @@ def mfa_setup(ctx: Ctx = Depends(current), db: Session = Depends(get_db)):
 @router.post("/auth/mfa/confirm")
 def mfa_confirm(body: MfaCode, request: Request, ctx: Ctx = Depends(current), db: Session = Depends(get_db)):
     """Turns two-factor on with a code from the app; answers the backup codes, shown this once."""
-    limits = _code_limits(ctx.user_id, _ip(request))
-    with _mfa():
+    with _code_attempt(ctx.user_id, _ip(request)) as attempt, _mfa():
         codes = service.confirm_mfa_setup(db, service.get_user(db, ctx.user_id), body.code)
-    if codes is None:
-        raise _wrong_code(limits)
+        if codes is None:
+            raise _wrong_code(attempt)
     service.mark_session_mfa(db, ctx)
     db.commit()
     return {"backup_codes": codes}
@@ -183,10 +172,9 @@ def mfa_confirm(body: MfaCode, request: Request, ctx: Ctx = Depends(current), db
 @router.post("/auth/mfa/disable", status_code=204)
 def mfa_disable(body: MfaCode, request: Request, ctx: Ctx = Depends(current), db: Session = Depends(get_db)):
     """Turns two-factor off, with a code; not for roles that require it."""
-    limits = _code_limits(ctx.user_id, _ip(request))
-    with _mfa():
+    with _code_attempt(ctx.user_id, _ip(request)) as attempt, _mfa():
         if not service.disable_mfa(db, service.get_user(db, ctx.user_id), body.code, _ip(request)):
-            raise _wrong_code(limits)
+            raise _wrong_code(attempt)
     db.commit()
     return Response(status_code=204)
 
@@ -261,11 +249,8 @@ def request_password_reset(body: ResetRequest, request: Request, background: Bac
     ip = _ip(request)
     limits = {f"reset:email:{body.email[:254]}": settings.rate_reset_email,  # this address, from every IP
               f"reset:ip:{ip}": settings.rate_reset_ip}                       # this IP, any address
-    if any(limiter.count(key, RESET_WINDOW) >= n for key, n in limits.items()):
-        raise HTTPException(429, RESET_LIMITED)
-    for key in limits:
-        limiter.record(key, RESET_WINDOW)
-    background.add_task(service.send_password_reset, body.email, ip)
+    with ratelimit.attempt(limits, RESET_WINDOW, RESET_LIMITED, every=True):
+        background.add_task(service.send_password_reset, body.email, ip)
     return {"detail": "If that address belongs to an active account, a reset link is on its way"}
 
 
@@ -273,16 +258,14 @@ def request_password_reset(body: ResetRequest, request: Request, background: Bac
 def confirm_password_reset(body: ResetConfirm, request: Request, db: Session = Depends(get_db)):
     """One answer for every link that does not work (unknown, spent, expired, user deactivated)."""
     ip = _ip(request)
-    failures = f"reset:confirm-ip:{ip}"
-    if limiter.count(failures, RESET_WINDOW) >= settings.rate_reset_ip:
-        raise HTTPException(429, RESET_LIMITED)
-    user = service.reset_password(db, body.token, body.password, ip)
-    if user is None:
-        db.rollback()
-        limiter.record(failures, RESET_WINDOW)
-        raise HTTPException(400, "This reset link is invalid or has expired")
-    db.commit()
-    limiter.clear(_lockout_key(user.email, ip))  # the mailbox's owner is not locked out from here any more
+    with ratelimit.attempt({f"reset:confirm-ip:{ip}": settings.rate_reset_ip}, RESET_WINDOW, RESET_LIMITED) as attempt:
+        user = service.reset_password(db, body.token, body.password, ip)
+        if user is None:
+            db.rollback()
+            attempt.fail()
+            raise HTTPException(400, "This reset link is invalid or has expired")
+        db.commit()
+    ratelimit.clear(_lockout_key(user.email, ip))  # the mailbox's owner is not locked out from here any more
     return {"detail": "Password changed; sign in with the new password"}
 
 
