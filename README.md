@@ -75,8 +75,8 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
     pip install -r requirements-dev.txt                          # pinned; requirements.txt is runtime only
     export ENV=dev                                               # default is production (docs off, no create_all)
     export ALLOW_SIGNUP=true                                     # only to sign companies up from the UI/API locally
-    pytest -q                                                    # SQLite (fast); Postgres tests skip
-    TEST_DATABASE_URL=postgresql+psycopg2://u:p@localhost/erp_test pytest -q    # full suite on PostgreSQL
+    pytest -q -n auto                                            # SQLite (fast); Postgres tests skip
+    TEST_DATABASE_URL=postgresql+psycopg2://u:p@localhost/erp_test pytest -q -n auto   # full suite on PostgreSQL
     export SECRET_KEY=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 16) APP_DB_PASSWORD=$(openssl rand -hex 16)
     export EMAIL_BACKEND=disabled                                # or smtp with its settings: see "Email"
     docker compose up --build    # migrate: alembic as the owner; roles: db/roles.sql as the owner; then the API as erp_app
@@ -88,6 +88,12 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
     # kept for it (create it once with app.bootstrap); every run adds its own items and documents there
     API_URL=https://... SMOKE_EMAIL=... SMOKE_PASSWORD=... python scripts/smoke_e2e.py
     PG_URL=... ./scripts/backup.sh && PG_ADMIN_URL=... ./scripts/restore_test.sh <dump>   # nightly + verify
+
+Tests run in parallel with `-n auto` (pytest-xdist, one worker per CPU; plain `pytest` runs them in one process).
+Each worker has its own databases, cloned per test from its own migrated template. A test that measures time is
+marked `@pytest.mark.alone`: it waits for the running tests to end and no other test starts until it is done.
+Tests that change something shared by the whole server (the `erp_app` role) share an `xdist_group`, so they run on
+one worker, one after another.
 
 ## Email
 Code sends email through one sender (`app/core/mail.py`), chosen by `EMAIL_BACKEND`:

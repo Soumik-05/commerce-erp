@@ -22,6 +22,9 @@ URL = os.getenv("TEST_DATABASE_URL") or ""
 pytestmark = pytest.mark.skipif(not URL.startswith("postgresql"), reason="needs PostgreSQL (TEST_DATABASE_URL)")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 INITIAL, HEAD = "9e9e026221c7", "head"
+# db/roles.sql creates and alters erp_app, one role for the whole server: under pytest -n these tests run on one
+# worker, one after another (two at once can fail with "tuple concurrently updated").
+ERP_APP_ROLE = pytest.mark.xdist_group("erp_app_role")
 
 
 def plain(url):  # libpq/psql need a plain postgresql:// URL
@@ -150,6 +153,7 @@ def apply_roles(url):
     assert r.returncode == 0, r.stderr
 
 
+@ERP_APP_ROLE
 def test_runtime_role_is_least_privilege(migrated):
     apply_roles(migrated)
     app_url = make_url(migrated).set(username="erp_app", password="app-pass-123")
@@ -175,6 +179,7 @@ def start_api(url) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
 
 
+@ERP_APP_ROLE
 def test_production_api_refuses_to_start_as_owner_or_superuser_and_starts_as_erp_app(migrated):
     """R3: the append-only triggers and the erp_app limits mean nothing if the API connects as the owner."""
     apply_roles(migrated)
@@ -355,6 +360,7 @@ def check_sessions_in_production(base, email, password):
     assert post(base + "/auth/refresh", headers={**xhr, "Cookie": f"erp_refresh={renewed.value}"})[0] == 401
 
 
+@ERP_APP_ROLE
 def test_full_flow_on_migrated_db_as_least_privilege_role(scratch, tmp_path):
     """R21: the real app under uvicorn, on a DB built ONLY from migrations (triggers + composite FKs), as the
     restricted role, driven over HTTP by scripts/smoke_e2e.py as a deployment is. The script runs with -I -S (no

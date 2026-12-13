@@ -202,6 +202,7 @@ class SlowOutbox(mail.OutboxSender):
         super().send(msg)
 
 
+@pytest.mark.alone   # a timing test: other tests running at the same time would skew it
 def test_the_answer_is_sent_before_the_email_and_takes_as_long_for_any_address(client, world, monkeypatch):
     w = world
     user(client, w, "ann@acme.com", "sales")

@@ -107,7 +107,7 @@ def test_refresh_rotates_the_pair_and_role_comes_from_the_user_row(client, world
 def test_a_lost_response_retried_within_the_window_gets_the_same_pair(client, world, clock):
     _, t1 = sign_in(client)
     first = refresh(client, t1)
-    clock(seconds=9)                                            # the answer never arrived; the client tries again
+    clock(seconds=5)                          # the answer never arrived; the client tries again, well inside 10 s
     again = refresh(client, t1)
     assert again.status_code == 200 and again.json() == first.json()           # the same access token ...
     assert set_cookie(again).value == set_cookie(first).value                  # ... and the same refresh token

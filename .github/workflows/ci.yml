@@ -35,14 +35,14 @@ jobs:
         run: |
           export DATABASE_URL=postgresql+psycopg2://erp:erp@localhost:5432/erp_test
           alembic upgrade head && alembic check
-      - name: Tests on PostgreSQL (incl. concurrency, triggers, backup/restore)
-        run: pytest -q
+      - name: Tests on PostgreSQL (incl. concurrency, triggers, backup/restore), on every CPU
+        run: pytest -q -n auto
       - name: Red-team probe (must report 0 successful attacks)
         run: |
           python redteam_probe.py | tee /tmp/rt.txt
           grep -q "SUMMARY. 0 of" /tmp/rt.txt
       - name: Tests on SQLite (fast path)
-        run: env -u TEST_DATABASE_URL pytest -q
+        run: env -u TEST_DATABASE_URL pytest -q -n auto
   pitr:
     runs-on: ubuntu-latest
     steps:

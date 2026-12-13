@@ -1,14 +1,20 @@
 """Test database: on PostgreSQL every test gets a fresh database cloned from a template built by
 `alembic upgrade head`, so tests run on the real schema with every trigger, constraint and alembic_version.
 Rows are never deleted to reset state (the append-only triggers forbid it): each test's database is dropped.
-Without TEST_DATABASE_URL the suite runs on SQLite (create_all, no triggers) for quick local runs only."""
+Without TEST_DATABASE_URL the suite runs on SQLite (create_all, no triggers) for quick local runs only.
+
+`pytest -n auto` runs the suite in parallel (pytest-xdist): every worker is a process of its own, with its own run
+id, template, per-test database and lock, so workers never share a database. A test marked `alone` (timing) runs
+with no other test running; tests in one `xdist_group` run on one worker, one after another (pytest.ini)."""
 import itertools
 import os
 import re
 import secrets
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -19,13 +25,15 @@ ROOT = Path(__file__).resolve().parents[1]
 TEST_URL = os.getenv("TEST_DATABASE_URL") or ""
 ON_PG = TEST_URL.startswith("postgresql")
 
-# Every PostgreSQL database a run creates is named erp_pytest_<run id>_<purpose>. The run holds a session advisory
-# lock on its id while it lives, so a later run can tell a crashed run's leftovers (lock free) from a live run's.
+# Every PostgreSQL database a run creates is named erp_pytest_<run id>_<worker>_<purpose>. The run holds a session
+# advisory lock on its id while it lives, so a later run can tell a crashed run's leftovers (lock free) from a live
+# run's. Under pytest-xdist each worker is a run of its own: its own id and lock, and its worker id in every name.
 DB_PREFIX = "erp_pytest_"
 RUN_ID = f"{secrets.randbelow(2**31):08x}"     # < 2**31: fits the int4 key of pg_advisory_lock(int, int)
+WORKER = os.getenv("PYTEST_XDIST_WORKER") or "main"   # gw0, gw1, ... under pytest-xdist
 LOCK_CLASS = 0x45525054                         # "ERPT": first key of the advisory lock, namespaces our locks
 _OUR_DB = re.compile(rf"{DB_PREFIX}([0-9a-f]{{8}})_[a-z0-9_]+")
-TEMPLATE_DB, WORK_DB = f"{DB_PREFIX}{RUN_ID}_template", f"{DB_PREFIX}{RUN_ID}_work"
+TEMPLATE_DB, WORK_DB = f"{DB_PREFIX}{RUN_ID}_{WORKER}_template", f"{DB_PREFIX}{RUN_ID}_{WORKER}_work"
 _scratch_numbers = itertools.count(1)
 
 
@@ -35,7 +43,7 @@ def pg_url(database: str) -> str:
 
 def scratch_db_name() -> str:
     """A unique name for a database a test creates itself (needs the pg_admin fixture, which holds the run lock)."""
-    return f"{DB_PREFIX}{RUN_ID}_scratch{next(_scratch_numbers)}"
+    return f"{DB_PREFIX}{RUN_ID}_{WORKER}_scratch{next(_scratch_numbers)}"
 
 
 if ON_PG:
@@ -59,7 +67,10 @@ from app.main import app
 
 
 def _drop_crashed_runs_databases(admin):
-    """Drops databases left by runs that died (only names of our exact pattern, only when their run's lock is free)."""
+    """Drops databases left by runs that died (only names of our exact pattern, only when their run's lock is free).
+    Safe while other runs or other workers of this run are live: each holds its own run's lock from before it creates
+    a database until after it has dropped them all, so their databases are never taken for leftovers. Two workers
+    cleaning up at once cannot both take a dead run's lock: one drops its databases, the other skips them."""
     names = admin.execute(sa.text("SELECT datname FROM pg_database WHERE starts_with(datname, :p)"),
                           {"p": DB_PREFIX}).scalars().all()
     for name in names:
@@ -82,7 +93,9 @@ def pg_admin():
         pytest.skip("needs PostgreSQL (TEST_DATABASE_URL)")
     eng = sa.create_engine(pg_url("postgres"), isolation_level="AUTOCOMMIT", poolclass=NullPool)
     admin = eng.connect()
-    admin.execute(sa.text("SELECT pg_advisory_lock(:c, :k)"), {"c": LOCK_CLASS, "k": int(RUN_ID, 16)})
+    if not admin.execute(sa.text("SELECT pg_try_advisory_lock(:c, :k)"), {"c": LOCK_CLASS, "k": int(RUN_ID, 16)}).scalar():
+        admin.close()   # another live run drew the same random id (about 1 in 2**31): its databases are not ours
+        pytest.exit(f"run id {RUN_ID} is in use by another live test run; run the tests again", returncode=3)
     _drop_crashed_runs_databases(admin)
     try:
         yield admin
@@ -124,6 +137,79 @@ def fresh_db(request):
     finally:
         engine.dispose()  # pooled connections point at the database that is about to go
         admin.execute(sa.text(f'DROP DATABASE IF EXISTS "{WORK_DB}" WITH (FORCE)'))
+
+
+# ---- tests marked `alone` (timing): no other test runs at the same time, also under pytest -n
+ALONE_WAIT = 3600   # seconds a test may wait for the others: longer than any test runs
+
+
+class RunLock:
+    """A readers-writer lock shared by the workers of one parallel run: a SQLite file in rollback-journal mode. Every
+    test holds a shared lock (an open read transaction); a test marked `alone` takes it exclusively. While an
+    exclusive request waits, SQLite's PENDING lock keeps new readers out, so an `alone` test starts as soon as the
+    tests already running end, and holds the others back until it ends. Standard library only, any OS."""
+
+    def __init__(self, path, wait: float = ALONE_WAIT):
+        self.db = sqlite3.connect(path, timeout=wait, isolation_level=None)   # timeout: SQLite's busy wait
+        self.db.execute("CREATE TABLE IF NOT EXISTS lock (x)")
+
+    def together(self):
+        self.db.execute("BEGIN")
+        try:
+            self.db.execute("SELECT count(*) FROM lock").fetchone()   # a read: holds a SHARED lock until release
+        except sqlite3.OperationalError:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def alone(self):
+        self.db.execute("BEGIN EXCLUSIVE")
+
+    def release(self):
+        self.db.execute("ROLLBACK")
+
+    def close(self):
+        self.db.close()
+
+
+def run_lock_path(config) -> Path | None:
+    """The run's lock file under pytest-xdist (one per run, from the id every worker of it shares), else None."""
+    worker = getattr(config, "workerinput", None)
+    return Path(tempfile.gettempdir()) / f"{DB_PREFIX}{worker['testrunuid']}.lock" if worker else None
+
+
+@pytest.fixture(scope="session")
+def _run_lock(request):
+    path = run_lock_path(request.config)
+    lock = RunLock(path) if path else None
+    yield lock
+    if lock:
+        lock.close()
+
+
+@pytest.fixture(autouse=True)
+def _alone_or_together(request, _run_lock):
+    """Autouse, so it is set up before the test's other function fixtures (its database included)."""
+    if _run_lock is None:   # one process: tests run one at a time anyway
+        yield
+        return
+    _run_lock.alone() if request.node.get_closest_marker("alone") else _run_lock.together()
+    try:
+        yield
+    finally:
+        _run_lock.release()
+
+
+def pytest_configure(config):
+    """The controller of a parallel run picks the id its workers share (xdist uses a given --testrunuid), so that it
+    can remove the run's lock file at the end."""
+    if not hasattr(config, "workerinput") and getattr(config.option, "numprocesses", None) \
+            and getattr(config.option, "testrunuid", "") is None:
+        config.option.testrunuid = uuid.uuid4().hex
+
+
+def pytest_unconfigure(config):
+    if not hasattr(config, "workerinput") and getattr(config.option, "testrunuid", None):
+        (Path(tempfile.gettempdir()) / f"{DB_PREFIX}{config.option.testrunuid}.lock").unlink(missing_ok=True)
 
 
 @pytest.fixture

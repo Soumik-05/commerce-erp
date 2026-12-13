@@ -3,6 +3,7 @@ import dataclasses
 import time
 
 import jwt
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
@@ -66,6 +67,7 @@ def test_a_higher_per_email_ceiling_still_caps_guessing_from_many_ips(client, wo
     assert r.status_code == 429 and r.json() == {"detail": "Too many failed attempts; try again later"}
 
 
+@pytest.mark.alone   # a timing test: other tests running at the same time would skew it
 def test_unknown_and_known_emails_take_similar_time(client, world):
     def t(email):
         s = time.perf_counter()
