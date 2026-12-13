@@ -469,7 +469,8 @@ def test_a_receipt_is_reversed_after_later_receipts_and_after_movements_that_wer
 
 
 def test_a_billed_receipt_is_reversed_only_after_its_bill(client, world):
-    """Since 0.2.7 a receipt's quantity can be billed (a paid receipt is a billed one): its bill goes first."""
+    """Since 0.2.7 a receipt's quantity can be billed (a paid receipt is a billed one): its bill goes first, and then
+    the receipt reverses exactly."""
     w = world
     acct = user(client, w, "acct@acme.com", "accountant")
     po = ordered(client, w)
@@ -483,6 +484,13 @@ def test_a_billed_receipt_is_reversed_only_after_its_bill(client, world):
     assert refused(reverse_receipt(client, acct, po, second), 409, "Reverse the supplier bills first") == \
            {"line_id": steel, "billed": "80.0000", "received_after": "30.0000"}
     assert posting_counts() == counts
+    before = state(client, w)
+    assert client.post(f"/purchase-orders/{po['id']}/bills/{r.json()['id']}/reverse", headers=acct,
+                       json=REASON).status_code == 200
+    assert reverse_receipt(client, acct, po, second).status_code == 200
+    s = state(client, w)
+    assert s["stock"][(w["steel"], w["wh"])] == (Decimal("30"), Decimal("300"))
+    assert s["books"]["2200"] == -700 and s["books"]["2000"] == before["books"]["2000"] + 800 == 0
 
 
 def test_the_receiver_cannot_reverse_their_own_receipt(client, world):
@@ -572,12 +580,19 @@ def test_reversing_every_posting_in_turn_brings_the_company_back_to_where_it_sta
     po = ordered(client, w)
     receipt = receive(client, w, po, steel="100", bolt="400")
     steps.append(state(client, w))
+    bill = bill_received(client, w, po["id"])
+    steps.append(state(client, w))
     mo, r = make_widgets(client, w)
     assert r.status_code == 200
     steps.append(state(client, w))
     so = shipped(client, w)
-    for undo in (lambda: client.post(f"/sales-orders/{so}/shipment/reverse", headers=acct, json=REASON),
+    steps.append(state(client, w))
+    pay(client, w["h"], f"/purchase-orders/{po['id']}/payments", "500")
+    [payment] = client.get(f"/purchase-orders/{po['id']}/payments", headers=w["h"]).json()
+    for undo in (lambda: client.post(f"/purchase-orders/{po['id']}/payments/{payment['id']}/reverse", headers=acct, json=REASON),
+                 lambda: client.post(f"/sales-orders/{so}/shipment/reverse", headers=acct, json=REASON),
                  lambda: reverse_completion(client, acct, mo["id"]),
+                 lambda: client.post(f"/purchase-orders/{po['id']}/bills/{bill['id']}/reverse", headers=acct, json=REASON),
                  lambda: reverse_receipt(client, acct, po, receipt)):
         assert undo().status_code == 200
         assert state(client, w) == steps.pop()

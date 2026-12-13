@@ -391,6 +391,99 @@ def test_a_bill_approved_by_many_at_once_posts_once(client, w):
     assert fresh(client, w, po)["billed"] == "1050.00" and balances(client, w["h"])["2000"] == -1050
 
 
+# ---- a posted bill reversed (posting.reverse, as every reversal: roadmap 0.2.6)
+def reverse_bill(client, h, po, b, **body):
+    return client.post(f"/purchase-orders/{po['id']}/bills/{b['id']}/reverse", headers=h,
+                       json={"reason": "wrong invoice", **body})
+
+
+def test_reversing_a_bill_puts_grni_payables_and_variance_back_exactly(client, w):
+    acct = user(client, w, "acct@acme.com", "accountant")
+    po = received(client, w)
+    before = balances(client, w["h"])
+    b = bill(client, w, po, steel=("100", "10.20"), bolt=("400", "0.98")).json()    # variance 12.00
+    r = reverse_bill(client, acct, po, b)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "reversed"
+    assert balances(client, w["h"]) == before
+    now = fresh(client, w, po)
+    assert (now["billed"], [l["billed_qty"] for l in now["lines"]]) == ("0.00", ["0.0000", "0.0000"])
+    [a] = audited(client, w["h"], "reverse_bill")
+    assert a["detail"] == {"bill_id": b["id"], "number": b["number"], "reason": "wrong invoice", "value": "1412.00",
+                           "posting_date": TODAY}
+    counts = posting_counts()
+    refused(reverse_bill(client, acct, po, b), 409, "Already reversed")
+    assert posting_counts() == counts
+    again = bill(client, w, po, ref="INV-001", steel=("100", "10"), bolt=("400", "1"))   # its number and quantity are free
+    assert (again.status_code, again.json()["status"]) == (201, "posted")
+    b2 = balances(client, w["h"])
+    assert (b2["2200"], b2["2000"], b2["5100"]) == (0, -1400, 0)
+
+
+def test_only_a_posted_bill_is_reversed_and_after_its_payments(client, w):
+    acct = user(client, w, "acct@acme.com", "accountant")
+    approver = user(client, w, "boss@acme.com", "approver")
+    po, waiting = held(client, w)
+    refused(reverse_bill(client, acct, po, waiting), 409, "Only a posted bill can be reversed (this one is held)")
+    assert decide(client, approver, po, waiting, "reject", reason="price not agreed").status_code == 200
+    refused(reverse_bill(client, acct, po, waiting), 409, "Only a posted bill can be reversed (this one is rejected)")
+    first = bill(client, w, po, ref="A", steel=("50", "10")).json()                 # 500.00
+    second = bill(client, w, po, ref="B", steel=("50", "10")).json()                # 500.00
+    assert pay(client, w, po, "600").status_code == 200
+    counts = posting_counts()
+    assert refused(reverse_bill(client, acct, po, first), 409, "Reverse the supplier payments first") == \
+        {"paid": "600.00", "payable_after": "500.00"}
+    assert posting_counts() == counts
+    [p] = client.get(f"/purchase-orders/{po['id']}/payments", headers=w["h"]).json()
+    assert client.post(f"/purchase-orders/{po['id']}/payments/{p['id']}/reverse", headers=acct,
+                       json={"reason": "paid in error"}).status_code == 200
+    assert pay(client, w, po, "500").status_code == 200
+    assert reverse_bill(client, acct, po, first).status_code == 200                 # 500 paid, 500 still billed
+    refused(reverse_bill(client, acct, po, second), 409, "Reverse the supplier payments first")
+    for wrong_po, wrong_bill in ((received(client, w), second), (po, {"id": 10 ** 9})):
+        refused(reverse_bill(client, acct, wrong_po, wrong_bill), 404, "Bill not found")
+    outsider = signup(client, "Other Co", "boss@other.com")
+    assert reverse_bill(client, outsider, po, second).status_code == 404
+
+
+def test_who_entered_or_approved_a_bill_does_not_reverse_it(client, w):
+    acct = user(client, w, "acct@acme.com", "accountant")
+    colleague = user(client, w, "acct2@acme.com", "accountant")
+    po = received(client, w)
+    mine = bill(client, w, po, h=acct, ref="A", steel=("10", "10")).json()
+    for role in ("purchaser", "approver", "warehouse", "sales"):
+        assert reverse_bill(client, user(client, w, f"{role}@acme.com", role), po, mine).status_code == 403, role
+    refused(reverse_bill(client, acct, po, mine), 403, "You cannot reverse your own posting")
+    assert reverse_bill(client, colleague, po, mine).status_code == 200
+    _, approved = held(client, w, po=po, ref="B", h=colleague)
+    approver = login(client, "approver@acme.com")
+    assert decide(client, approver, po, approved, "approve").status_code == 200
+    from app.core.db import engine
+    with engine.begin() as c:                                               # its approver becomes an accountant
+        c.execute(sa.text("UPDATE users SET role = 'accountant' WHERE email = 'approver@acme.com'"))
+    refused(reverse_bill(client, login(client, "approver@acme.com"), po, approved), 403,
+            "You cannot reverse your own posting")
+    refused(reverse_bill(client, colleague, po, approved), 403, "You cannot reverse your own posting")   # entered it
+    assert reverse_bill(client, acct, po, approved).status_code == 200
+    own = bill(client, w, po, ref="C", steel=("10", "10")).json()             # an admin reverses their own
+    assert reverse_bill(client, w["h"], po, own).status_code == 200
+
+
+def test_a_bill_reversal_is_dated_like_a_posting_and_idempotent(client, w):
+    acct = user(client, w, "acct@acme.com", "accountant")
+    po = received(client, w)
+    b = bill(client, w, po, steel=("10", "10")).json()
+    refused(reverse_bill(client, acct, po, b, posting_date="2026-12-14"), 422, "Posting date cannot be in the future")
+    assert refused(reverse_bill(client, acct, po, b, posting_date="2026-12-12"), 409,
+                   "This document already has a later posting") == {"last_posting_date": TODAY}
+    h = {**acct, "Idempotency-Key": "reverse-bill-1"}
+    first, again = reverse_bill(client, h, po, b), reverse_bill(client, h, po, b)
+    assert first.status_code == again.status_code == 200 and first.json() == again.json()
+    assert len(audited(client, w["h"], "reverse_bill")) == 1
+    for body in ({"reason": "no"}, {"reason": None}):
+        assert client.post(f"/purchase-orders/{po['id']}/bills/{b['id']}/reverse", headers=acct, json=body).status_code == 422
+
+
 # ---- receipts posted before bills existed (Dr Inventory / Cr AP)
 def cut_over():
     """The migration's statements that count everything received so far as billed (run on the test's database)."""

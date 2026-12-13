@@ -424,3 +424,32 @@ def reject_bill(db: Session, ctx: Ctx, po_id: int, bill_id: int, reason: str) ->
     bill.status = "rejected"
     audit(db, ctx, "purchase_order", po.id, "reject_bill", {"bill_id": bill.id, "number": bill.number, "reason": reason})
     return bill
+
+
+def reverse_bill(db: Session, ctx: Ctx, po_id: int, bill_id: int, reason: str,
+                 posting_date: date | None = None) -> SupplierBill:
+    """Undoes a posted bill with the exact opposite entry (Dr AP, Cr GRNI, the variance back): its quantities can be
+    billed again and the supplier's invoice number is free. posting.reverse; neither who entered nor who approved it
+    reverses it, unless an admin. 409 if the PO would then be paid more than it owes (its payments go first)."""
+    po = get_po(db, ctx, po_id)
+    bill = _locked_bill(db, ctx, po, bill_id)
+    if bill.status == "reversed":
+        raise DomainError(409, "Already reversed")
+    if bill.status != "posted":
+        raise DomainError(409, f"Only a posted bill can be reversed (this one is {bill.status})")
+    identity.ensure_may_reverse(ctx, {bill.created_by} | ({bill.approved_by} if bill.approved_by else set()))
+    payable_after = po.billed - bill.value
+    if payable_after < po.paid:
+        raise DomainError(409, "Reverse the supplier payments first",
+                          {"paid": str(po.paid.quantize(CENT)), "payable_after": str(payable_after.quantize(CENT))})
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
+    finance.reverse_entry(db, ctx, bill.entry_id, f"Reversal of supplier bill {bill.number} ({bill.vendor_ref})",
+                          entry_date=day)
+    by_id = {ln.id: ln for ln in po.lines}
+    for ln in bill.lines:
+        by_id[ln.po_line_id].billed_qty -= ln.qty
+    po.billed -= bill.value
+    bill.status = "reversed"
+    audit(db, ctx, "purchase_order", po.id, "reverse_bill", {"bill_id": bill.id, "number": bill.number, "reason": reason,
+          "value": str(bill.value), "posting_date": day.isoformat()})
+    return bill

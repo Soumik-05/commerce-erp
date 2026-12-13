@@ -80,6 +80,15 @@ def reject_bill(po_id: int, bill_id: int, b: ReasonIn, ctx: Ctx = Depends(requir
                 lambda: procurement.reject_bill(db, ctx, po_id, bill_id, b.reason), bill_dict, b.model_dump_json())
 
 
+@router.post("/purchase-orders/{po_id}/bills/{bill_id}/reverse")
+def reverse_bill(po_id: int, bill_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posting.reverse")),
+                 db: Session = Depends(get_db), key: str | None = Idem):
+    """A posted bill undone with the exact opposite entry (its payments first); a reason is required."""
+    return _run(db, ctx, key, f"po.bill.reverse.{po_id}.{bill_id}",
+                lambda: procurement.reverse_bill(db, ctx, po_id, bill_id, b.reason, b.posting_date), bill_dict,
+                b.model_dump_json(exclude_none=True))
+
+
 @router.get("/purchase-orders/{po_id}/payments")
 def po_payments(po_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
     """The PO's supplier payments: id (to reverse one), posting_date, amount, reversed."""

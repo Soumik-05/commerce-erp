@@ -69,6 +69,10 @@ books end where they were before it.
   billed than received. A receipt from before supplier bills (`payable_at_receipt`, it credited AP) reverses
   `Dr Payables / Cr Inventory`: 409 "Reverse the supplier payments first" if the PO would be paid more than it then
   owes. Receipts made before these records existed are not listed and not reversed.
+- `POST /purchase-orders/{id}/bills/{bill_id}/reverse`: one posted supplier bill, with the exact opposite entry
+  (`Dr AP`, `Cr GRNI`, the price variance back); its quantities can be billed again and its invoice number is free.
+  Neither who entered nor who approved it may reverse it (unless an admin). 409 "Reverse the supplier payments first"
+  if the PO would then be paid more than it owes; 409 for a held or rejected bill.
 - `POST /sales-orders/{id}/shipment/reverse`: the stock comes back at the cost it left with and the COGS entry is
   reversed; the order is `confirmed` again and can ship again. Only a `shipped` order: once invoiced it needs a
   credit note (roadmap 1.7); 409 "Order is invoiced, expected shipped".
@@ -110,6 +114,7 @@ supplier bill against the PO's received lines moves it to payables, and only bil
   cannot approve your own bill"): `POST /purchase-orders/{id}/bills/{bill_id}/approve` (optional `{posting_date}`)
   posts it as above, the whole difference to Purchase Price Variance; `.../reject` (`{reason}`, audited) posts nothing
   and frees its quantities and invoice number for a corrected bill. Only a held bill is approved or rejected (409).
+  A posted bill is corrected by reversing it (see Reversals) and entering it again.
 - `vendor_ref` is the supplier's invoice number as entered (1-50 characters); it is compared upper case without
   spaces, dashes, dots and slashes, and a supplier has one live (held or posted) bill per number: 409 "This supplier
   bill is already recorded" (`detail`: that bill). `bill_date` is the supplier's invoice date (not after the
@@ -412,7 +417,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   with Redis stopped sign-in answers 503 while `/health` stays up.
 
 ## Known gaps (still not a finished product)
-- Posted supplier bills cannot be reversed yet and there is no GRNI report (roadmap 0.2.7, in progress). Supplier bills carry no GST (input tax credit: roadmap 1.4) and have no screen yet (0.2.8).
+- No GRNI report yet (roadmap 0.2.7, in progress). Supplier bills carry no GST (input tax credit: roadmap 1.4) and have no screen yet (0.2.8).
 - Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version. The image and the compose
   stack were built and run on the dev machine once (2026-12-13: db -> migrate -> roles -> api as `erp_app`, the HTTP
   smoke test passed) and CI runs them on every push; base images are not pinned by digest and there is no reverse
