@@ -22,5 +22,5 @@ def create_partner(b: PartnerIn, ctx: Ctx = Depends(require("master.write")), db
 @router.get("/partners")
 def list_partners(kind: str | None = Query(default=None, pattern="^(vendor|customer)$"),
                   ctx: Ctx = Depends(require("master.read")), db: Session = Depends(get_db)):
-    return [{"id": r.id, "kind": r.kind, "name": r.name, "gstin": r.gstin}
+    return [{"id": r.id, "kind": r.kind, "name": r.name, "gstin": r.gstin, "payment_terms_days": r.payment_terms_days}
             for r in service.list_partners(db, ctx.tenant_id, kind)]

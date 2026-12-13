@@ -315,6 +315,9 @@ fails the suite if code crosses these lines.
   (`bill_price_tolerance_pct`, default 2.00, 0-100; `bill_price_tolerance_amount`, default 500.00). A PATCH changes the
   settings it names (unknown or empty ones are a 422), takes an `Idempotency-Key`, and every change is audited with
   its old and new values.
+- Partners have `payment_terms_days` (whole days, 0-365, default 30; `POST /partners`, listed by `GET /partners`):
+  a supplier bill is due its bill date plus its supplier's terms unless the bill gives a due date. The Excel import
+  leaves the default.
 - Numbers are bounded (qty 4 dp, money 2 dp, document total) so bad input is a 422, never a 500.
 - Set `FORWARDED_ALLOW_IPS` to your proxy's address, otherwise every user shares one IP for login limits. `CORS_ORIGINS` only if the UI is on another origin.
 

@@ -289,7 +289,8 @@ payable moves from the receipt to the bill:
   - Cut-over: receipts posted before the migration count as already billed at their received value (they credited
     AP), so they stay payable as before and cannot be billed again.
 - Status: in progress. Done: company settings and the bill price limits (commit "Company settings: the PO approval
-  limit and the supplier bill price limits").
+  limit and the supplier bill price limits"); supplier payment terms (commit "Payment terms on vendors and
+  customers").
 
 **0.2.8 Missing frontend screens**, in this order, each with the backend endpoints it needs first:
 1. Sales orders, invoices and payments (order list, create, confirm, ship, invoice, receive payment).
