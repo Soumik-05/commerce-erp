@@ -155,7 +155,10 @@ the `admin` and `approver` roles; optional for the others.
 - The smoke test's admin (`scripts/smoke_e2e.py`) signs in with codes it computes from `SMOKE_TOTP_SECRET`, its
   base32 TOTP secret. The value is never committed: locally it is only in `.env` (git-ignored), in CI it is a GitHub
   Actions secret (the CI's `MFA_ENCRYPTION_KEY` is generated in each run and is not a secret). A code works once, so
-  a run within the same 30 seconds as the previous one waits for the next code.
+  a run within the same 30 seconds as the previous one waits for the next code. `SMOKE_TOTP_SECRET` and
+  `BOOTSTRAP_TOTP_SECRET` are read the same way: whitespace anywhere (spaces between groups, a line break left by an
+  editor), lowercase and missing `=` padding are fine; a value that is not base32 of at least 20 bytes is refused
+  with its decoded length and character count, never the value.
   - Generate a value (20 random bytes, base32):
     `python -c "import base64, secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())"`
   - Locally: add `SMOKE_TOTP_SECRET=<value>` to `.env`, load it into the shell (`set -a; . ./.env; set +a`), and

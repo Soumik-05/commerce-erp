@@ -443,9 +443,10 @@ def _turned_on(db: Session, user: User, factor: MfaFactor) -> list[str]:
     return codes
 
 
-def given_totp_secret(text: str) -> str | None:
-    """A TOTP secret someone holds (base32, at least 20 bytes), as enrol_with_secret takes it; None if it is not one."""
-    return mfa.given_secret(text)
+def given_totp_secret(text: str) -> str:
+    """A TOTP secret someone holds (base32 of at least 20 bytes; whitespace, lowercase and missing padding are fine),
+    as enrol_with_secret takes it. ValueError says why it is not one, by its lengths only, never the value."""
+    return mfa.parse_secret(text)
 
 
 def enrol_with_secret(db: Session, user: User, secret: str) -> list[str]:

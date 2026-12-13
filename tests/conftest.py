@@ -6,6 +6,7 @@ Without TEST_DATABASE_URL the suite runs on SQLite (create_all, no triggers) for
 `pytest -n auto` runs the suite in parallel (pytest-xdist): every worker is a process of its own, with its own run
 id, template, per-test database and lock, so workers never share a database. A test marked `alone` (timing) runs
 with no other test running; tests in one `xdist_group` run on one worker, one after another (pytest.ini)."""
+import base64
 import itertools
 import os
 import re
@@ -269,6 +270,51 @@ def next_step() -> float:
 
 def fresh_code(secret: str) -> str:
     return mfa.totp(secret, next_step())
+
+
+def _groups(s: str) -> list[str]:
+    return [s[i:i + 4] for i in range(0, len(s), 4)]
+
+
+# TOTP secrets as people paste them (BOOTSTRAP_TOTP_SECRET, SMOKE_TOTP_SECRET): mfa.parse_secret and its standard-library
+# copy in scripts/smoke_e2e.py must read each one the same way. label -> (text given, the secret as stored).
+_S = base64.b32encode(b"0123456789abcdefghij").decode()      # 20 bytes: 32 characters, no padding
+_L = base64.b32encode(b"0123456789abcdefghijk").decode()     # 21 bytes: 34 characters and 6 "=" of padding
+PASTED_SECRETS = {
+    "CR LF at the end (pasted from Notepad)": (_S + "\r\n", _S),
+    "LF at the end": (_S + "\n", _S),
+    "spaces in groups of 4": (" ".join(_groups(_S)), _S),
+    "tabs and spaces around": ("\t " + _S + " \t", _S),
+    "lowercase": (_S.lower(), _S),
+    "lowercase groups over two lines": (" ".join(_groups(_S.lower())[:4]) + "\r\n" + " ".join(_groups(_S.lower())[4:]), _S),
+    "no-break spaces between groups": ("\u00a0".join(_groups(_S)), _S),
+    "no padding": (_L.rstrip("="), _L.rstrip("=")),
+    "with padding": (_L, _L.rstrip("=")),
+    "lowercase, no padding, CR LF": (_L.rstrip("=").lower() + "\r\n", _L.rstrip("=")),
+}
+# label -> (text given, why it is refused: lengths only, never the value)
+REFUSED_SECRETS = {
+    "too short (10 bytes)": (base64.b32encode(b"0123456789").decode(),
+                             "it decodes to 10 bytes (16 characters without whitespace or padding)"),
+    "too short (19 bytes)": (base64.b32encode(b"0123456789abcdefghi").decode() + "\r\n",
+                             "it decodes to 19 bytes (31 characters without whitespace or padding)"),
+    "invalid characters": (_S[:30] + "0!", "it does not decode as base32 (32 characters without whitespace or "
+                                           "padding, 2 of them not A-Z or 2-7)"),
+    "a character outside ASCII": (_S[:31] + "\u00e9", "it does not decode as base32 (32 characters without "
+                                                      "whitespace or padding, 1 of them not A-Z or 2-7)"),
+    "padding in the middle": (_S[:16] + "=" + _S[16:], "it does not decode as base32 (33 characters without "
+                                                      "whitespace or padding, 1 of them not A-Z or 2-7)"),
+    "a length base32 cannot have": (_S + "A", "it does not decode as base32 (33 characters without whitespace or "
+                                              "padding: no base32 value has that length)"),
+    "only whitespace": (" \r\n", "it decodes to 0 bytes (0 characters without whitespace or padding)"),
+}
+
+
+def assert_secret_not_in(message: str, text: str):
+    """A refused secret is described by its lengths only: no 4 characters in a row of it appear in the message."""
+    for s in {text, "".join(text.split()), "".join(text.split()).upper()}:
+        for i in range(len(s) - 3):
+            assert s[i:i + 4] not in message, f"part of the secret is in: {message}"
 
 
 def enable_mfa(client, h) -> tuple[str, list[str]]:

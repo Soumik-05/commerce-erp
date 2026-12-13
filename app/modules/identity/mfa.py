@@ -24,19 +24,37 @@ def new_secret() -> str:
     return base64.b32encode(secrets.token_bytes(SECRET_BYTES)).decode()   # 32 characters, no padding
 
 
-def _key(secret: str) -> bytes:
-    s = secret.replace(" ", "").upper()
-    return base64.b32decode(s + "=" * (-len(s) % 8))
+BASE32 = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
 
 
-def given_secret(text: str) -> str | None:
-    """A secret someone holds (BOOTSTRAP_TOTP_SECRET), as stored: base32 in capitals, no spaces or padding. None
-    unless it is base32 of at least 20 bytes."""
-    s = text.replace(" ", "").upper().rstrip("=")
+def _decode(text: str) -> tuple[str, bytes]:
+    """A base32 secret as it may be pasted -> (as stored: capitals, no whitespace or padding; its bytes). Every
+    whitespace character goes (spaces between groups, tabs, an editor's CR LF), letters are uppercased, and the "="
+    padding is added back before decoding. ValueError says why it is not base32, by its lengths only: never the
+    value. scripts/smoke_e2e.py has a standard-library copy (tests/core/test_smoke_script.py keeps them the same)."""
+    s = "".join(text.split()).upper().rstrip("=")
+    wrong = sum(c not in BASE32 for c in s)
+    if wrong:
+        raise ValueError(f"it does not decode as base32 ({len(s)} characters without whitespace or padding, {wrong} "
+                         "of them not A-Z or 2-7)")
     try:
-        return s if s and len(_key(s)) >= SECRET_BYTES else None
-    except ValueError:   # not base32 (binascii.Error), or not ASCII
-        return None
+        return s, base64.b32decode(s + "=" * (-len(s) % 8))
+    except ValueError:   # binascii.Error: 8k+1, 8k+3 or 8k+6 characters
+        raise ValueError(f"it does not decode as base32 ({len(s)} characters without whitespace or padding: no "
+                         "base32 value has that length)") from None
+
+
+def _key(secret: str) -> bytes:
+    return _decode(secret)[1]
+
+
+def parse_secret(text: str) -> str:
+    """A TOTP secret someone holds (BOOTSTRAP_TOTP_SECRET), as stored. ValueError unless it decodes to at least 20
+    bytes; the message gives the decoded length and the character count, never the value."""
+    s, key = _decode(text)
+    if len(key) < SECRET_BYTES:
+        raise ValueError(f"it decodes to {len(key)} bytes ({len(s)} characters without whitespace or padding)")
+    return s
 
 
 def _hotp(key: bytes, counter: int, digits: int) -> str:

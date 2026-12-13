@@ -382,14 +382,15 @@ def test_full_flow_on_migrated_db_as_least_privilege_role(scratch, tmp_path):
                EMAIL_BACKEND="disabled")
     email, password = "smoke@example.com", "smoke-password-123"
     totp_secret = base64.b32encode(os.urandom(20)).decode()   # as the README's command makes SMOKE_TOTP_SECRET
+    pasted = totp_secret + "\r\n"                              # as it arrives when pasted through Notepad
     r = subprocess.run([sys.executable, "-m", "app.bootstrap", "Smoke Co", email, password], cwd=ROOT,
-                       env={**env, "BOOTSTRAP_TOTP_SECRET": totp_secret}, capture_output=True, text=True)
+                       env={**env, "BOOTSTRAP_TOTP_SECRET": pasted}, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     backup_codes = re.findall(r"\b[0-9a-z]{4}(?:-[0-9a-z]{4}){3}\b", r.stdout)
     script = [sys.executable, "-I", "-S", os.path.join(ROOT, "scripts", "smoke_e2e.py")]
     with running_api(env, tmp_path / "api.log") as base:
         smoke_env = {**env, "API_URL": base, "SMOKE_EMAIL": email, "SMOKE_PASSWORD": password,
-                     "SMOKE_TOTP_SECRET": totp_secret}
+                     "SMOKE_TOTP_SECRET": " ".join(totp_secret[i:i + 4] for i in range(0, 32, 4)).lower() + "\r\n"}
         # A second run in the same company passes too; it usually starts within the same 30 seconds as the first,
         # whose code it may not use again, so it waits for the next code.
         for _ in range(2):

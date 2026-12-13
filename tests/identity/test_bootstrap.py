@@ -6,13 +6,14 @@ import re
 import subprocess
 import sys
 
+import pytest
 import sqlalchemy as sa
 
 from app.core.audit import AuditLog
 from app.core.db import SessionLocal
 from app.modules.identity.models import User
 
-from tests.conftest import APP_DB_URL, ROOT, login, login_response
+from tests.conftest import APP_DB_URL, REFUSED_SECRETS, ROOT, assert_secret_not_in, login, login_response
 
 SECRET = base64.b32encode(b"0123456789abcdefghij").decode()   # 20 bytes, as the README's command makes them
 BACKUP = re.compile(r"\b[0-9a-hjkmnp-tv-z]{4}(?:-[0-9a-hjkmnp-tv-z]{4}){3}\b")
@@ -46,11 +47,24 @@ def test_with_a_secret_from_the_environment_the_admin_starts_with_two_factor_on(
     assert r.status_code == 200                                                   # its backup codes work
 
 
-def test_a_bad_secret_is_refused_before_anything_is_created(client):
-    for bad in ("not base32!", base64.b32encode(b"0123456789").decode()):       # not base32; only 10 bytes
-        r = bootstrap("Smoke Co", "smoke@example.com", "smoke-password-123", BOOTSTRAP_TOTP_SECRET=bad)
-        assert r.returncode != 0 and "BOOTSTRAP_TOTP_SECRET must be a base32 secret of at least 20 bytes" in r.stderr
-        assert bad not in r.stderr and users() == []
+def test_a_secret_pasted_with_a_line_break_works(client):
+    """CI's SMOKE_TOTP_SECRET, pasted into GitHub through Notepad, arrives with a CR LF at the end."""
+    r = bootstrap("Smoke Co", "smoke@example.com", "smoke-password-123", BOOTSTRAP_TOTP_SECRET=SECRET + "\r\n")
+    assert r.returncode == 0, r.stdout + r.stderr
+    client.mfa_secrets["smoke@example.com"] = SECRET
+    h = login(client, "smoke@example.com", "smoke-password-123")
+    assert client.get("/auth/mfa", headers=h).json()["enabled"] is True
+
+
+@pytest.mark.parametrize("label", ["too short (10 bytes)", "invalid characters", "only whitespace"])
+def test_a_bad_secret_is_refused_before_anything_is_created(client, label):
+    bad, problem = REFUSED_SECRETS[label]
+    r = bootstrap("Smoke Co", "smoke@example.com", "smoke-password-123", BOOTSTRAP_TOTP_SECRET=bad)
+    assert r.returncode != 0
+    assert r.stderr.strip() == (f"BOOTSTRAP_TOTP_SECRET must be a base32 secret of at least 20 bytes, but {problem}. "
+                                f"See the README, \"Two-factor authentication\".")
+    assert_secret_not_in(r.stderr, bad)
+    assert users() == []
 
 
 def test_without_a_secret_the_admin_enrols_at_the_first_sign_in(client):

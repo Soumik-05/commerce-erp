@@ -7,7 +7,8 @@ its own items, partners, warehouse and documents to that company and they stay (
 design): prefer staging. Standard library only, so it runs in the production image. Exits non-zero on any failure.
 
 The smoke admin has two-factor authentication on (it is required for admins): SMOKE_TOTP_SECRET is its base32 TOTP
-secret, from which this script computes the code (RFC 6238). Enrol the admin with it with
+secret (spaces, line breaks, lowercase and missing "=" padding are fine), from which this script computes the code
+(RFC 6238). Enrol the admin with it with
 `BOOTSTRAP_TOTP_SECRET=<the same value> python -m app.bootstrap ...` (README: Two-factor authentication). A code works
 once, so a run within the same 30 seconds as the previous one waits for the next code."""
 import base64
@@ -37,11 +38,36 @@ def check(ok, message):
         raise SmokeFailure(message)
 
 
+BASE32 = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+
+
+def _decode(text):
+    """A base32 secret as it may be pasted -> (as stored, its bytes): whitespace anywhere (an editor's CR LF), lowercase
+    and missing "=" padding are fine. A copy of app/modules/identity/mfa.py _decode, since this script may not import
+    the app; tests/core/test_smoke_script.py checks they agree, messages included. ValueError gives lengths only."""
+    s = "".join(text.split()).upper().rstrip("=")
+    wrong = sum(c not in BASE32 for c in s)
+    if wrong:
+        raise ValueError(f"it does not decode as base32 ({len(s)} characters without whitespace or padding, {wrong} "
+                         "of them not A-Z or 2-7)")
+    try:
+        return s, base64.b32decode(s + "=" * (-len(s) % 8))
+    except ValueError:  # binascii.Error: 8k+1, 8k+3 or 8k+6 characters
+        raise ValueError(f"it does not decode as base32 ({len(s)} characters without whitespace or padding: no "
+                         "base32 value has that length)") from None
+
+
+def parse_secret(text):
+    """SMOKE_TOTP_SECRET as stored; ValueError unless it decodes to at least 20 bytes (mfa.parse_secret's rules)."""
+    s, key = _decode(text)
+    if len(key) < 20:
+        raise ValueError(f"it decodes to {len(key)} bytes ({len(s)} characters without whitespace or padding)")
+    return s
+
+
 def totp(secret, at, digits=6):
     """The code an authenticator app shows at Unix time `at` for this base32 secret (RFC 6238: SHA-1, 30 seconds)."""
-    s = secret.replace(" ", "").upper()
-    key = base64.b32decode(s + "=" * (-len(s) % 8))
-    mac = hmac.new(key, struct.pack(">Q", int(at // 30)), hashlib.sha1).digest()
+    mac = hmac.new(_decode(secret)[1], struct.pack(">Q", int(at // 30)), hashlib.sha1).digest()
     offset = mac[-1] & 0x0F
     return str((struct.unpack(">I", mac[offset:offset + 4])[0] & 0x7FFFFFFF) % 10 ** digits).zfill(digits)
 
@@ -77,8 +103,13 @@ def sign_in(email, password):
         return answer["access_token"]
     check(answer.get("mfa") == "code", f"the smoke admin has no two-factor authentication yet (the login answered "
           f"mfa={answer.get('mfa')!r}): create it with BOOTSTRAP_TOTP_SECRET set (README)")
-    secret = os.getenv("SMOKE_TOTP_SECRET") or ""
-    check(secret, "the login asks for a two-factor code: set SMOKE_TOTP_SECRET (README)")
+    given = os.getenv("SMOKE_TOTP_SECRET") or ""
+    check(given, "the login asks for a two-factor code: set SMOKE_TOTP_SECRET (README)")
+    try:
+        secret = parse_secret(given)
+    except ValueError as e:  # its lengths only, never the value
+        raise SmokeFailure(f"SMOKE_TOTP_SECRET must be a base32 secret of at least 20 bytes, but {e}. See the README, "
+                           "\"Two-factor authentication\".") from None
     body = {"mfa_token": answer["mfa_token"], "code": totp(secret, time.time())}
     status, text = request("POST", "/auth/login/code", body)
     if status == 401:  # the previous run, within these 30 seconds, used this code: wait for the next one
