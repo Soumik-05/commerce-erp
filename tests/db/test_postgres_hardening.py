@@ -191,6 +191,7 @@ def test_runtime_role_is_least_privilege(migrated):
         assert c.execute(sa.text("SELECT count(*) FROM items")).scalar() == 2
         c.execute(sa.text("UPDATE items SET name='renamed' WHERE id=10"))            # allowed
         for stmt, msg in (("DELETE FROM items WHERE id=10", "permission denied"),
+                          ("DELETE FROM finance_settings", "permission denied"),
                           ("UPDATE stock_ledger SET qty_delta=0", "permission denied"),
                           ("TRUNCATE items CASCADE", "permission denied"),
                           ("DROP TABLE items", "must be owner")):

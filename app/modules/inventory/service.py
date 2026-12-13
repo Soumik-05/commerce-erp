@@ -177,6 +177,13 @@ def opening_stock_state(db: Session, tenant_id: int) -> tuple[dict, set]:
     return opening, other
 
 
+def stock_value_as_of(db: Session, tenant_id: int, as_of: date) -> Decimal:
+    """The stock valuation at the end of a day: the value of the movements dated on or before it."""
+    v = db.scalar(select(func.coalesce(func.sum(StockLedger.value_delta), 0)).where(
+        StockLedger.tenant_id == tenant_id, StockLedger.entry_date <= as_of))
+    return Decimal(str(v))
+
+
 def stock_value_total(db: Session, tenant_id: int) -> Decimal:
     return Decimal(str(db.scalar(select(func.coalesce(func.sum(StockBalance.value), 0)).where(StockBalance.tenant_id == tenant_id))))
 

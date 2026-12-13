@@ -200,4 +200,23 @@ with ThreadPoolExecutor(20) as pool:
     burst = list(pool.map(guess, range(20)))
 rec("23 a parallel burst gets more password guesses than the lockout allows", burst.count(401) > 5,
     f"20 guesses at once -> {burst.count(401)} checked, {burst.count(429)} refused (limit 5)")
+
+# 24-25 period close (0.2.5): only an admin closes the books, and nothing can be dated into a closed month
+from datetime import date, timedelta
+ratelimit.current().reset()
+hE = signup("E Co", "e@e.com"); E = tenant(hE, "E")
+last_month = date.fromisoformat(c.get("/periods", headers=hE).json()["today"]).replace(day=1) - timedelta(days=1)
+month = last_month.strftime("%Y-%m")
+def receipt(day):
+    po = c.post("/purchase-orders", headers=hE, json={"vendor_id": E["vendor"], "lines": [{"item_id": E["steel"], "qty": "5", "unit_price": "10"}]}).json()
+    c.post(f"/purchase-orders/{po['id']}/approve", headers=hE)
+    return c.post(f"/purchase-orders/{po['id']}/receive", headers=hE, json={"warehouse_id": E["wh"], "posting_date": day.isoformat(),
+                  "lines": [{"line_id": l["id"], "qty": l["qty"]} for l in po["lines"]]}).status_code
+c.post("/users", headers=hE, json={"email": "acct@e.com", "password": PW, "role": "accountant"})
+r = c.post(f"/periods/{month}/close", headers=login("acct@e.com"))
+rec("24 an accountant closes the books", r.status_code == 200, f"status={r.status_code}")
+before, closed = receipt(last_month), c.post(f"/periods/{month}/close", headers=hE).status_code
+late = receipt(last_month)
+rec("25 a posting back-dated into a closed month", late == 200,
+    f"receipt in {month}: {before}; close: {closed}; receipt dated {last_month} after the close: {late}")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

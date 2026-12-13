@@ -3,16 +3,24 @@
 Business dates (roadmap 0.2.5): every journal entry and stock movement carries the date it is posted on, the company's
 own date (finance_settings.timezone, India by default) rather than the UTC timestamp of created_at. A posting may be
 dated earlier than today, never later, and a document's postings stay in date order (inventory keeps each item's
-movements at a warehouse in date order too), so the books as of any date are a real point in their history."""
+movements at a warehouse in date order too), so the books as of any date are a real point in their history.
+
+Period close: an admin closes the books through a month that has ended (finance_settings.closed_through, its last day;
+every earlier month is closed with it) once the pre-close checks pass as of that day, and reopens a month (every later
+one with it) with a reason; both are audited. No posting may be dated on or before closed_through: posting_date()
+refuses it, and database triggers refuse such journal entries and stock movements whatever writes them."""
 from collections.abc import Iterable
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.audit import audit
+from app.core.context import Ctx
 from app.core.errors import DomainError
+from app.modules.inventory import service as inventory
 
 from .models import Account, FinanceSettings, JournalEntry, JournalLine
 
@@ -40,23 +48,47 @@ def seed_accounts(db: Session, tenant_id: int):
     db.flush()
 
 
+def _settings(db: Session, tenant_id: int, lock: str | None = None) -> FinanceSettings:
+    """The company's finance settings, read fresh. lock="posting": FOR KEY SHARE until the transaction ends, so a close
+    waits for the postings in progress (postings do not wait for each other). lock="close": FOR UPDATE, so postings
+    wait for the close or reopen and then see its closed_through."""
+    q = select(FinanceSettings).where(FinanceSettings.tenant_id == tenant_id)
+    if lock == "posting":
+        q = q.with_for_update(read=True, key_share=True)
+    elif lock == "close":
+        q = q.with_for_update()
+    s = db.scalar(q.execution_options(populate_existing=True))
+    if s is None:
+        raise RuntimeError(f"company {tenant_id} has no finance_settings row (open_books() creates it)")
+    return s
+
+
+def _today(s: FinanceSettings) -> date:
+    return clock().astimezone(ZoneInfo(s.timezone)).date()
+
+
 def today(db: Session, tenant_id: int) -> date:
     """The company's date now, in its own time zone: the business date of a posting made now."""
-    zone = db.scalar(select(FinanceSettings.timezone).where(FinanceSettings.tenant_id == tenant_id))
-    if zone is None:
-        raise RuntimeError(f"company {tenant_id} has no finance_settings row (open_books() creates it)")
-    return clock().astimezone(ZoneInfo(zone)).date()
+    return _today(_settings(db, tenant_id))
+
+
+def _iso(d: date | None) -> str | None:
+    return d.isoformat() if d is not None else None
 
 
 def posting_date(db: Session, tenant_id: int, requested: date | None = None,
                  document: Iterable[tuple[str, int]] = ()) -> date:
     """The business date of a posting about to be made: requested, or the company's today. Refused when after the
-    company's today (422), or before a posting the document already has (409). document: the (ref_type, ref_id) of
-    the document's journal entries. Call it before locking stock rows; post it with the date it returns."""
-    now = today(db, tenant_id)
+    company's today (422), in a closed period (409), or before a posting the document already has (409). document:
+    the (ref_type, ref_id) of the document's journal entries. Call it after locking the document and before locking
+    stock rows (one lock order: document, finance settings, stock); post with the date it returns."""
+    s = _settings(db, tenant_id, lock="posting")
+    now = _today(s)
     day = requested or now
     if day > now:
         raise DomainError(422, "Posting date cannot be in the future", {"today": now.isoformat()})
+    if s.closed_through is not None and day <= s.closed_through:
+        raise DomainError(409, "This date is in a closed period", {"closed_through": s.closed_through.isoformat()})
     refs = [and_(JournalEntry.ref_type == t, JournalEntry.ref_id == i) for t, i in document]
     if refs:
         last = db.scalar(select(func.max(JournalEntry.entry_date)).where(JournalEntry.tenant_id == tenant_id, or_(*refs)))
@@ -112,3 +144,91 @@ def profit_and_loss(db: Session, tenant_id: int, as_of: date | None = None):
     income = sum(-r["balance"] for r in tb if r["type"] == "income")
     expense = sum(r["balance"] for r in tb if r["type"] == "expense")
     return {"income": income, "expense": expense, "net_profit": income - expense}
+
+
+# ---- period close
+def _month(month: str) -> tuple[date, date]:
+    """First and last day of a month given as YYYY-MM."""
+    try:
+        year, number = int(month[:4]), int(month[5:7])
+        first = date(year, number, 1)
+        nxt = date(year + number // 12, number % 12 + 1, 1)
+    except ValueError:
+        raise DomainError(422, "A period is a month: YYYY-MM") from None
+    if len(month) != 7 or month[4] != "-":
+        raise DomainError(422, "A period is a month: YYYY-MM")
+    return first, nxt - timedelta(days=1)
+
+
+def _ended(s: FinanceSettings, last: date) -> None:
+    if last >= _today(s):
+        raise DomainError(409, "That month has not ended yet", {"today": _today(s).isoformat()})
+
+
+def _money(x) -> Decimal:
+    return Decimal(str(x)).quantize(CENT)
+
+
+def close_checks(db: Session, tenant_id: int, as_of: date) -> list[dict]:
+    """The pre-close checks as of a day: the trial balance balances, GL inventory (1200) equals the stock valuation
+    (both from what is dated on or before the day), and the stock ledger reconciles to the stock balances (as a
+    whole: the balances have no history)."""
+    tb = trial_balance(db, tenant_id, as_of)
+    debit, credit = _money(sum(r["debit"] for r in tb)), _money(sum(r["credit"] for r in tb))
+    gl = _money(next((r["balance"] for r in tb if r["code"] == "1200"), 0))
+    stock = _money(inventory.stock_value_as_of(db, tenant_id, as_of))
+    rec = inventory.reconcile(db, tenant_id)
+    return [
+        {"check": "trial_balance_balances", "ok": debit == credit,
+         "detail": {"total_debit": str(debit), "total_credit": str(credit)}},
+        {"check": "gl_inventory_equals_stock_valuation", "ok": gl == stock,
+         "detail": {"gl_inventory": str(gl), "stock_valuation": str(stock)}},
+        {"check": "stock_ledger_reconciles_to_balances", "ok": rec["consistent"],
+         "detail": {"count": len(rec["mismatches"]), "mismatches": rec["mismatches"][:20]}},
+    ]
+
+
+def period_status(db: Session, tenant_id: int) -> dict:
+    s = _settings(db, tenant_id)
+    return {"timezone": s.timezone, "today": _today(s), "closed_through": s.closed_through}
+
+
+def close_check(db: Session, tenant_id: int, month: str) -> dict:
+    """The pre-close checks of a month that has ended, closing nothing. Holds the settings row like a close does, so
+    no posting lands between the checks; the caller rolls back."""
+    _, last = _month(month)
+    s = _settings(db, tenant_id, lock="close")
+    _ended(s, last)
+    checks = close_checks(db, tenant_id, last)
+    return {"through": month, "as_of": last, "ok": all(c["ok"] for c in checks), "checks": checks}
+
+
+def close_period(db: Session, ctx: Ctx, month: str) -> dict:
+    """Closes the books through the last day of month, and so every earlier month, once the pre-close checks pass as
+    of that day (409 listing every failure otherwise). The checks are returned and stored in the audit log."""
+    _, last = _month(month)
+    s = _settings(db, ctx.tenant_id, lock="close")   # waits for the postings in progress; no new one starts meanwhile
+    _ended(s, last)
+    if s.closed_through is not None and last <= s.closed_through:
+        raise DomainError(409, "That month is already closed", {"closed_through": s.closed_through.isoformat()})
+    checks = close_checks(db, ctx.tenant_id, last)
+    failed = [c["check"] for c in checks if not c["ok"]]
+    if failed:
+        raise DomainError(409, "Pre-close checks failed",
+                          {"through": month, "as_of": last.isoformat(), "failed": failed, "checks": checks})
+    before, s.closed_through = s.closed_through, last
+    audit(db, ctx, "period", int(month.replace("-", "")), "close",
+          {"through": month, "closed_through": {"from": _iso(before), "to": last.isoformat()}, "checks": checks})
+    return {"through": month, "closed_through": last, "checks": checks}
+
+
+def reopen_period(db: Session, ctx: Ctx, month: str, reason: str) -> dict:
+    """Reopens month and every later month: the books stay closed through the day before it."""
+    first, last = _month(month)
+    s = _settings(db, ctx.tenant_id, lock="close")
+    if s.closed_through is None or s.closed_through < last:
+        raise DomainError(409, "That month is not closed", {"closed_through": _iso(s.closed_through)})
+    before, s.closed_through = s.closed_through, first - timedelta(days=1)
+    audit(db, ctx, "period", int(month.replace("-", "")), "reopen",
+          {"from": month, "reason": reason, "closed_through": {"from": before.isoformat(), "to": _iso(s.closed_through)}})
+    return {"reopened_from": month, "closed_through": s.closed_through}

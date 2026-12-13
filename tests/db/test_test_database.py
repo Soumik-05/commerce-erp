@@ -21,7 +21,7 @@ pytestmark = pytest.mark.skipif(not ON_PG, reason="needs PostgreSQL (TEST_DATABA
 
 APPEND_ONLY = ("stock_ledger", "journal_entries", "journal_lines", "audit_log")
 TRIGGERS = sorted([f"trg_{kind}_{t}" for t in APPEND_ONLY for kind in ("append_only", "no_truncate")]
-                  + ["trg_journal_balanced"])
+                  + ["trg_journal_balanced", "trg_open_period_journal_entries", "trg_open_period_stock_ledger"])
 
 
 def test_test_database_is_built_by_migrations(client):
@@ -76,3 +76,26 @@ def test_posting_an_unbalanced_journal_entry_fails(client, world):
     with SessionLocal() as db:
         assert db.scalar(sa.select(sa.func.count()).select_from(JournalEntry)
                          .where(JournalEntry.ref_type == "TEST")) == 0
+
+
+def test_rows_dated_in_a_closed_period_are_refused_by_the_database(client, world, books_at):
+    """Roadmap 0.2.5. The service refuses such postings first (409); this is the backstop for code that bypasses it."""
+    books_at("2026-12-13T06:30:00+00:00")
+    stock_up(client, world)                                                  # dated 13 December
+    assert client.post("/periods/2026-11/close", headers=world["h"]).status_code == 200
+    with engine.connect() as c:
+        tenant, item, wh = c.execute(sa.text("SELECT tenant_id, item_id, warehouse_id FROM stock_ledger LIMIT 1")).one()
+        rows = {"journal_entries": "INSERT INTO journal_entries (tenant_id, ref_type, ref_id, memo, entry_date, created_at) "
+                                   "VALUES (:t, 'MANUAL', 1, '', :d, now())",
+                "stock_ledger": "INSERT INTO stock_ledger (tenant_id, item_id, warehouse_id, qty_delta, value_delta, "
+                                "ref_type, ref_id, user_id, entry_date, created_at) VALUES (:t, :i, :w, 1, 1, 'MANUAL', 1, 1, :d, now())"}
+        for table, insert in rows.items():
+            with pytest.raises(sa.exc.DBAPIError, match=rf"{table} row dated 2026-11-30 is in a closed period "
+                                                        r"\(the books are closed through 2026-11-30\)"):
+                c.execute(sa.text(insert), {"t": tenant, "i": item, "w": wh, "d": "2026-11-30"})
+            c.rollback()
+            c.execute(sa.text(insert), {"t": tenant, "i": item, "w": wh, "d": "2026-12-01"})   # an open day: fine
+            c.rollback()
+        with pytest.raises(sa.exc.IntegrityError, match="ck_finance_settings_month_end"):
+            c.execute(sa.text("UPDATE finance_settings SET closed_through = '2026-11-15'"))  # closes whole months only
+        c.rollback()

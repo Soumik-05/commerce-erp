@@ -21,10 +21,15 @@ DEFAULT_TIMEZONE = "Asia/Kolkata"
 
 
 class FinanceSettings(Base):
-    """One row per company: the time zone of its business dates (a posting is dated with the company's own date)."""
+    """One row per company: the time zone of its business dates (a posting is dated with the company's own date), and
+    the last day of its closed books: no posting may be dated on or before closed_through (null: nothing closed).
+    Postings hold this row FOR KEY SHARE until they commit, closing and reopening hold it FOR UPDATE."""
     __tablename__ = "finance_settings"
+    __table_args__ = (CheckConstraint("closed_through IS NULL OR EXTRACT(DAY FROM closed_through + 1) = 1",
+                                      name="ck_finance_settings_month_end").ddl_if(dialect="postgresql"),)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
     timezone: Mapped[str] = mapped_column(String(64), default=DEFAULT_TIMEZONE, server_default=DEFAULT_TIMEZONE)
+    closed_through: Mapped[date | None] = mapped_column(Date, nullable=True)   # always a month's last day
 
 
 class JournalEntry(Base):

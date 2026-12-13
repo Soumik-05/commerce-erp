@@ -21,6 +21,7 @@ from app.core.config import settings
 from app.core.db import Base, SessionLocal, engine, unsafe_role
 from app.core.errors import RETRY_MESSAGE, DomainError, is_retryable
 from app.modules.catalog.router import router as catalog_router
+from app.modules.finance.router import periods as finance_periods
 from app.modules.finance.router import router as finance_router
 from app.modules.identity.router import router as identity_router
 from app.modules.imports.router import BODY_LIMIT as IMPORT_BODY_LIMIT
@@ -62,7 +63,8 @@ app = FastAPI(title="Manufacturing ERP", version="0.2.0", lifespan=lifespan,
               docs_url=None if prod else "/docs", redoc_url=None, openapi_url=None if prod else "/openapi.json")
 # Order = path order of the OpenAPI document (docs/refactor_baseline/README.md)
 for r in (identity_router, catalog_router, partners_router, inventory_router, production_router, procurement_router,
-          production_operations, sales_router, inventory_reports, finance_router, core_router.router, imports_router):
+          production_operations, sales_router, inventory_reports, finance_router, finance_periods, core_router.router,
+          imports_router):
     app.include_router(r)
 if not prod:
     app.include_router(core_router.dev)  # GET /dev/outbox: the emails the outbox backend kept

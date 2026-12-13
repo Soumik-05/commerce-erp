@@ -31,6 +31,28 @@ history (they balance, GL inventory equals the stock value, no stock is negative
 The same day is always fine. A refused posting writes nothing. The date is part of the request an
 `Idempotency-Key` is bound to. The Excel import's opening stock is dated the day it is loaded.
 
+## Period close
+An admin (permission `period.close`) closes the books through a month that has ended:
+`POST /periods/{YYYY-MM}/close` closes that month and every earlier one (`closed_through` becomes its last day). It first
+runs the pre-close checks as of that day, and refuses with 409 "Pre-close checks failed" (`detail.failed`, and every
+check's result in `detail.checks`) unless all pass:
+- `trial_balance_balances`: debits equal credits, over the entries dated up to that day;
+- `gl_inventory_equals_stock_valuation`: GL inventory (1200) equals the value of the stock movements dated up to that day;
+- `stock_ledger_reconciles_to_balances`: the stock balances equal the whole stock ledger (balances keep no history, so
+  this one is not as of the day).
+
+The results come back with the close and are stored with it in the audit log. `GET /periods/close-check?through=YYYY-MM`
+runs the checks without closing. `POST /periods/{YYYY-MM}/reopen` with `{"reason": ...}` reopens that month and every
+later one (the books stay closed through the day before it), the reason kept in the audit log. Closing a month that has
+not ended, one already closed, or reopening one that is not closed is a 409. `GET /periods` (`reports.read`) shows the
+time zone, the company's today and `closed_through` (null: nothing closed).
+
+No posting may be dated on or before `closed_through`: every kind of posting (receipts, payments, shipments, invoices,
+production, the opening stock import) answers 409 "This date is in a closed period" (`detail.closed_through`) and
+writes nothing, and database triggers refuse such journal entries and stock movements whatever writes them. A close
+waits for the postings in progress, and postings wait for a close in progress (they share a row lock on the company's
+`finance_settings`), so none can slip in between; `close-check` holds the same lock while it runs.
+
 ## Guarantees (each has a test)
 - Append-only `stock_ledger`; `stock_balances` must reconcile to it (`/reports/stock-ledger/reconcile`).
 - Stock can never go negative (409 + full rollback, plus a DB CHECK constraint).
@@ -38,8 +60,10 @@ The same day is always fine. A refused posting writes nothing. The date is part 
 - `Idempotency-Key` header on posting endpoints: retries do not double-post.
 - Tenant isolation on every query; RBAC; approval threshold; no self-approval of POs.
 - Audit log of every state change.
+- Nothing is posted into a closed period (409; database triggers refuse such rows too), and a month closes only when
+  its books balance, GL inventory equals the stock valuation and the stock ledger reconciles.
 
-## Security hardening (red-teamed: 23 attacks, all blocked; see redteam_probe.py)
+## Security hardening (red-teamed: 25 attacks, all blocked; see redteam_probe.py)
 - Every referenced item/warehouse/vendor/customer is checked against the caller's tenant.
 - App refuses to start with a missing/default/short `SECRET_KEY` (any environment).
 - Login: bcrypt check always runs (no timing leak), lockout per email from one IP (`RATE_LOGIN_EMAIL_IP`, 5 per
@@ -320,6 +344,6 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   proxy yet (roadmap 0.2.9). Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
 - No point-in-time recovery / WAL archiving, connection pooler, or replica. Backups are logical dumps.
 - No SSO.
-- No reversal/return documents, period close, partial shipments, reservations, multi-currency;
+- No reversal/return documents, partial shipments, reservations, multi-currency;
   GST is a flat rate (no CGST/SGST/IGST split, no e-invoicing).
 - No frontend and no AI layer yet. No monitoring beyond health check and logs. No load testing.

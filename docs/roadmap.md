@@ -191,10 +191,15 @@ period.
     pass: the trial balance balances, GL inventory equals the stock valuation, and the stock ledger reconciles to
     the stock balances. The results come back with the close and are stored with it in the audit log.
     `GET /periods/close-check?through=YYYY-MM` runs them without closing.
-- Status: in progress. Done: business dates on journal entries and stock movements, and the trial balance and P&L
-  as of a date (commit "Journal entries and stock movements get a business date"); dated postings, never in the
-  future, in date order per document and per item and warehouse (commit "Postings can be dated: posting_date, never
-  in the future, in date order"). Next: period close with its pre-close checks.
+- Status: done 2026-12-13 (commits "Journal entries and stock movements get a business date", "Postings can be
+  dated: posting_date, never in the future, in date order", "Close and reopen accounting periods, after pre-close
+  checks"). Posting into a closed period is a 409 for every document type (PO receipt, supplier payment, production
+  completion, shipment, invoice, customer payment, opening stock import) and database triggers refuse such rows;
+  reopening allows it again; close and reopen are in the audit log, the close with its check results; a close passes
+  its checks or is refused listing every failure (each failure made by direct SQL as the owner in the tests); a close
+  and the postings it races wait for each other; the trial balance and P&L run as of a date; the migration dates
+  existing rows from `created_at` with the append-only triggers left on. Tests: `tests/finance/`,
+  `tests/db/test_test_database.py`, `tests/db/test_postgres_hardening.py`; `redteam_probe.py` attacks 24 and 25.
 
 **0.2.6 Reversal documents.** Reverse a posted document (PO receipt, production completion, shipment, payment)
 by posting opposite stock ledger rows and an opposite journal entry that reference the original. The original
