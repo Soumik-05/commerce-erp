@@ -167,7 +167,8 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
 - **Housekeeping**, run as the DB owner (the app role cannot delete); with compose, in the `migrate` service:
   `docker compose run --rm migrate python -m app.maintenance <command>`. Safe to run while the API is up; schedule
   both daily, e.g. from cron.
-  - `purge-idempotency 7`: idempotency keys older than 7 days (default 7), past any client retry.
+  - `purge-idempotency 7`: idempotency keys older than 7 days (default 7), past any client retry; `[days]` is 0 or
+    more.
   - `purge-sessions 30`: login sessions that ended (logout, logout-all, a reused refresh token, a password reset,
     deactivation) or expired more than 30 days ago, with their refresh tokens; `<days>` is required, 0 or more.
     Active sessions are never touched, nor the used refresh tokens of active sessions (a replay of one must still

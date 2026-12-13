@@ -111,3 +111,23 @@ def test_purge_sessions_command(client, world, sessions):
         r = maintenance("purge-sessions", *bad)
         assert r.returncode != 0 and "purge-sessions <days>" in r.stderr, r.stderr
     assert len(left()) == 4
+
+
+def test_purge_idempotency_refuses_a_negative_number_of_days(client):
+    """A negative number would put the cutoff in the future: every key would go, even those clients may still retry
+    with. The same rule and usage as purge-sessions; left out, the number of days is still 7."""
+    with SessionLocal() as db:
+        db.add(IdempotencyKey(tenant_id=1, scope="s", key="new", user_id=1, request_hash="h", response={}))
+        db.commit()
+        with pytest.raises(ValueError, match="days must be 0 or more"):
+            purge_idempotency(db, days=-1)
+        assert [k.key for k in db.query(IdempotencyKey)] == ["new"]
+    for bad in (["-1"], ["seven"], ["1.5"], ["7", "8"]):
+        r = maintenance("purge-idempotency", *bad)
+        assert r.returncode != 0 and "purge-idempotency [days]" in r.stderr, r.stderr
+    with SessionLocal() as db:
+        assert [k.key for k in db.query(IdempotencyKey)] == ["new"]   # nothing was deleted
+    r = maintenance("purge-idempotency")                               # left out: 7 days
+    assert r.returncode == 0 and r.stdout.strip() == "deleted 0 keys", r.stdout + r.stderr
+    r = maintenance("purge-idempotency", "0")                          # 0 is allowed: every key made before now
+    assert r.returncode == 0 and r.stdout.strip() == "deleted 1 keys", r.stdout + r.stderr

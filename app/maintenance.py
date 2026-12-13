@@ -1,7 +1,7 @@
 """Housekeeping. Run as the database OWNER: the app role cannot delete (with compose, in the migrate service:
 docker compose run --rm migrate python -m app.maintenance ...).
 
-  python -m app.maintenance purge-idempotency [days]   idempotency keys older than days (default 7)
+  python -m app.maintenance purge-idempotency [days]   idempotency keys older than days (0 or more, default 7)
   python -m app.maintenance purge-sessions <days>      login sessions that ended or expired more than days ago (0 or
                                                        more), with their refresh tokens; active sessions stay"""
 import sys
@@ -15,15 +15,21 @@ from app.modules.identity import service as identity
 
 
 def purge_idempotency(db, days: int = 7) -> int:
-    """Idempotency keys only need to live as long as clients may retry."""
+    """Idempotency keys only need to live as long as clients may retry. days must be 0 or more: a negative number
+    would put the cutoff in the future and delete keys clients may still retry with."""
+    if days < 0:
+        raise ValueError("days must be 0 or more")
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     n = db.execute(delete(IdempotencyKey).where(IdempotencyKey.created_at < cutoff)).rowcount
     db.commit()
     return n
 
 
-def _days(args: list[str]) -> int:
-    """The required <days> of purge-sessions: a whole number, 0 or more; anything else prints the usage."""
+def _days(args: list[str], default: int | None = None) -> int:
+    """The <days> of a purge: a whole number, 0 or more; left out, the command's default if it has one (purge-sessions
+    has none). Anything else prints the usage."""
+    if not args and default is not None:
+        return default
     if len(args) != 1 or not args[0].isascii() or not args[0].isdigit():
         sys.exit(__doc__)
     return int(args[0])
@@ -32,8 +38,9 @@ def _days(args: list[str]) -> int:
 if __name__ == "__main__":
     command = sys.argv[1] if len(sys.argv) > 1 else ""
     if command == "purge-idempotency":
+        days = _days(sys.argv[2:], default=7)
         with SessionLocal() as s:
-            print(f"deleted {purge_idempotency(s, int(sys.argv[2]) if len(sys.argv) > 2 else 7)} keys")
+            print(f"deleted {purge_idempotency(s, days)} keys")
     elif command == "purge-sessions":
         days = _days(sys.argv[2:])
         with SessionLocal() as s:
