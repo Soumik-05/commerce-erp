@@ -69,10 +69,10 @@ def audited(client, h, action):
 
 @pytest.fixture
 def shop(client, world):
-    """A company with stock bought (steel, bolts), 10 widgets made from it, and an accountant, who may reverse."""
-    stock_up(client, world)
+    """A company with stock bought (steel, bolts: PO po), 10 widgets made from it, and an accountant, who may reverse."""
+    po = stock_up(client, world)["id"]
     assert make_widgets(client, world)[1].status_code == 200
-    return {**world, "acct": user(client, world, "acct@acme.com", "accountant")}
+    return {**world, "po": po, "acct": user(client, world, "acct@acme.com", "accountant")}
 
 
 def sold(client, w, qty="4", h=None):
@@ -224,3 +224,118 @@ def test_another_companys_documents_cannot_be_reversed(client, shop):
     other = signup(client, "Other Co", "boss@other.com")
     assert client.post(f"/sales-orders/{so}/shipment/reverse", headers=other, json=REASON).status_code == 404
     assert rows("SO_SHIP", so)[0][-1].reverses_id is None
+
+
+# ---- payments
+def invoiced(client, w) -> tuple[int, Decimal]:
+    """A shipped and invoiced sales order, and what it owes (net plus GST)."""
+    so = shipped(client, w)
+    r = client.post(f"/sales-orders/{so}/invoice", headers=w["h"])
+    assert r.status_code == 200, r.text
+    return so, Decimal(r.json()["net_total"]) + Decimal(r.json()["tax_total"])
+
+
+def pay(client, h, path, amount):
+    r = client.post(path, headers=h, json={"amount": str(amount)})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_reversing_customer_payments_puts_cash_and_receivables_back(client, shop):
+    w = shop
+    so, due = invoiced(client, w)
+    before = state(client, w)
+    pay(client, w["h"], f"/sales-orders/{so}/payments", "100")
+    assert pay(client, w["h"], f"/sales-orders/{so}/payments", due - 100)["status"] == "paid"
+    listed = client.get(f"/sales-orders/{so}/payments", headers=w["h"]).json()
+    assert [(Decimal(p["amount"]), p["reversed"]) for p in listed] == [(100, False), (due - 100, False)]
+    first, last = (p["id"] for p in listed)
+    r = client.post(f"/sales-orders/{so}/payments/{last}/reverse", headers=w["acct"], json=REASON)
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], Decimal(r.json()["paid"])) == ("invoiced", 100)   # owed again
+    assert client.post(f"/sales-orders/{so}/payments/{first}/reverse", headers=w["acct"], json=REASON).status_code == 200
+    assert state(client, w) == before
+    assert [p["reversed"] for p in client.get(f"/sales-orders/{so}/payments", headers=w["h"]).json()] == [True, True]
+    [a, _] = audited(client, w["h"], "reverse_payment")
+    assert (a["entity"], a["entity_id"], a["detail"]["payment_id"], Decimal(a["detail"]["amount"])) == \
+           ("sales_order", so, first, 100)
+    assert pay(client, w["h"], f"/sales-orders/{so}/payments", due)["status"] == "paid"   # and can be paid again
+
+
+def test_reversing_a_supplier_payment_puts_cash_and_payables_back(client, shop):
+    w = shop
+    before = state(client, w)
+    assert Decimal(pay(client, w["h"], f"/purchase-orders/{w['po']}/payments", "150")["paid"]) == 150
+    [p] = client.get(f"/purchase-orders/{w['po']}/payments", headers=w["h"]).json()
+    assert (Decimal(p["amount"]), p["reversed"]) == (150, False)
+    r = client.post(f"/purchase-orders/{w['po']}/payments/{p['id']}/reverse", headers=w["acct"], json=REASON)
+    assert r.status_code == 200, r.text
+    assert Decimal(r.json()["paid"]) == 0
+    assert state(client, w) == before
+    [a] = audited(client, w["h"], "reverse_payment")
+    assert (a["entity"], a["entity_id"], Decimal(a["detail"]["amount"])) == ("purchase_order", w["po"], 150)
+
+
+def test_a_payment_is_reversed_once_and_only_from_its_own_order(client, shop):
+    w = shop
+    so, due = invoiced(client, w)
+    other, _ = invoiced(client, w)
+    pay(client, w["h"], f"/sales-orders/{so}/payments", "10")
+    pay(client, w["h"], f"/sales-orders/{other}/payments", "10")
+    [p] = client.get(f"/sales-orders/{so}/payments", headers=w["h"]).json()
+    [q] = client.get(f"/sales-orders/{other}/payments", headers=w["h"]).json()
+    reverse = lambda payment, order=so: client.post(f"/sales-orders/{order}/payments/{payment}/reverse",
+                                                    headers=w["acct"], json=REASON)
+    shipment = rows("SO_SHIP", so)[1][0].id
+    counts = posting_counts()
+    for payment in (q["id"], shipment, 10 ** 9):      # another order's payment, another kind of posting, none
+        refused(reverse(payment), 404, "Payment not found")
+    refused(client.post(f"/purchase-orders/{w['po']}/payments/{p['id']}/reverse", headers=w["acct"], json=REASON),
+            404, "Payment not found")                 # a customer payment is no supplier payment
+    assert posting_counts() == counts
+    assert reverse(p["id"]).status_code == 200
+    counts = posting_counts()
+    refused(reverse(p["id"]), 409, "Already reversed")
+    reversal = max(e.id for e in rows("PAYMENT", so)[1])
+    refused(reverse(reversal), 404, "Payment not found")   # a reversal is not reversed: pay again instead
+    assert posting_counts() == counts
+    outsider = signup(client, "Other Co", "boss@other.com")
+    assert client.post(f"/sales-orders/{other}/payments/{q['id']}/reverse", headers=outsider, json=REASON).status_code == 404
+    assert client.get(f"/sales-orders/{other}/payments", headers=outsider).status_code == 404
+
+
+def test_an_accountant_cannot_reverse_their_own_payment(client, shop):
+    w = shop
+    so, _ = invoiced(client, w)
+    pay(client, w["acct"], f"/sales-orders/{so}/payments", "10")          # accountants post payments too
+    [p] = client.get(f"/sales-orders/{so}/payments", headers=w["h"]).json()
+    counts = posting_counts()
+    refused(client.post(f"/sales-orders/{so}/payments/{p['id']}/reverse", headers=w["acct"], json=REASON), 403,
+            "You cannot reverse your own posting")
+    assert posting_counts() == counts
+    colleague = user(client, w, "ada@acme.com", "accountant")
+    assert client.post(f"/sales-orders/{so}/payments/{p['id']}/reverse", headers=colleague, json=REASON).status_code == 200
+    pay(client, w["h"], f"/purchase-orders/{w['po']}/payments", "10")    # an admin may reverse their own
+    [p] = client.get(f"/purchase-orders/{w['po']}/payments", headers=w["h"]).json()
+    assert client.post(f"/purchase-orders/{w['po']}/payments/{p['id']}/reverse", headers=w["h"], json=REASON).status_code == 200
+
+
+def test_a_payment_posted_before_reversals_only_an_admin_reverses(client, shop):
+    """Journal entries made before 0.2.6 do not record who posted them, so nobody can show it was someone else."""
+    from app.core.db import engine
+    w = shop
+    so, _ = invoiced(client, w)
+    with engine.begin() as c:                              # a payment as the old code posted it: no user
+        t, day = c.execute(sa.text("SELECT tenant_id, entry_date FROM journal_entries WHERE ref_type = 'INVOICE'")).one()
+        entry = c.execute(sa.text("INSERT INTO journal_entries (tenant_id, ref_type, ref_id, memo, entry_date, created_at) "
+                                  "VALUES (:t, 'PAYMENT', :so, 'Payment', :d, CURRENT_TIMESTAMP) RETURNING id"),
+                          {"t": t, "so": so, "d": day}).scalar()
+        for code, debit, credit in (("1000", 10, 0), ("1100", 0, 10)):
+            c.execute(sa.text("INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) SELECT :t, :e, id, "
+                              ":dr, :cr FROM accounts WHERE tenant_id = :t AND code = :code"),
+                      {"t": t, "e": entry, "dr": debit, "cr": credit, "code": code})
+        c.execute(sa.text("UPDATE sales_orders SET paid = paid + 10 WHERE id = :so"), {"so": so})
+    refused(client.post(f"/sales-orders/{so}/payments/{entry}/reverse", headers=w["acct"], json=REASON), 403,
+            "Only an admin can reverse a posting whose author is not recorded")
+    r = client.post(f"/sales-orders/{so}/payments/{entry}/reverse", headers=w["h"], json=REASON)
+    assert (r.status_code, Decimal(r.json()["paid"])) == (200, 0)

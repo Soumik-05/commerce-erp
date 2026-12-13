@@ -153,3 +153,30 @@ def reverse_shipment(db: Session, ctx: Ctx, so_id: int, reason: str, posting_dat
     audit(db, ctx, "sales_order", so.id, "reverse_shipment",
           {"reason": reason, "value": str(value), "posting_date": day.isoformat()})
     return so
+
+
+def payments(db: Session, tenant_id: int, so_id: int) -> list[dict]:
+    """The order's customer payments, oldest first: id (its journal entry), posting_date, amount and reversed."""
+    so = find_so(db, tenant_id, so_id)
+    return [{k: p[k] for k in ("id", "posting_date", "amount", "reversed")}
+            for p in finance.postings(db, tenant_id, "PAYMENT", so.id)]
+
+
+def reverse_payment(db: Session, ctx: Ctx, so_id: int, payment_id: int, reason: str, posting_date: date | None = None):
+    """Undoes one customer payment (a bounced cheque, a payment keyed against the wrong order): Dr Receivables /
+    Cr Cash, the amount owed again; a paid order is invoiced again."""
+    so = get_so(db, ctx, so_id)
+    payment = next((p for p in finance.postings(db, ctx.tenant_id, "PAYMENT", so.id) if p["id"] == payment_id), None)
+    if payment is None:
+        raise DomainError(404, "Payment not found")
+    if payment["reversed"]:
+        raise DomainError(409, "Already reversed")
+    identity.ensure_may_reverse(ctx, {payment["user_id"]})
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
+    finance.reverse_entry(db, ctx, payment_id, f"Reversal of payment {so.number}", entry_date=day)
+    so.paid -= payment["amount"]
+    if so.status == "paid":
+        so.status = "invoiced"
+    audit(db, ctx, "sales_order", so.id, "reverse_payment", {"payment_id": payment_id, "reason": reason,
+          "amount": str(payment["amount"]), "posting_date": day.isoformat()})
+    return so

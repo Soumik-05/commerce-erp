@@ -60,6 +60,11 @@ books end where they were before it.
 - `POST /sales-orders/{id}/shipment/reverse`: the stock comes back at the cost it left with and the COGS entry is
   reversed; the order is `confirmed` again and can ship again. Only a `shipped` order: once invoiced it needs a
   credit note (roadmap 1.7); 409 "Order is invoiced, expected shipped".
+- `POST /sales-orders/{id}/payments/{payment_id}/reverse` and `POST /purchase-orders/{id}/payments/{payment_id}/reverse`:
+  one customer or supplier payment (`Dr Receivables / Cr Cash`, or `Dr Cash / Cr Payables`); the amount is owed again
+  and a paid order is invoiced again. `GET /sales-orders/{id}/payments` and `GET /purchase-orders/{id}/payments` list
+  them (id, posting_date, amount, reversed); any other id is 404 "Payment not found", a reversed one 409 "Already
+  reversed". A journal entry records who posted it since 0.2.6; a payment from before that only an admin reverses.
 
 Body `{"reason": ..., "posting_date"?: ...}`; the reason is kept in the audit log with the value and the date. A
 reversal is dated like a posting: never in the future (422), never in a closed period (409; a posting in a closed month
@@ -83,7 +88,7 @@ the transaction commits).
 - A reversal restores stock, value and books exactly; nothing is reversed twice; nobody but an admin reverses their own
   posting (database triggers check every reversal row and entry too).
 
-## Security hardening (red-teamed: 27 attacks, all blocked; see redteam_probe.py)
+## Security hardening (red-teamed: 28 attacks, all blocked; see redteam_probe.py)
 - Every referenced item/warehouse/vendor/customer is checked against the caller's tenant.
 - App refuses to start with a missing/default/short `SECRET_KEY` (any environment).
 - Login: bcrypt check always runs (no timing leak), lockout per email from one IP (`RATE_LOGIN_EMAIL_IP`, 5 per
@@ -365,7 +370,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   proxy yet (roadmap 0.2.9). Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
 - No point-in-time recovery / WAL archiving, connection pooler, or replica. Backups are logical dumps.
 - No SSO.
-- Reversals cover shipments so far (receipts, production completions and payments are next, in roadmap 0.2.6); no
+- Reversals cover shipments and payments so far (receipts and production completions are next, in roadmap 0.2.6); no
   return documents, partial shipments, reservations, multi-currency;
   GST is a flat rate (no CGST/SGST/IGST split, no e-invoicing).
 - No frontend and no AI layer yet. No monitoring beyond health check and logs. No load testing.

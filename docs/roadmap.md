@@ -223,7 +223,8 @@ rows are never changed.
   - Segregation of duties: nobody but an admin reverses a posting they made themselves (403 "You cannot reverse your
     own posting"); a journal entry records who posted it from now on, and one from before that only an admin reverses.
 - Status: in progress. Done: reversal links, their database checks and shipment reversal (commit "Reverse a
-  shipment: exact opposite rows linked to the posting"). Next: payments, receipts, production completions.
+  shipment: exact opposite rows linked to the posting"); customer and supplier payment reversals (commit "Reverse
+  a customer or supplier payment"). Next: receipts, production completions.
 
 **0.2.7 Supplier bill with three-way match.** A supplier bill document with lines against PO lines. Accounts
 payable moves from the receipt to the bill:

@@ -172,3 +172,29 @@ def pay_vendor(db: Session, ctx: Ctx, po_id: int, amount: Decimal, posting_date:
     po.paid += amount
     audit(db, ctx, "purchase_order", po.id, "payment", {"amount": str(amount), "posting_date": day.isoformat()})
     return po
+
+
+def payments(db: Session, tenant_id: int, po_id: int) -> list[dict]:
+    """The PO's supplier payments, oldest first: id (its journal entry), posting_date, amount and reversed."""
+    po = find_po(db, tenant_id, po_id)
+    return [{k: p[k] for k in ("id", "posting_date", "amount", "reversed")}
+            for p in finance.postings(db, tenant_id, "SUPPLIER_PAYMENT", po.id)]
+
+
+def reverse_payment(db: Session, ctx: Ctx, po_id: int, payment_id: int, reason: str,
+                    posting_date: date | None = None) -> PurchaseOrder:
+    """Undoes one supplier payment: Dr Cash / Cr Payables, the amount owed to the supplier again."""
+    po = get_po(db, ctx, po_id)
+    payment = next((p for p in finance.postings(db, ctx.tenant_id, "SUPPLIER_PAYMENT", po.id) if p["id"] == payment_id),
+                   None)
+    if payment is None:
+        raise DomainError(404, "Payment not found")
+    if payment["reversed"]:
+        raise DomainError(409, "Already reversed")
+    identity.ensure_may_reverse(ctx, {payment["user_id"]})
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
+    finance.reverse_entry(db, ctx, payment_id, f"Reversal of supplier payment {po.number}", entry_date=day)
+    po.paid -= payment["amount"]
+    audit(db, ctx, "purchase_order", po.id, "reverse_payment", {"payment_id": payment_id, "reason": reason,
+          "amount": str(payment["amount"]), "posting_date": day.isoformat()})
+    return po

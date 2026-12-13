@@ -235,4 +235,11 @@ rec("26 a sales clerk reverses a shipment", r == 200, f"status={r}")
 hAcct = login("acct@f.com")
 first, second = reverse_shipment(hAcct), reverse_shipment(hAcct)
 rec("27 a shipment reversed twice", second == 200, f"first={first}, second={second}")
+
+# 28 segregation of duties: an accountant reverses a payment they posted themselves
+c.post(f"/sales-orders/{so['id']}/ship", headers=hF); c.post(f"/sales-orders/{so['id']}/invoice", headers=hF)
+paid = c.post(f"/sales-orders/{so['id']}/payments", headers=hAcct, json={"amount": "10"}).status_code
+pid = c.get(f"/sales-orders/{so['id']}/payments", headers=hF).json()[0]["id"]
+r = c.post(f"/sales-orders/{so['id']}/payments/{pid}/reverse", headers=hAcct, json={"reason": "probe"}).status_code
+rec("28 an accountant reverses their own payment", r == 200, f"payment by the accountant: {paid}; its reversal by them: {r}")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

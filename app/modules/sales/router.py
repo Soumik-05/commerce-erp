@@ -67,3 +67,17 @@ def reverse_shipment(so_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posti
     return _run(db, ctx, key, f"so.ship.reverse.{so_id}",
                 lambda: sales.reverse_shipment(db, ctx, so_id, b.reason, b.posting_date), so_dict,
                 b.model_dump_json(exclude_none=True))
+
+
+@router.get("/sales-orders/{so_id}/payments")
+def so_payments(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
+    """The order's customer payments: id (to reverse one), posting_date, amount, reversed."""
+    return out(sales.payments(db, ctx.tenant_id, so_id))
+
+
+@router.post("/sales-orders/{so_id}/payments/{payment_id}/reverse")
+def reverse_so_payment(so_id: int, payment_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posting.reverse")),
+                       db: Session = Depends(get_db), key: str | None = Idem):
+    return _run(db, ctx, key, f"so.pay.reverse.{so_id}.{payment_id}",
+                lambda: sales.reverse_payment(db, ctx, so_id, payment_id, b.reason, b.posting_date), so_dict,
+                b.model_dump_json(exclude_none=True))

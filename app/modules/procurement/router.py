@@ -6,7 +6,7 @@ from app.core.db import get_db
 from app.core.deps import AuthFirstRoute, require
 from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
-from app.core.schemas import PaymentIn
+from app.core.schemas import PaymentIn, ReverseIn
 
 from . import service as procurement
 from .schemas import POIn, ReasonIn, ReceiveIn, po_dict
@@ -31,6 +31,20 @@ def pay_po(po_id: int, b: PaymentIn, ctx: Ctx = Depends(require("finance.write")
            db: Session = Depends(get_db), key: str | None = Idem):
     return _run(db, ctx, key, f"po.pay.{po_id}", lambda: procurement.pay_vendor(db, ctx, po_id, b.amount, b.posting_date),
                 po_dict, b.model_dump_json(exclude_none=True))
+
+
+@router.get("/purchase-orders/{po_id}/payments")
+def po_payments(po_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
+    """The PO's supplier payments: id (to reverse one), posting_date, amount, reversed."""
+    return out(procurement.payments(db, ctx.tenant_id, po_id))
+
+
+@router.post("/purchase-orders/{po_id}/payments/{payment_id}/reverse")
+def reverse_po_payment(po_id: int, payment_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posting.reverse")),
+                       db: Session = Depends(get_db), key: str | None = Idem):
+    return _run(db, ctx, key, f"po.pay.reverse.{po_id}.{payment_id}",
+                lambda: procurement.reverse_payment(db, ctx, po_id, payment_id, b.reason, b.posting_date), po_dict,
+                b.model_dump_json(exclude_none=True))
 
 
 @router.post("/purchase-orders/{po_id}/reject")
