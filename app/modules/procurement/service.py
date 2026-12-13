@@ -453,3 +453,30 @@ def reverse_bill(db: Session, ctx: Ctx, po_id: int, bill_id: int, reason: str,
     audit(db, ctx, "purchase_order", po.id, "reverse_bill", {"bill_id": bill.id, "number": bill.number, "reason": reason,
           "value": str(bill.value), "posting_date": day.isoformat()})
     return bill
+
+
+def grni_report(db: Session, tenant_id: int) -> dict:
+    """Goods received and not yet billed (by a posted bill), per vendor, PO and line: quantity and value open in GRNI.
+    Its total is the GRNI account's balance, returned with it (account_balance, what is owed: credit minus debit)."""
+    ids = set(db.scalars(select(GoodsReceiptLine.po_line_id).join(GoodsReceipt, and_(
+        GoodsReceipt.tenant_id == GoodsReceiptLine.tenant_id, GoodsReceipt.id == GoodsReceiptLine.receipt_id))
+        .where(GoodsReceiptLine.tenant_id == tenant_id, GoodsReceipt.status == "posted",
+               GoodsReceipt.payable_at_receipt.is_(False))))
+    ids |= set(db.scalars(select(SupplierBillLine.po_line_id).join(SupplierBill, and_(
+        SupplierBill.tenant_id == SupplierBillLine.tenant_id, SupplierBill.id == SupplierBillLine.bill_id))
+        .where(SupplierBillLine.tenant_id == tenant_id, SupplierBill.status == "posted")))
+    open_ = grni_open(db, tenant_id, sorted(ids))
+    vendors = {p.id: p.name for p in partners.list_partners(db, tenant_id, "vendor")}
+    rows = []
+    for line_id, item_id, po_id, number, vendor_id in db.execute(
+            select(POLine.id, POLine.item_id, PurchaseOrder.id, PurchaseOrder.number, PurchaseOrder.vendor_id)
+            .join(PurchaseOrder, and_(PurchaseOrder.tenant_id == POLine.tenant_id, PurchaseOrder.id == POLine.po_id))
+            .where(POLine.tenant_id == tenant_id, POLine.id.in_(sorted(ids)))):
+        qty, value = open_[line_id]
+        if qty or value:
+            rows.append({"vendor_id": vendor_id, "vendor": vendors.get(vendor_id), "po_id": po_id, "po_number": number,
+                         "po_line_id": line_id, "item_id": item_id, "qty": qty.quantize(Q4), "value": value.quantize(CENT)})
+    rows.sort(key=lambda r: (r["vendor"] or "", r["vendor_id"], r["po_id"], r["po_line_id"]))
+    balance = next((r["balance"] for r in finance.trial_balance(db, tenant_id) if r["code"] == GRNI), 0)
+    return {"lines": rows, "total": sum((r["value"] for r in rows), Decimal("0")).quantize(CENT),
+            "account_balance": (-Decimal(str(balance))).quantize(CENT) + 0}

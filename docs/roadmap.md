@@ -288,11 +288,22 @@ payable moves from the receipt to the bill:
     two bills cannot take the same received quantity.
   - Cut-over: receipts posted before the migration count as already billed at their received value (they credited
     AP), so they stay payable as before and cannot be billed again.
-- Status: in progress. Done: company settings and the bill price limits (commit "Company settings: the PO approval
-  limit and the supplier bill price limits"); supplier payment terms (commit "Payment terms on vendors and
-  customers"); receipts owed through GRNI, supplier bills posted or held, payments up to the billed amount, and the
-  cut-over (commit "Receipts owe GRNI; supplier bills move it to payables"); held bills approved or rejected (commit
-  "Approve or reject a held supplier bill"); bill reversal (commit "Reverse a posted supplier bill").
+- Status: done 2026-12-14 (commits "Company settings: the PO approval limit and the supplier bill price limits",
+  "Payment terms on vendors and customers", "Receipts owe GRNI; supplier bills move it to payables", "Approve or
+  reject a held supplier bill", "Reverse a posted supplier bill", "GRNI report; supplier bill attacks in the red-team
+  probe"). A receipt credits GRNI; a bill within both price limits on every line posts at once (GRNI cleared at the
+  received value being billed, the difference to 5100 either way, AP at the bill amount), and one beyond either is
+  held until an approver other than its author approves it (or rejects it, freeing its quantity and number); a bill
+  never takes more than the received, unbilled quantity; "INV-001", "inv 001" and "INV001" are one supplier invoice;
+  bill and due dates follow the supplier's payment terms; payments never exceed the billed, unpaid amount; a billed
+  receipt waits for its bill, and a paid bill for its payments; a reversed bill restores GRNI, AP and variance exactly,
+  and every posting of the flow (bill and supplier payment included) undone in turn brings the company back to where
+  it started; receipts from before the migration stay payable as before (and the migration refuses a PO paid above
+  its received value); the GRNI report equals the GRNI account across held, partial, reversed and fully billed lines;
+  bill posting, approval and reversal are idempotent, and eight approvals at once post once. Tests:
+  `tests/procurement/test_supplier_bills.py`, `tests/procurement/test_supplier_payments.py`,
+  `tests/identity/test_company_settings.py`, `tests/partners/test_partners.py`, `tests/flows/test_reversals.py`,
+  `tests/db/test_postgres_hardening.py`; `redteam_probe.py` attacks 29 to 32.
 
 **0.2.8 Missing frontend screens**, in this order, each with the backend endpoints it needs first:
 1. Sales orders, invoices and payments (order list, create, confirm, ship, invoice, receive payment).

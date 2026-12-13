@@ -242,4 +242,26 @@ paid = c.post(f"/sales-orders/{so['id']}/payments", headers=hAcct, json={"amount
 pid = c.get(f"/sales-orders/{so['id']}/payments", headers=hF).json()[0]["id"]
 r = c.post(f"/sales-orders/{so['id']}/payments/{pid}/reverse", headers=hAcct, json={"reason": "probe"}).status_code
 rec("28 an accountant reverses their own payment", r == 200, f"payment by the accountant: {paid}; its reversal by them: {r}")
+
+# 29-32 supplier bills (0.2.7): three-way match, price limits and segregation of duties
+import datetime
+ratelimit.current().reset()
+hG = signup("G Co", "g@g.com"); G = tenant(hG, "G")
+for email, role in (("buyer@g.com", "purchaser"), ("acct@g.com", "accountant")):
+    c.post("/users", headers=hG, json={"email": email, "password": PW, "role": role})
+po, _ = buy(G, G["steel"], "100")                             # 100 at 10.00, received
+TODAY = datetime.datetime.now(datetime.timezone.utc).date().isoformat()   # never after the company's date (India)
+def bill(h, ref, qty, price):
+    return c.post(f"/purchase-orders/{po['id']}/bills", headers=h, json={"vendor_ref": ref, "bill_date": TODAY,
+                  "lines": [{"line_id": po["lines"][0]["id"], "qty": qty, "unit_price": price}]})
+r = bill(login("buyer@g.com"), "P-1", "10", "10").status_code
+rec("29 a purchaser enters a supplier bill against their own PO", r in (200, 201), f"status={r}")
+hAcctG = login("acct@g.com")
+r = bill(hAcctG, "P-2", "10", "15")                           # 50% over the PO price
+rec("30 a bill 50% over the PO price posts without approval", r.json().get("status") == "posted",
+    f"status={r.status_code}, bill {r.json().get('status')}")
+r = c.post(f"/purchase-orders/{po['id']}/bills/{r.json().get('id')}/approve", headers=hAcctG).status_code
+rec("31 the bill's author approves their own held bill", r == 200, f"status={r}")
+first, again = bill(hAcctG, "INV-777", "5", "10").status_code, bill(hAcctG, "inv 777", "5", "10").status_code
+rec("32 one supplier invoice entered twice ('INV-777', then 'inv 777')", again in (200, 201), f"first={first}, again={again}")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

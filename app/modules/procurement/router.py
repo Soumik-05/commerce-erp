@@ -12,6 +12,7 @@ from . import service as procurement
 from .schemas import BillIn, POIn, ReasonIn, ReceiveIn, bill_dict, po_dict, receipt_dict
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
+reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
 
 
 @router.get("/purchase-orders")
@@ -136,3 +137,9 @@ def receive_po(po_id: int, b: ReceiveIn, ctx: Ctx = Depends(require("purchase.re
     return _run(db, ctx, key, f"po.receive.{po_id}", lambda: procurement.receive_po(
         db, ctx, po_id, b.warehouse_id, [l.model_dump() for l in b.lines], b.posting_date), po_dict,
         b.model_dump_json(exclude_none=True))
+
+
+@reports.get("/grni")
+def grni_report(ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
+    """Goods received and not yet billed, per vendor, PO and line, with its total and the GRNI account's balance (equal)."""
+    return out(procurement.grni_report(db, ctx.tenant_id))

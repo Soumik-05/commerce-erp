@@ -547,3 +547,60 @@ def test_a_receipt_from_before_bills_is_reversed_after_its_payments(client, w, b
         ("0.00", "0.0000", "0.0000")
     b = balances(client, w["h"])
     assert (b["1200"], b["2000"], b["2200"], b["1000"]) == (0, 0, 0, 0)
+
+
+# ---- the GRNI report: received and not billed, per vendor, PO and line
+def grni(client, h):
+    r = client.get("/reports/grni", headers=h)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_the_grni_report_lists_what_is_received_and_not_billed_and_equals_the_account(client, w, before_bills):
+    acct = user(client, w, "acct@acme.com", "accountant")
+    approver = user(client, w, "boss@acme.com", "approver")
+    old = received(client, w, got={})
+    before_bills(client, w, old, steel="7")                 # credited AP before bills: not in GRNI
+    assert grni(client, w["h"]) == {"lines": [], "total": "0.00", "account_balance": "0.00"}
+    other = client.post("/partners", headers=w["h"], json={"kind": "vendor", "name": "Other Steel"}).json()["id"]
+    a = received(client, w, got={"steel": "30", "bolt": "400"})
+    receive(client, w, a, steel="30")
+    assert bill(client, w, a, ref="A1", steel=("40", "10.20"), bolt=("400", "1")).json()["status"] == "posted"
+    b = received(client, w, got={"steel": "10"})
+    held_bill = bill(client, w, b, ref="B1", steel=("10", "10.50")).json()      # held: clears nothing yet
+    c = received(client, w, vendor=other, price="12", got={"steel": "5"})
+    receive(client, w, c, steel="5")
+    second = client.get(f"/purchase-orders/{c['id']}/receipts", headers=w["h"]).json()[-1]
+    assert client.post(f"/purchase-orders/{c['id']}/receipts/{second['id']}/reverse", headers=acct,
+                       json={"reason": "counted twice"}).status_code == 200
+    d = received(client, w, vendor=other, got={"steel": "10"})
+    assert reverse_bill(client, acct, d, bill(client, w, d, ref="D1", steel=("10", "10")).json()).status_code == 200
+    e = received(client, w, steel="3", bolt="1", price="3.33", got={"steel": "1"})
+    receive(client, w, e, steel="1")
+    receive(client, w, e, steel="1")                        # 3 receipts of 3.33: 9.99 in GRNI
+    assert bill(client, w, e, ref="E1", steel=("2", "3.33")).json()["status"] == "posted"   # clears 6.66
+    line = lambda po, vendor, name, qty, value: {
+        "vendor_id": vendor, "vendor": name, "po_id": po["id"], "po_number": po["number"],
+        "po_line_id": po["lines"][0]["id"], "item_id": w["steel"], "qty": qty, "value": value}
+    report = grni(client, acct)
+    assert report["lines"] == [line(c, other, "Other Steel", "5.0000", "60.00"),
+                               line(d, other, "Other Steel", "10.0000", "100.00"),
+                               line(a, w["vendor"], "SteelCo", "20.0000", "200.00"),
+                               line(b, w["vendor"], "SteelCo", "10.0000", "100.00"),
+                               line(e, w["vendor"], "SteelCo", "1.0000", "3.33")]
+    assert report["total"] == report["account_balance"] == "463.33"
+    assert -balances(client, w["h"])["2200"] == D("463.33")
+    assert decide(client, approver, b, held_bill, "approve").status_code == 200
+    assert bill(client, w, e, ref="E2", steel=("1", "3.33")).status_code == 201    # the last one clears what is left
+    report = grni(client, acct)
+    assert [(l["po_id"], l["value"]) for l in report["lines"]] == [(c["id"], "60.00"), (d["id"], "100.00"), (a["id"], "200.00")]
+    assert report["total"] == report["account_balance"] == "360.00" and -balances(client, w["h"])["2200"] == 360
+
+
+def test_the_grni_report_is_for_finance_of_its_own_company(client, w):
+    received(client, w)
+    for role in ("purchaser", "approver", "warehouse", "sales"):
+        assert client.get("/reports/grni", headers=user(client, w, f"{role}@acme.com", role)).status_code == 403, role
+    assert grni(client, w["h"])["total"] == "1400.00"
+    assert grni(client, signup(client, "Other Co", "boss@other.com")) == \
+        {"lines": [], "total": "0.00", "account_balance": "0.00"}

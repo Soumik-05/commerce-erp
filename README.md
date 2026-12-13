@@ -122,6 +122,9 @@ supplier bill against the PO's received lines moves it to payables, and only bil
 - Payments: `POST /purchase-orders/{id}/payments` up to `billed - paid` (the PO's `billed`: posted bills, and receipts
   from before bills). Receipts posted before bills existed credited AP: the migration counted them as billed at their
   received value, so they stay payable as before and their quantity is not billed again.
+- `GET /reports/grni` (`reports.read`): goods received and not yet billed by a posted bill, per vendor, PO and line
+  (open quantity and value), with `total` and `account_balance` (the 2200 balance, owed: credit minus debit); the two
+  are equal.
 
 ## Guarantees (each has a test)
 - Append-only `stock_ledger`; `stock_balances` must reconcile to it (`/reports/stock-ledger/reconcile`).
@@ -135,7 +138,7 @@ supplier bill against the PO's received lines moves it to payables, and only bil
 - A reversal restores stock, value and books exactly; nothing is reversed twice; nobody but an admin reverses their own
   posting (database triggers check every reversal row and entry too).
 
-## Security hardening (red-teamed: 28 attacks, all blocked; see redteam_probe.py)
+## Security hardening (red-teamed: 32 attacks, all blocked; see redteam_probe.py)
 - Every referenced item/warehouse/vendor/customer is checked against the caller's tenant.
 - App refuses to start with a missing/default/short `SECRET_KEY` (any environment).
 - Login: bcrypt check always runs (no timing leak), lockout per email from one IP (`RATE_LOGIN_EMAIL_IP`, 5 per
@@ -146,6 +149,10 @@ supplier bill against the PO's received lines moves it to payables, and only bil
   case-insensitive emails; self-service signup is off unless `ALLOW_SIGNUP=true` (any `ENV`) and rate limited.
 - Idempotency keys are bound to user + request body. Document rows are locked (`FOR UPDATE`) and
   re-read before every state change. PO approval limit is cumulative per vendor over 24h.
+- Supplier bills: entered only by finance (`finance.write`), never above the received, unbilled quantity; a price
+  beyond the company's limits holds the bill for an approver, who may not approve a bill they entered; a supplier's
+  invoice number is recorded once (compared without case, spaces or punctuation); suppliers are paid only what they
+  billed.
 - Stock value is kept at 2 dp, so the GL inventory account always equals the stock valuation.
 - Size limits on lines, zero-price control, security headers, API docs off in production.
 - Request bodies: at most `MAX_BODY_BYTES` (default 1 MiB; 6 MiB under `/imports/`), refused with 413 before they
@@ -417,7 +424,8 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   with Redis stopped sign-in answers 503 while `/health` stays up.
 
 ## Known gaps (still not a finished product)
-- No GRNI report yet (roadmap 0.2.7, in progress). Supplier bills carry no GST (input tax credit: roadmap 1.4) and have no screen yet (0.2.8).
+- Supplier bills carry no GST (input tax credit: roadmap 1.4); bills, held-bill approvals and the GRNI report have no
+  screen yet (roadmap 0.2.8).
 - Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version. The image and the compose
   stack were built and run on the dev machine once (2026-12-13: db -> migrate -> roles -> api as `erp_app`, the HTTP
   smoke test passed) and CI runs them on every push; base images are not pinned by digest and there is no reverse

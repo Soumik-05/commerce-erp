@@ -30,6 +30,7 @@ from app.modules.imports.router import router as imports_router
 from app.modules.inventory.router import reports as inventory_reports
 from app.modules.inventory.router import router as inventory_router
 from app.modules.partners.router import router as partners_router
+from app.modules.procurement.router import reports as procurement_reports
 from app.modules.procurement.router import router as procurement_router
 from app.modules.production.router import operations as production_operations
 from app.modules.production.router import router as production_router
@@ -64,7 +65,7 @@ app = FastAPI(title="Manufacturing ERP", version="0.2.0", lifespan=lifespan,
               docs_url=None if prod else "/docs", redoc_url=None, openapi_url=None if prod else "/openapi.json")
 # Order = path order of the OpenAPI document (docs/refactor_baseline/README.md)
 for r in (identity_router, identity_company, catalog_router, partners_router, inventory_router, production_router, procurement_router,
-          production_operations, sales_router, inventory_reports, finance_router, finance_periods, core_router.router,
+          production_operations, sales_router, inventory_reports, procurement_reports, finance_router, finance_periods, core_router.router,
           imports_router):
     app.include_router(r)
 if not prod:
