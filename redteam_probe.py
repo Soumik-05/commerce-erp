@@ -219,4 +219,20 @@ before, closed = receipt(last_month), c.post(f"/periods/{month}/close", headers=
 late = receipt(last_month)
 rec("25 a posting back-dated into a closed month", late == 200,
     f"receipt in {month}: {before}; close: {closed}; receipt dated {last_month} after the close: {late}")
+
+# 26-27 reversals (0.2.6): only an admin or an accountant reverses a posting, and never one twice
+ratelimit.current().reset()
+hF = signup("F Co", "f@f.com"); F = tenant(hF, "F")
+for email, role in (("sales@f.com", "sales"), ("acct@f.com", "accountant")):
+    c.post("/users", headers=hF, json={"email": email, "password": PW, "role": role})
+buy(F, F["steel"], "10")
+so = c.post("/sales-orders", headers=hF, json={"customer_id": F["cust"], "warehouse_id": F["wh"],
+            "lines": [{"item_id": F["steel"], "qty": "2", "unit_price": "50"}]}).json()
+c.post(f"/sales-orders/{so['id']}/confirm", headers=hF); c.post(f"/sales-orders/{so['id']}/ship", headers=hF)
+def reverse_shipment(h): return c.post(f"/sales-orders/{so['id']}/shipment/reverse", headers=h, json={"reason": "probe"}).status_code
+r = reverse_shipment(login("sales@f.com"))
+rec("26 a sales clerk reverses a shipment", r == 200, f"status={r}")
+hAcct = login("acct@f.com")
+first, second = reverse_shipment(hAcct), reverse_shipment(hAcct)
+rec("27 a shipment reversed twice", second == 200, f"first={first}, second={second}")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

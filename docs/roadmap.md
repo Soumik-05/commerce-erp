@@ -207,6 +207,23 @@ rows are never changed.
 - Acceptance: a reversal restores stock, value and GL exactly; a document cannot be reversed twice; reversing a
   receipt whose stock was already used is refused (no negative stock); the reconcile report stays consistent;
   the append-only triggers stay untouched.
+- Decided 2026-12-14, before coding:
+  - What is reversed: one PO receipt (each receive call; goods receipt records `goods_receipts` and
+    `goods_receipt_lines` in procurement say which), the shipment of a sales order (one per order today; the order is
+    confirmed again, and only before it is invoiced), the completion of a production order (released again), and one
+    supplier or customer payment (its journal entry). Old receipts, posted before goods receipt records, cannot be
+    reversed.
+  - Reversal rows are the exact opposite of the rows they reverse, linked to them (`reverses_id`, unique), with the
+    document's reference; database triggers refuse anything else, a second reversal, and the reversal of a reversal.
+  - Stock is taken back out (a receipt or a production output reversed) at the value it came in with, and only if none
+    of that item has left that warehouse since, except by movements since reversed; then stock, value, the average
+    cost and the books end exactly as if the posting had never been made. Otherwise 409: correcting stock that may
+    already have been used is a "return to vendor" document, in phase 1 (1.9).
+  - Only an admin or an accountant reverses (`posting.reverse`), with a reason; dated like a posting.
+  - Segregation of duties: nobody but an admin reverses a posting they made themselves (403 "You cannot reverse your
+    own posting"); a journal entry records who posted it from now on, and one from before that only an admin reverses.
+- Status: in progress. Done: reversal links, their database checks and shipment reversal (commit "Reverse a
+  shipment: exact opposite rows linked to the posting"). Next: payments, receipts, production completions.
 
 **0.2.7 Supplier bill with three-way match.** A supplier bill document with lines against PO lines. Accounts
 payable moves from the receipt to the bill:
@@ -312,6 +329,11 @@ left with; a credit note reverses revenue and GST proportionally and reduces AR 
 date = invoice date + customer credit days).
 - Acceptance: bucket totals equal the AR control account; an as-of-date parameter gives the same answer as
   replaying history to that date; tenant-scoped.
+
+**1.9 Return to vendor.** Decided 2026-12-14 (with 0.2.6): a receipt whose stock may already have been used (some of
+the item has left that warehouse since) cannot be reversed, so goods sent back to a supplier, or a receipt found wrong
+after its stock moved on, are corrected by a return-to-vendor document against the PO: it takes the quantity out of
+stock and reduces what is owed to the supplier. Its valuation, postings and acceptance are decided before coding.
 
 ## Phase 2: channels and fulfilment
 

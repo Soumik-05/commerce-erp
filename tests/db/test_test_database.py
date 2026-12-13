@@ -1,7 +1,7 @@
 """Risk R1: the suite runs on the real migrated schema. These tests prove that the database the API uses during a
 test has the production triggers active, so code that edits the ledger or books an unbalanced entry fails in the
 suite instead of first in production."""
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -21,7 +21,8 @@ pytestmark = pytest.mark.skipif(not ON_PG, reason="needs PostgreSQL (TEST_DATABA
 
 APPEND_ONLY = ("stock_ledger", "journal_entries", "journal_lines", "audit_log")
 TRIGGERS = sorted([f"trg_{kind}_{t}" for t in APPEND_ONLY for kind in ("append_only", "no_truncate")]
-                  + ["trg_journal_balanced", "trg_open_period_journal_entries", "trg_open_period_stock_ledger"])
+                  + ["trg_journal_balanced", "trg_open_period_journal_entries", "trg_open_period_stock_ledger",
+                     "trg_reversal_journal_entries", "trg_reversal_journal_lines", "trg_reversal_stock_ledger"])
 
 
 def test_test_database_is_built_by_migrations(client):
@@ -64,7 +65,7 @@ def test_posting_an_unbalanced_journal_entry_fails(client, world):
         with pytest.raises(DomainError, match="Unbalanced journal entry"):
             finance.post_journal(db, tenant_id, "TEST", 1, "", [("1200", Decimal("100"), Decimal("0")),
                                                                 ("2000", Decimal("0"), Decimal("60"))],
-                                 entry_date=date.today())
+                                 entry_date=date.today(), user_id=1)
         # ... and the database refuses it at commit even when code bypasses the service
         entry = JournalEntry(tenant_id=tenant_id, ref_type="TEST", ref_id=1, memo="", entry_date=date.today())
         entry.lines += [JournalLine(account_id=accounts["1200"].id, debit=Decimal("100"), credit=Decimal("0")),
@@ -99,3 +100,65 @@ def test_rows_dated_in_a_closed_period_are_refused_by_the_database(client, world
         with pytest.raises(sa.exc.IntegrityError, match="ck_finance_settings_month_end"):
             c.execute(sa.text("UPDATE finance_settings SET closed_through = '2026-11-15'"))  # closes whole months only
         c.rollback()
+
+
+def test_the_database_takes_only_exact_opposites_as_reversals(client, world):
+    """Roadmap 0.2.6. The services post a reversal as the exact opposite of a posting, once; this is the backstop for
+    code that does not. A stock movement or journal entry that is not the exact opposite of the one it reverses, is
+    dated before it, reverses it a second time, or reverses a reversal, is refused."""
+    stock_up(client, world)                                    # a receipt: two stock movements, one journal entry
+    with engine.connect() as c:
+        row = c.execute(sa.text("SELECT * FROM stock_ledger ORDER BY id LIMIT 1")).mappings().one()
+        other_item = c.execute(sa.text("SELECT item_id FROM stock_ledger WHERE item_id <> :i LIMIT 1"),
+                               {"i": row["item_id"]}).scalar()
+    move = sa.text("INSERT INTO stock_ledger (tenant_id, item_id, warehouse_id, qty_delta, value_delta, ref_type, ref_id, "
+                   "user_id, entry_date, created_at, reverses_id) VALUES (:t, :item, :wh, :q, :v, :rt, :ri, 1, :d, now(), :of)")
+    exact = {"t": row["tenant_id"], "item": row["item_id"], "wh": row["warehouse_id"], "q": -row["qty_delta"],
+             "v": -row["value_delta"], "rt": row["ref_type"], "ri": row["ref_id"], "d": row["entry_date"], "of": row["id"]}
+    for wrong in ({"q": -row["qty_delta"] + 1}, {"v": -row["value_delta"] - 1}, {"item": other_item}, {"rt": "SO_SHIP"},
+                  {"ri": row["ref_id"] + 1}):
+        with engine.connect() as c, pytest.raises(sa.exc.DBAPIError,
+                                                  match=rf"stock_ledger row reversing row {row['id']} is not its exact opposite"):
+            c.execute(move, {**exact, **wrong})
+    with engine.connect() as c, pytest.raises(sa.exc.DBAPIError,
+                                              match=rf"stock_ledger row reversing row {row['id']} is dated before it"):
+        c.execute(move, {**exact, "d": row["entry_date"] - timedelta(days=1)})
+    with engine.begin() as c:
+        c.execute(move, exact)
+        reversal = c.execute(sa.text("SELECT id FROM stock_ledger WHERE reverses_id = :r"), {"r": row["id"]}).scalar()
+    with engine.connect() as c, pytest.raises(sa.exc.IntegrityError, match="uq_stock_ledger_reverses_id"):
+        c.execute(move, exact)                                 # never twice
+    with engine.connect() as c, pytest.raises(sa.exc.DBAPIError,
+                                              match=rf"stock_ledger row {reversal} is a reversal: a reversal cannot be reversed"):
+        c.execute(move, {**exact, "q": row["qty_delta"], "v": row["value_delta"], "of": reversal})
+
+    with engine.connect() as c:
+        entry = c.execute(sa.text("SELECT * FROM journal_entries ORDER BY id LIMIT 1")).mappings().one()
+        lines = c.execute(sa.text("SELECT account_id, debit, credit FROM journal_lines WHERE entry_id = :e"),
+                          {"e": entry["id"]}).all()
+
+    def reverse(of, swap=True, **change):
+        """Inserts a journal entry reversing entry of with the original's lines, debit and credit swapped (or not)."""
+        e = {"t": entry["tenant_id"], "rt": entry["ref_type"], "ri": entry["ref_id"], "d": entry["entry_date"], "of": of, **change}
+        with engine.begin() as c:
+            new = c.execute(sa.text("INSERT INTO journal_entries (tenant_id, ref_type, ref_id, memo, entry_date, created_at, "
+                                    "reverses_id) VALUES (:t, :rt, :ri, '', :d, now(), :of) RETURNING id"), e).scalar()
+            for account, debit, credit in lines:
+                c.execute(sa.text("INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) "
+                                  "VALUES (:t, :e, :a, :dr, :cr)"),
+                          {"t": entry["tenant_id"], "e": new, "a": account, "dr": credit if swap else debit,
+                           "cr": debit if swap else credit})
+        return new
+
+    opposite = rf"journal entry \d+ is not the exact opposite of entry {entry['id']}"
+    with pytest.raises(sa.exc.DBAPIError, match=opposite):
+        reverse(entry["id"], swap=False)                      # checked when the transaction commits
+    with pytest.raises(sa.exc.DBAPIError, match=rf"journal entry \d+ reverses entry {entry['id']} of another document"):
+        reverse(entry["id"], ri=entry["ref_id"] + 1)
+    with pytest.raises(sa.exc.DBAPIError, match=rf"journal entry \d+ reversing entry {entry['id']} is dated before it"):
+        reverse(entry["id"], d=entry["entry_date"] - timedelta(days=1))
+    first = reverse(entry["id"])
+    with pytest.raises(sa.exc.IntegrityError, match="uq_journal_entries_reverses_id"):
+        reverse(entry["id"])                                   # never twice
+    with pytest.raises(sa.exc.DBAPIError, match=rf"journal entry {first} is a reversal: a reversal cannot be reversed"):
+        reverse(first, swap=False)

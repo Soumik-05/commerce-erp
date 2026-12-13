@@ -53,6 +53,24 @@ writes nothing, and database triggers refuse such journal entries and stock move
 waits for the postings in progress, and postings wait for a close in progress (they share a row lock on the company's
 `finance_settings`), so none can slip in between; `close-check` holds the same lock while it runs.
 
+## Reversals
+A posting made by mistake is undone by a reversal: new stock movements and a new journal entry, each the exact
+opposite of one it reverses and linked to it (`reverses_id`), never a change to the posting. Stock, its value and the
+books end where they were before it.
+- `POST /sales-orders/{id}/shipment/reverse`: the stock comes back at the cost it left with and the COGS entry is
+  reversed; the order is `confirmed` again and can ship again. Only a `shipped` order: once invoiced it needs a
+  credit note (roadmap 1.7); 409 "Order is invoiced, expected shipped".
+
+Body `{"reason": ..., "posting_date"?: ...}`; the reason is kept in the audit log with the value and the date. A
+reversal is dated like a posting: never in the future (422), never in a closed period (409; a posting in a closed month
+is reversed in an open one, the original stays where it is), never before the document's last posting (409), and in
+date order per item and warehouse. Only an admin or an accountant reverses (`posting.reverse`), and only an admin
+reverses a posting they made themselves: anyone else gets 403 "You cannot reverse your own posting". `Idempotency-Key`
+as for postings. Nothing is reversed twice and a reversal is never reversed (post again instead): the services refuse
+it (409), and the database refuses a second reversal (unique `reverses_id`) and any reversal that is not the exact
+opposite of what it reverses, is dated before it or reverses a reversal (triggers; a journal entry with its lines when
+the transaction commits).
+
 ## Guarantees (each has a test)
 - Append-only `stock_ledger`; `stock_balances` must reconcile to it (`/reports/stock-ledger/reconcile`).
 - Stock can never go negative (409 + full rollback, plus a DB CHECK constraint).
@@ -62,8 +80,10 @@ waits for the postings in progress, and postings wait for a close in progress (t
 - Audit log of every state change.
 - Nothing is posted into a closed period (409; database triggers refuse such rows too), and a month closes only when
   its books balance, GL inventory equals the stock valuation and the stock ledger reconciles.
+- A reversal restores stock, value and books exactly; nothing is reversed twice; nobody but an admin reverses their own
+  posting (database triggers check every reversal row and entry too).
 
-## Security hardening (red-teamed: 25 attacks, all blocked; see redteam_probe.py)
+## Security hardening (red-teamed: 27 attacks, all blocked; see redteam_probe.py)
 - Every referenced item/warehouse/vendor/customer is checked against the caller's tenant.
 - App refuses to start with a missing/default/short `SECRET_KEY` (any environment).
 - Login: bcrypt check always runs (no timing leak), lockout per email from one IP (`RATE_LOGIN_EMAIL_IP`, 5 per
@@ -272,7 +292,8 @@ fails the suite if code crosses these lines.
 - `POST /purchase-orders/{id}/reject` (draft only) and `/cancel` (draft/approved, nothing received; creator or admin). Reason required, kept in the audit log.
 - Roles: `admin`, `purchaser` (creates POs), `approver` (approves or rejects other users' POs; reads POs and master data),
   `warehouse`, `sales`, `accountant`. Approve and reject need `purchase.approve` (admin and approver only); nobody approves
-  their own PO, and non-admin approvals are capped per vendor over 24h (above it: admin).
+  their own PO, and non-admin approvals are capped per vendor over 24h (above it: admin). Reversals need
+  `posting.reverse` (admin and accountant only); nobody but an admin reverses their own posting.
 - Numbers are bounded (qty 4 dp, money 2 dp, document total) so bad input is a 422, never a 500.
 - Set `FORWARDED_ALLOW_IPS` to your proxy's address, otherwise every user shares one IP for login limits. `CORS_ORIGINS` only if the UI is on another origin.
 
@@ -344,6 +365,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   proxy yet (roadmap 0.2.9). Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
 - No point-in-time recovery / WAL archiving, connection pooler, or replica. Backups are logical dumps.
 - No SSO.
-- No reversal/return documents, partial shipments, reservations, multi-currency;
+- Reversals cover shipments so far (receipts, production completions and payments are next, in roadmap 0.2.6); no
+  return documents, partial shipments, reservations, multi-currency;
   GST is a flat rate (no CGST/SGST/IGST split, no e-invoicing).
 - No frontend and no AI layer yet. No monitoring beyond health check and logs. No load testing.

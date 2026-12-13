@@ -31,11 +31,14 @@ class StockBalance(Base):
 
 
 class StockLedger(Base):
-    """Append-only. Never updated or deleted; corrections are new reversing rows."""
+    """Append-only. Never updated or deleted; corrections are new reversing rows: a reversal row is the exact opposite of
+    the row it reverses (reverses_id), at most one per row, never of another reversal (database triggers check it)."""
     __tablename__ = "stock_ledger"
     __table_args__ = (Index("ix_ledger_item", "tenant_id", "item_id", "warehouse_id", "entry_date"),
-                      Index("ix_ledger_ref", "tenant_id", "ref_type", "ref_id"),
-                      tfk("stock_ledger", "item_id", "items"), tfk("stock_ledger", "warehouse_id", "warehouses"))
+                      Index("ix_ledger_ref", "tenant_id", "ref_type", "ref_id"), tenant_unique("stock_ledger"),
+                      tfk("stock_ledger", "item_id", "items"), tfk("stock_ledger", "warehouse_id", "warehouses"),
+                      tfk("stock_ledger", "reverses_id", "stock_ledger"),
+                      UniqueConstraint("reverses_id", name="uq_stock_ledger_reverses_id"))
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
     item_id: Mapped[int] = mapped_column(Integer)
@@ -47,3 +50,4 @@ class StockLedger(Base):
     user_id: Mapped[int] = mapped_column(Integer)
     entry_date: Mapped[date] = mapped_column(Date)   # business date of the posting (finance's, so books and stock agree)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    reverses_id: Mapped[int | None] = mapped_column(Integer, nullable=True)   # the row this one reverses

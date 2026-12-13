@@ -33,9 +33,13 @@ class FinanceSettings(Base):
 
 
 class JournalEntry(Base):
+    """Append-only, like its lines. A reversal is a new entry with the original's lines, debit and credit swapped, for the
+    same document (reverses_id), at most one per entry, never of another reversal (database triggers check it)."""
     __tablename__ = "journal_entries"
     __table_args__ = (tenant_unique("journal_entries"), Index("ix_journal_ref", "tenant_id", "ref_type", "ref_id"),
-                      Index("ix_journal_entries_date", "tenant_id", "entry_date"))
+                      Index("ix_journal_entries_date", "tenant_id", "entry_date"),
+                      tfk("journal_entries", "reverses_id", "journal_entries"),
+                      UniqueConstraint("reverses_id", name="uq_journal_entries_reverses_id"))
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
     ref_type: Mapped[str] = mapped_column(String(20))
@@ -43,6 +47,8 @@ class JournalEntry(Base):
     memo: Mapped[str] = mapped_column(String(200), default="")
     entry_date: Mapped[date] = mapped_column(Date)   # business (posting) date, in the company's time zone
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)       # who posted it (null: before 0.2.6)
+    reverses_id: Mapped[int | None] = mapped_column(Integer, nullable=True)   # the entry this one reverses
     lines: Mapped[list["JournalLine"]] = relationship(cascade="all, delete-orphan")
 
 

@@ -101,7 +101,7 @@ def ship(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None):
     for ln in sorted(so.lines, key=lambda l: l.item_id):  # rows locked above; ledger in item order
         cogs += inventory.issue(db, ctx, ln.item_id, so.warehouse_id, ln.qty, "SO_SHIP", so.id, entry_date=day)
     finance.post_journal(db, ctx.tenant_id, "SO_SHIP", so.id, f"Shipped {so.number}",
-                         [("5000", cogs, 0), ("1200", 0, cogs)], entry_date=day)
+                         [("5000", cogs, 0), ("1200", 0, cogs)], entry_date=day, user_id=ctx.user_id)
     audit(db, ctx, "sales_order", so.id, "ship", {"cogs": str(cogs), "posting_date": day.isoformat()})
     return so
 
@@ -112,7 +112,8 @@ def invoice(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None)
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
     gross = so.net_total + so.tax_total
     finance.post_journal(db, ctx.tenant_id, "INVOICE", so.id, f"Invoice {so.number}",
-                         [("1100", gross, 0), ("4000", 0, so.net_total), ("2100", 0, so.tax_total)], entry_date=day)
+                         [("1100", gross, 0), ("4000", 0, so.net_total), ("2100", 0, so.tax_total)], entry_date=day,
+                         user_id=ctx.user_id)
     audit(db, ctx, "sales_order", so.id, "invoice", {"gross": str(gross), "posting_date": day.isoformat()})
     return so
 
@@ -127,9 +128,28 @@ def receive_payment(db: Session, ctx: Ctx, so_id: int, amount: Decimal, posting_
         raise DomainError(409, "Payment must be positive and not exceed the amount due",
                           {"due": str(due)})
     finance.post_journal(db, ctx.tenant_id, "PAYMENT", so.id, f"Payment {so.number}",
-                         [("1000", amount, 0), ("1100", 0, amount)], entry_date=day)
+                         [("1000", amount, 0), ("1100", 0, amount)], entry_date=day, user_id=ctx.user_id)
     so.paid += amount
     if so.paid == so.net_total + so.tax_total:
         so.status = "paid"
     audit(db, ctx, "sales_order", so.id, "payment", {"amount": str(amount), "posting_date": day.isoformat()})
+    return so
+
+
+def reverse_shipment(db: Session, ctx: Ctx, so_id: int, reason: str, posting_date: date | None = None):
+    """Undoes the order's shipment: the stock comes back at the cost it left with, the COGS entry is reversed, and the
+    order is confirmed again (it can ship again). Only before it is invoiced: an invoice needs a credit note (1.7)."""
+    so = get_so(db, ctx, so_id)
+    if so.status != "shipped":
+        raise DomainError(409, f"Order is {so.status}, expected shipped")
+    moves = inventory.open_movements(db, ctx.tenant_id, ["SO_SHIP"], so.id)
+    identity.ensure_may_reverse(ctx, {m.user_id for m in moves})
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
+    value = inventory.reverse(db, ctx, [m.id for m in moves], entry_date=day)
+    for p in finance.postings(db, ctx.tenant_id, "SO_SHIP", so.id):
+        if not p["reversed"]:
+            finance.reverse_entry(db, ctx, p["id"], f"Reversal of shipment {so.number}", entry_date=day)
+    so.status = "confirmed"
+    audit(db, ctx, "sales_order", so.id, "reverse_shipment",
+          {"reason": reason, "value": str(value), "posting_date": day.isoformat()})
     return so

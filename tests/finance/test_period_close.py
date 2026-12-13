@@ -178,10 +178,13 @@ def entry(day, *lines):
 
 
 def unbalance_the_books(day="2026-11-15"):
-    """Only the owner can: the deferred balance trigger must be switched off (and back on) around the insert."""
+    """Only the owner can: the deferred balance trigger must be switched off (and back on) around the insert. The
+    other deferred checks on journal lines (reversals, 0.2.6) run first, so the table has no pending trigger events
+    when the trigger is switched back on; the entry is not a reversal, so they pass."""
     tenant = account("1000")[1]
     off, on = ("ALTER TABLE journal_lines DISABLE TRIGGER trg_journal_balanced",
-               "ALTER TABLE journal_lines ENABLE TRIGGER trg_journal_balanced") if ON_PG else ("SELECT 1", "SELECT 1")
+               "SET CONSTRAINTS ALL IMMEDIATE; ALTER TABLE journal_lines ENABLE TRIGGER trg_journal_balanced"
+               ) if ON_PG else ("SELECT 1", "SELECT 1")
     owner_sql(off,
               "INSERT INTO journal_entries (id, tenant_id, ref_type, ref_id, memo, entry_date, created_at) "
               "VALUES (9002, :t, 'MANUAL', 2, 'by hand', :d, CURRENT_TIMESTAMP)",

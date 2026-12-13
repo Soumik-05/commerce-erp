@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import logging
 import secrets
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -17,6 +18,7 @@ from app.core.audit import audit
 from app.core.context import Ctx
 from app.core.config import settings
 from app.core.db import SessionLocal, utcnow
+from app.core.errors import DomainError
 from app.core.security import hash_password
 from app.modules.finance import service as finance
 
@@ -35,14 +37,27 @@ PERMISSIONS = {
     "warehouse": {"master.read", "purchase.receive", "purchase.read", "inventory.read",
                   "production.write", "production.read"},
     "sales": {"master.read", "sales.write", "sales.read", "inventory.read"},
+    # posting.reverse: undoes posted receipts, completions, shipments and payments, never their own (roadmap 0.2.6)
     "accountant": {"master.read", "finance.write", "reports.read", "inventory.read",
-                   "purchase.read", "sales.read", "production.read"},
+                   "purchase.read", "sales.read", "production.read", "posting.reverse"},
 }
 
 
 def allowed(role: str, perm: str) -> bool:
     perms = PERMISSIONS.get(role, set())
     return "*" in perms or perm in perms
+
+
+def ensure_may_reverse(ctx: Ctx, posted_by: Iterable[int | None]) -> None:
+    """Segregation of duties for reversals: posted_by are the users who made the posting. Nobody but an admin reverses
+    a posting they made themselves (403), nor one whose author is not recorded (journal entries before 0.2.6)."""
+    if allowed(ctx.role, "*"):
+        return
+    posted_by = set(posted_by)
+    if ctx.user_id in posted_by:
+        raise DomainError(403, "You cannot reverse your own posting")
+    if None in posted_by:
+        raise DomainError(403, "Only an admin can reverse a posting whose author is not recorded")
 
 
 def role_names() -> list[str]:

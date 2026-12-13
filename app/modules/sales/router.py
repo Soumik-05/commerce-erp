@@ -6,7 +6,7 @@ from app.core.db import get_db
 from app.core.deps import AuthFirstRoute, require
 from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
-from app.core.schemas import PaymentIn, PostingIn, posting_body
+from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
 from . import service as sales
 from .schemas import SOIn, so_dict
@@ -59,3 +59,11 @@ def pay_so(so_id: int, b: PaymentIn, ctx: Ctx = Depends(require("finance.write")
            db: Session = Depends(get_db), key: str | None = Idem):
     return _run(db, ctx, key, f"so.pay.{so_id}", lambda: sales.receive_payment(db, ctx, so_id, b.amount, b.posting_date),
                 so_dict, b.model_dump_json(exclude_none=True))
+
+
+@router.post("/sales-orders/{so_id}/shipment/reverse")
+def reverse_shipment(so_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posting.reverse")),
+                     db: Session = Depends(get_db), key: str | None = Idem):
+    return _run(db, ctx, key, f"so.ship.reverse.{so_id}",
+                lambda: sales.reverse_shipment(db, ctx, so_id, b.reason, b.posting_date), so_dict,
+                b.model_dump_json(exclude_none=True))

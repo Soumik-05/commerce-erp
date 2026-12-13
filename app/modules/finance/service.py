@@ -8,14 +8,18 @@ movements at a warehouse in date order too), so the books as of any date are a r
 Period close: an admin closes the books through a month that has ended (finance_settings.closed_through, its last day;
 every earlier month is closed with it) once the pre-close checks pass as of that day, and reopens a month (every later
 one with it) with a reason; both are audited. No posting may be dated on or before closed_through: posting_date()
-refuses it, and database triggers refuse such journal entries and stock movements whatever writes them."""
+refuses it, and database triggers refuse such journal entries and stock movements whatever writes them.
+
+Reversals (roadmap 0.2.6): a posting is undone by a new entry with its lines, debit and credit swapped (reverse_entry),
+never by changing it; a reversal is itself never reversed, and no entry is reversed twice (database triggers and a
+unique key check both)."""
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy.orm import Session, aliased
 
 from app.core.audit import audit
 from app.core.context import Ctx
@@ -105,19 +109,56 @@ def ensure_account(db: Session, tenant_id: int, code: str, name: str, type_: str
 
 
 def post_journal(db: Session, tenant_id: int, ref_type: str, ref_id: int, memo: str,
-                 lines: list[tuple[str, Decimal, Decimal]], *, entry_date: date):
-    """lines = [(account_code, debit, credit)], dated entry_date. Refuses unbalanced entries."""
+                 lines: list[tuple[str, Decimal, Decimal]], *, entry_date: date, user_id: int,
+                 reverses_id: int | None = None):
+    """lines = [(account_code, debit, credit)], dated entry_date, posted by user_id. Refuses unbalanced entries."""
     lines = [(c, Decimal(d).quantize(CENT), Decimal(k).quantize(CENT)) for c, d, k in lines]
     if sum(d for _, d, _ in lines) != sum(k for _, _, k in lines):
         raise DomainError(500, "Unbalanced journal entry", {"ref": f"{ref_type}:{ref_id}"})
     accts = {a.code: a.id for a in db.scalars(select(Account).where(Account.tenant_id == tenant_id))}
-    entry = JournalEntry(tenant_id=tenant_id, ref_type=ref_type, ref_id=ref_id, memo=memo, entry_date=entry_date)
+    entry = JournalEntry(tenant_id=tenant_id, ref_type=ref_type, ref_id=ref_id, memo=memo, entry_date=entry_date,
+                         user_id=user_id, reverses_id=reverses_id)
     for code, d, k in lines:
         if d or k:
             entry.lines.append(JournalLine(account_id=accts[code], debit=d, credit=k))
     db.add(entry)
     db.flush()
     return entry
+
+
+def _reversed():
+    """Condition: the JournalEntry in the query has been reversed."""
+    rev = aliased(JournalEntry)
+    return exists().where(rev.reverses_id == JournalEntry.id)
+
+
+def postings(db: Session, tenant_id: int, ref_type: str, ref_id: int) -> list[dict]:
+    """A document's journal entries of one kind, oldest first, without reversals: each one's id, posting_date, amount
+    (its debits), user_id (who posted it; None before 0.2.6) and whether it has been reversed."""
+    amount = (select(func.coalesce(func.sum(JournalLine.debit), 0)).where(
+        JournalLine.tenant_id == JournalEntry.tenant_id, JournalLine.entry_id == JournalEntry.id).scalar_subquery())
+    q = (select(JournalEntry.id, JournalEntry.entry_date, amount, JournalEntry.user_id, _reversed())
+         .where(JournalEntry.tenant_id == tenant_id, JournalEntry.ref_type == ref_type, JournalEntry.ref_id == ref_id,
+                JournalEntry.reverses_id.is_(None)).order_by(JournalEntry.id))
+    return [{"id": i, "posting_date": d, "amount": Decimal(str(a)), "user_id": u, "reversed": bool(r)}
+            for i, d, a, u, r in db.execute(q)]
+
+
+def reverse_entry(db: Session, ctx: Ctx, entry_id: int, memo: str, *, entry_date: date) -> JournalEntry:
+    """Posts the reversal of one of the company's journal entries: its lines with debit and credit swapped, for the
+    same document, dated entry_date (from posting_date(), so never before the entry) and posted by ctx's user. 409
+    "Already reversed" if it has been. The caller holds its document's lock, so no other reversal of it can land
+    meanwhile; the database refuses a second one anyway."""
+    entry = db.scalar(select(JournalEntry).where(JournalEntry.tenant_id == ctx.tenant_id, JournalEntry.id == entry_id)
+                      .execution_options(populate_existing=True))
+    if entry is None or entry.reverses_id is not None:
+        raise RuntimeError(f"journal entry {entry_id} is not a posting of company {ctx.tenant_id}")
+    if db.scalar(select(_reversed()).where(JournalEntry.id == entry_id)):
+        raise DomainError(409, "Already reversed")
+    codes = {a.id: a.code for a in db.scalars(select(Account).where(Account.tenant_id == ctx.tenant_id))}
+    return post_journal(db, ctx.tenant_id, entry.ref_type, entry.ref_id, memo,
+                        [(codes[ln.account_id], ln.credit, ln.debit) for ln in entry.lines],
+                        entry_date=entry_date, user_id=ctx.user_id, reverses_id=entry.id)
 
 
 def trial_balance(db: Session, tenant_id: int, as_of: date | None = None):

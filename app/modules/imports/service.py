@@ -285,7 +285,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     if loaded:
         finance.ensure_account(db, t, "3000", "Opening Balance Equity", "equity")
         finance.post_journal(db, t, "OPENING", 0, "Opening stock", [("1200", loaded, 0), ("3000", 0, loaded)],
-                             entry_date=day)
+                             entry_date=day, user_id=ctx.user_id)
     audit(db, ctx, "import", 0, "commit", {k: v["create"] for k, v in rep.sheets.items()})
     db.flush()
 

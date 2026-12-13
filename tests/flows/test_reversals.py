@@ -1,0 +1,226 @@
+"""Reversal documents (roadmap 0.2.6). A posted shipment, receipt, production completion or payment is undone by new
+rows that are its exact opposite, linked to it, never by changing it: stock, its value and the books end where they
+were before the posting. Only an admin or an accountant reverses (posting.reverse), never their own posting unless
+an admin, with a reason, dated like a posting."""
+from decimal import Decimal
+
+import pytest
+import sqlalchemy as sa
+
+from tests.conftest import make_widgets, posting_counts, signup, stock_up, user
+
+REASON = {"reason": "posted by mistake"}
+
+
+def state(client, w) -> dict:
+    """Stock (qty, value) per item and warehouse and every account's balance, after checking that the stock ledger
+    reconciles and that GL inventory (1200) equals the stock value."""
+    from app.core.db import SessionLocal
+    from app.modules.inventory.models import StockBalance
+    items = {w["steel"], w["bolt"], w["widget"]}
+    with SessionLocal() as db:
+        stock = {(b.item_id, b.warehouse_id): (b.qty, b.value) for b in db.scalars(sa.select(StockBalance))
+                 if b.item_id in items and (b.qty or b.value)}
+    books = balances(client, w["h"])
+    assert client.get("/reports/stock-ledger/reconcile", headers=w["h"]).json()["consistent"]
+    assert books["1200"] == sum((v for _, v in stock.values()), Decimal("0"))
+    return {"stock": stock, "books": books}
+
+
+def balances(client, h, **params) -> dict:
+    """Every account's balance (debit minus credit), from the trial balance."""
+    tb = client.get("/reports/trial-balance", headers=h, params=params).json()
+    return {r["code"]: Decimal(r["balance"]) for r in tb["accounts"]}
+
+
+def rows(ref_type, ref_id) -> tuple[list, list]:
+    """Every stock movement and journal entry (with its lines) of a document, as plain tuples, oldest first."""
+    from app.core.db import engine
+    with engine.connect() as c:
+        stock = c.execute(sa.text("SELECT id, item_id, warehouse_id, qty_delta, value_delta, user_id, entry_date, "
+                                  "reverses_id FROM stock_ledger WHERE ref_type = :t AND ref_id = :i ORDER BY id"),
+                          {"t": ref_type, "i": ref_id}).all()
+        entries = c.execute(sa.text("SELECT e.id, e.user_id, e.entry_date, e.reverses_id, a.code, l.debit, l.credit "
+                                    "FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id "
+                                    "JOIN accounts a ON a.id = l.account_id WHERE e.ref_type = :t AND e.ref_id = :i "
+                                    "ORDER BY e.id, a.code"), {"t": ref_type, "i": ref_id}).all()
+    return stock, entries
+
+
+def me(client, h) -> int:
+    return client.get("/me", headers=h).json()["id"]
+
+
+def become(email, role):
+    """Changes a user's role straight in the database (no endpoint does it yet; roadmap 0.2.8)."""
+    from app.core.db import engine
+    with engine.begin() as c:
+        c.execute(sa.text("UPDATE users SET role = :r WHERE email = :e"), {"r": role, "e": email})
+
+
+def refused(r, status, error):
+    assert (r.status_code, r.json().get("error", r.json().get("detail"))) == (status, error), r.text
+    return r.json().get("detail")
+
+
+def audited(client, h, action):
+    return [a for a in client.get("/reports/audit", headers=h, params={"limit": 500}).json() if a["action"] == action]
+
+
+@pytest.fixture
+def shop(client, world):
+    """A company with stock bought (steel, bolts), 10 widgets made from it, and an accountant, who may reverse."""
+    stock_up(client, world)
+    assert make_widgets(client, world)[1].status_code == 200
+    return {**world, "acct": user(client, world, "acct@acme.com", "accountant")}
+
+
+def sold(client, w, qty="4", h=None):
+    """A confirmed sales order of qty widgets."""
+    h = h or w["h"]
+    so = client.post("/sales-orders", headers=h, json={"customer_id": w["cust"], "warehouse_id": w["wh"],
+                     "lines": [{"item_id": w["widget"], "qty": qty, "unit_price": "500"}]}).json()
+    assert client.post(f"/sales-orders/{so['id']}/confirm", headers=h).status_code == 200
+    return so["id"]
+
+
+def shipped(client, w, h=None):
+    so = sold(client, w, h=h)
+    assert client.post(f"/sales-orders/{so}/ship", headers=h or w["h"]).status_code == 200
+    return so
+
+
+# ---- shipments
+def test_reversing_a_shipment_puts_stock_and_books_back_exactly(client, shop):
+    w = shop
+    so = sold(client, w)
+    before = state(client, w)
+    assert client.post(f"/sales-orders/{so}/ship", headers=w["h"]).status_code == 200
+    after_ship = state(client, w)
+    assert after_ship != before
+    r = client.post(f"/sales-orders/{so}/shipment/reverse", headers=w["acct"], json=REASON)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "confirmed"
+    assert state(client, w) == before
+    # the order can ship again (at the same cost: the average was restored), and that shipment be reversed again
+    assert client.post(f"/sales-orders/{so}/ship", headers=w["h"]).status_code == 200
+    assert state(client, w) == after_ship
+    assert client.post(f"/sales-orders/{so}/shipment/reverse", headers=w["acct"], json=REASON).status_code == 200
+    assert state(client, w) == before
+
+
+def test_a_reversal_adds_exact_opposites_and_changes_nothing_posted(client, shop):
+    w = shop
+    so = shipped(client, w)
+    stock, entries = rows("SO_SHIP", so)
+    assert client.post(f"/sales-orders/{so}/shipment/reverse", headers=w["acct"], json=REASON).status_code == 200
+    stock_now, entries_now = rows("SO_SHIP", so)
+    assert stock_now[:len(stock)] == stock and entries_now[:len(entries)] == entries    # the posting is untouched
+    acct = me(client, w["acct"])
+    reversal = stock_now[len(stock):]
+    assert [(r.item_id, r.warehouse_id, -r.qty_delta, -r.value_delta, r.reverses_id) for r in reversal] == \
+           [(o.item_id, o.warehouse_id, o.qty_delta, o.value_delta, o.id) for o in stock]
+    assert {r.user_id for r in reversal} == {acct}
+    lines = entries_now[len(entries):]
+    assert [(l.code, l.debit, l.credit) for l in lines] == [(o.code, o.credit, o.debit) for o in entries]
+    assert {(l.reverses_id, l.user_id) for l in lines} == {(entries[0].id, acct)}
+    [a] = audited(client, w["h"], "reverse_shipment")
+    assert (a["entity"], a["entity_id"], a["user_id"]) == ("sales_order", so, acct)
+    cogs = sum(Decimal(o.debit) for o in entries if o.code == "5000")
+    assert {**a["detail"], "value": Decimal(a["detail"]["value"])} == {
+        "reason": "posted by mistake", "value": cogs, "posting_date": str(reversal[0].entry_date)}
+
+
+def test_a_shipment_is_reversed_once_and_only_before_it_is_invoiced(client, shop):
+    w = shop
+    so = sold(client, w)
+    reverse = lambda: client.post(f"/sales-orders/{so}/shipment/reverse", headers=w["acct"], json=REASON)
+    refused(reverse(), 409, "Order is confirmed, expected shipped")               # nothing shipped yet
+    assert client.post(f"/sales-orders/{so}/ship", headers=w["h"]).status_code == 200
+    assert reverse().status_code == 200
+    counts = posting_counts()
+    refused(reverse(), 409, "Order is confirmed, expected shipped")               # never twice
+    assert posting_counts() == counts
+    assert client.post(f"/sales-orders/{so}/ship", headers=w["h"]).status_code == 200
+    assert client.post(f"/sales-orders/{so}/invoice", headers=w["h"]).status_code == 200
+    counts = posting_counts()
+    refused(reverse(), 409, "Order is invoiced, expected shipped")                # an invoice needs a credit note (1.7)
+    assert posting_counts() == counts
+
+
+@pytest.mark.parametrize("role", ["purchaser", "approver", "warehouse", "sales"])
+def test_only_an_admin_or_an_accountant_reverses_postings(client, shop, role):
+    w = shop
+    so = shipped(client, w)
+    h = user(client, w, f"{role}@acme.com", role)
+    r = client.post(f"/sales-orders/{so}/shipment/reverse", headers=h, json=REASON)
+    assert r.status_code == 403, r.text
+    assert client.post(f"/sales-orders/{so}/shipment/reverse", headers=w["acct"], json=REASON).status_code == 200
+
+
+def test_nobody_reverses_their_own_posting_except_an_admin(client, shop):
+    w = shop
+    seller = user(client, w, "sam@acme.com", "sales")
+    so = shipped(client, w, h=seller)
+    become("sam@acme.com", "accountant")                    # Sam shipped it, and may now reverse postings
+    counts = posting_counts()
+    refused(client.post(f"/sales-orders/{so}/shipment/reverse", headers=seller, json=REASON), 403,
+            "You cannot reverse your own posting")
+    assert posting_counts() == counts
+    assert client.post(f"/sales-orders/{so}/shipment/reverse", headers=w["acct"], json=REASON).status_code == 200
+    own = shipped(client, w)                                # the admin's own shipment: an admin may
+    assert client.post(f"/sales-orders/{own}/shipment/reverse", headers=w["h"], json=REASON).status_code == 200
+
+
+def test_a_reversal_is_dated_like_a_posting(client, world, books_at):
+    w = world
+    books_at("2026-11-20T06:30:00+00:00")                   # 20 November in India
+    stock_up(client, w)
+    assert make_widgets(client, w)[1].status_code == 200
+    so = shipped(client, w)
+    cogs = state(client, w)["books"]["5000"]
+    books_at("2026-12-13T06:30:00+00:00")
+    assert client.post("/periods/2026-11/close", headers=w["h"]).status_code == 200
+    acct = user(client, w, "acct@acme.com", "accountant")
+    reverse = lambda day=None: client.post(f"/sales-orders/{so}/shipment/reverse", headers=acct,
+                                           json={**REASON, **({"posting_date": day} if day else {})})
+    assert refused(reverse("2026-11-25"), 409, "This date is in a closed period") == {"closed_through": "2026-11-30"}
+    assert refused(reverse("2026-12-14"), 422, "Posting date cannot be in the future") == {"today": "2026-12-13"}
+    assert reverse().status_code == 200                     # reversed in December, the November posting untouched
+    stock, _ = rows("SO_SHIP", so)
+    assert [(str(r.entry_date), r.reverses_id is None) for r in stock] == [("2026-11-20", True), ("2026-12-13", False)]
+    nov = balances(client, w["h"], as_of="2026-11-30")
+    assert nov["5000"] == cogs > 0 and state(client, w)["books"]["5000"] == 0
+    # a reversal is never dated before the posting it reverses
+    books_at("2026-12-14T06:30:00+00:00")
+    later = shipped(client, w)
+    refused(client.post(f"/sales-orders/{later}/shipment/reverse", headers=acct,
+                        json={**REASON, "posting_date": "2026-12-13"}), 409, "This document already has a later posting")
+
+
+def test_a_reversal_needs_a_reason(client, shop):
+    w = shop
+    so = shipped(client, w)
+    for body in (None, {}, {"reason": ""}, {"reason": "x" * 501}):
+        assert client.post(f"/sales-orders/{so}/shipment/reverse", headers=w["acct"], json=body).status_code == 422
+
+
+def test_a_reversal_is_idempotent(client, shop):
+    w = shop
+    so = shipped(client, w)
+    h = {**w["acct"], "Idempotency-Key": "reverse-1"}
+    first = client.post(f"/sales-orders/{so}/shipment/reverse", headers=h, json=REASON)
+    counts = posting_counts()
+    again = client.post(f"/sales-orders/{so}/shipment/reverse", headers=h, json=REASON)
+    assert (first.status_code, again.status_code, again.json()) == (200, 200, first.json())
+    assert posting_counts() == counts
+    refused(client.post(f"/sales-orders/{so}/shipment/reverse", headers=h, json={"reason": "another reason"}), 422,
+            "Idempotency-Key was already used for a different request")
+
+
+def test_another_companys_documents_cannot_be_reversed(client, shop):
+    w = shop
+    so = shipped(client, w)
+    other = signup(client, "Other Co", "boss@other.com")
+    assert client.post(f"/sales-orders/{so}/shipment/reverse", headers=other, json=REASON).status_code == 404
+    assert rows("SO_SHIP", so)[0][-1].reverses_id is None

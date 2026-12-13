@@ -1,12 +1,14 @@
 """Warehouses and stock: ledger with moving weighted-average cost. All stock changes go through here; only this
-module writes stock_balances and stock_ledger."""
+module writes stock_balances and stock_ledger. A posting's movements are undone by reverse() (roadmap 0.2.6): new rows,
+each the exact opposite of one movement, never a change to it."""
+from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import event, func, select
+from sqlalchemy import event, exists, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.core.audit import create_audited
 from app.core.context import Ctx
@@ -145,6 +147,65 @@ def issue(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
                        qty_delta=-qty, value_delta=-cost, ref_type=ref_type, ref_id=ref_id,
                        user_id=ctx.user_id, entry_date=entry_date))
     return cost
+
+
+def _reversed():
+    """Condition: the StockLedger row in the query has been reversed."""
+    rev = aliased(StockLedger)
+    return exists().where(rev.reverses_id == StockLedger.id)
+
+
+def open_movements(db: Session, tenant_id: int, ref_types: Iterable[str], ref_id: int) -> list[StockLedger]:
+    """A document's movements of these kinds that are neither reversals nor reversed, oldest first: what its postings
+    moved that no reversal has undone."""
+    return list(db.scalars(select(StockLedger).where(
+        StockLedger.tenant_id == tenant_id, StockLedger.ref_type.in_(list(ref_types)), StockLedger.ref_id == ref_id,
+        StockLedger.reverses_id.is_(None), ~_reversed()).order_by(StockLedger.id)))
+
+
+def _used_since(db: Session, row: StockLedger) -> bool:
+    """Whether some of row's item has left row's warehouse since row, shipped, consumed or otherwise issued at average
+    cost, by a movement that has not been reversed. Movement ids grow in the order an item moves at a warehouse: each
+    movement holds the stock row's lock when it is written."""
+    return bool(db.scalar(select(exists().where(
+        StockLedger.tenant_id == row.tenant_id, StockLedger.item_id == row.item_id,
+        StockLedger.warehouse_id == row.warehouse_id, StockLedger.id > row.id, StockLedger.qty_delta < 0,
+        StockLedger.reverses_id.is_(None), ~_reversed()))))
+
+
+def reverse(db: Session, ctx: Ctx, movement_ids: list[int], *, entry_date: date) -> Decimal:
+    """Posts the exact opposite of these movements of the company (each one a posting's, not a reversal), dated
+    entry_date, each linked to the movement it reverses; returns the value the reversal moved (positive when stock comes
+    back). Locks every stock row it touches itself, in one sorted pass, so call it after the document and the finance
+    settings are locked and before any other stock movement. 409 "Already reversed" if one has been.
+
+    Stock that comes back (a shipment or a consumption reversed) returns at the value it left with. Stock taken back out
+    (a receipt or a production output reversed) goes at the value it came in with, and only if none of that item has
+    left that warehouse since, except by movements since reversed: then stock, its value and the item's average cost end
+    exactly as if the movement had never been posted. Otherwise 409, as the stock may have been used (a return to the
+    vendor, roadmap phase 1, corrects that)."""
+    rows = db.scalars(select(StockLedger).where(StockLedger.tenant_id == ctx.tenant_id, StockLedger.id.in_(movement_ids))
+                      .order_by(StockLedger.id).execution_options(populate_existing=True)).all()
+    if not rows or len(rows) != len(set(movement_ids)) or any(r.reverses_id is not None for r in rows):
+        raise RuntimeError("reverse() takes ids of the company's own stock movements, none of them a reversal")
+    if db.scalar(select(exists().where(StockLedger.reverses_id.in_(movement_ids)))):
+        raise DomainError(409, "Already reversed")
+    lock_balances(db, ctx.tenant_id, issues=[(r.item_id, r.warehouse_id) for r in rows if r.qty_delta > 0],
+                  receipts=[(r.item_id, r.warehouse_id) for r in rows if r.qty_delta < 0])
+    moved = Decimal("0")
+    for r in sorted(rows, key=lambda r: (r.item_id, r.warehouse_id, r.id)):  # rows locked above; ledger in item order
+        bal = _balance(db, ctx.tenant_id, r.item_id, r.warehouse_id)
+        _in_date_order(db, ctx.tenant_id, r.item_id, r.warehouse_id, entry_date)
+        qty, value = bal.qty - r.qty_delta, bal.value - r.value_delta
+        if r.qty_delta > 0 and (_used_since(db, r) or qty < 0 or value < 0 or (qty == 0 and value != 0)):
+            raise DomainError(409, "Stock from this posting may already have been used",
+                              {"item_id": r.item_id, "warehouse_id": r.warehouse_id})
+        bal.qty, bal.value = qty, value
+        db.add(StockLedger(tenant_id=ctx.tenant_id, item_id=r.item_id, warehouse_id=r.warehouse_id,
+                           qty_delta=-r.qty_delta, value_delta=-r.value_delta, ref_type=r.ref_type, ref_id=r.ref_id,
+                           user_id=ctx.user_id, entry_date=entry_date, reverses_id=r.id))
+        moved -= r.value_delta
+    return moved
 
 
 def on_hand(db: Session, tenant_id: int, item_id: int, wh_id: int | None = None) -> Decimal:
