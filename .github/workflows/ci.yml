@@ -74,12 +74,13 @@ jobs:
       EMAIL_BACKEND: disabled   # required in production; no mail server in CI
     steps:
       - uses: actions/checkout@v7
-      - name: A throwaway MFA_ENCRYPTION_KEY for this run (generated here, never a repository secret)
+      - name: A throwaway MFA_ENCRYPTION_KEY and REDIS_PASSWORD for this run (generated here, never repository secrets)
         run: |
-          key=$(openssl rand -hex 32)
-          echo "::add-mask::$key"
+          key=$(openssl rand -hex 32) redis_password=$(openssl rand -hex 32)
+          echo "::add-mask::$key"; echo "::add-mask::$redis_password"
           echo "MFA_ENCRYPTION_KEY=$key" >> "$GITHUB_ENV"
-      - name: Build and start the real stack (db -> migrate -> roles -> api)
+          echo "REDIS_PASSWORD=$redis_password" >> "$GITHUB_ENV"
+      - name: Build and start the real stack (db -> migrate -> roles, redis -> api)
         run: docker compose up -d --build
       - name: Wait for healthy API
         run: timeout 120 sh -c 'until curl -fsS localhost:8000/health; do sleep 3; done'
@@ -103,6 +104,26 @@ jobs:
           # the smoke admin starts with two-factor on, under that secret; its backup codes are not needed here
           docker compose exec -T -e BOOTSTRAP_TOTP_SECRET="$SMOKE_TOTP_SECRET" api python -m app.bootstrap "Smoke Co" smoke@example.com 'smoke-password-123' > /dev/null
           docker compose exec -T -e SMOKE_EMAIL=smoke@example.com -e SMOKE_PASSWORD='smoke-password-123' -e SMOKE_TOTP_SECRET="$SMOKE_TOTP_SECRET" api python scripts/smoke_e2e.py
+      - name: Rate limits are kept in Redis, and with Redis down sign-in answers 503, never unlimited
+        run: |
+          login() { curl -s -o /tmp/answer -w '%{http_code}' -d "username=$1&password=$2" localhost:8000/auth/login; }
+          docker compose logs --no-color api > /tmp/api.log
+          grep -q "Rate limits are kept in Redis (maxmemory 134217728 bytes, policy allkeys-lru)" /tmp/api.log
+          for i in 1 2 3 4 5; do test "$(login nobody@example.com wrong-password-$i)" = "401"; done
+          test "$(login nobody@example.com wrong-password-6)" = "429"   # the lockout: 5 per address and IP
+          docker compose restart api                                    # the counts are in Redis, not in the API
+          timeout 120 sh -c 'until curl -fsS localhost:8000/health; do sleep 2; done'
+          test "$(login nobody@example.com wrong-password-7)" = "429"
+          docker compose stop redis
+          test "$(login ci@example.com long-password-123)" = "503"
+          grep -q "Temporarily unavailable; try again shortly" /tmp/answer
+          curl -fsS localhost:8000/health                               # the API itself stays up
+          docker compose start redis
+          for i in $(seq 60); do docker compose exec -T redis valkey-cli ping | grep -q PONG && break; sleep 2; done
+          test "$(login ci@example.com long-password-123)" = "200"      # back: the password step (two-factor next)
+          docker compose logs --no-color api > /tmp/api.log
+          grep -q "Rate limiter unavailable (Redis: " /tmp/api.log
+          if grep -qF "$REDIS_PASSWORD" /tmp/api.log; then echo "::error::REDIS_PASSWORD is in the API log"; exit 1; fi
       - if: failure()
         run: docker compose logs --no-color | tail -100
   ui:

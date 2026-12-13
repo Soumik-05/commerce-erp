@@ -30,6 +30,16 @@ services:
     volumes: ["./db/roles.sql:/roles.sql:ro"]
     depends_on: {migrate: {condition: service_completed_successfully}}
     restart: "no"
+  redis:     # rate limits shared by every API worker and instance (README "Rate limits"); Valkey: BSD-3, same protocol
+    image: valkey/valkey:9.2-alpine
+    environment:
+      # Counters only, nothing to keep: no persistence. Past 128 MB the least recently used counters go (the API logs
+      # a warning at 80%). Not published on the host: only the API reaches it, with the password.
+      VALKEY_EXTRA_FLAGS: >-
+        --requirepass ${REDIS_PASSWORD:?set REDIS_PASSWORD (openssl rand -hex 32)}
+        --save "" --appendonly no --maxmemory 128mb --maxmemory-policy allkeys-lru
+      VALKEYCLI_AUTH: ${REDIS_PASSWORD}   # for the healthcheck's valkey-cli
+    healthcheck: {test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"], interval: 5s, retries: 10}
   api:
     build: .
     environment:
@@ -53,8 +63,13 @@ services:
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}                                # e.g. ERP <no-reply@example.com>
+      # Rate limits (README "Rate limits"): in the redis service, one limit for every worker; while it is down,
+      # sign-in, signup and password reset answer 503 (never unlimited) and the rest of the API goes on.
+      RATE_LIMIT_BACKEND: redis
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD (openssl rand -hex 32)}@redis:6379/0
     depends_on:
       db: {condition: service_healthy}
       roles: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
     ports: ["8000:8000"]
 volumes: {pgdata: {}}

@@ -87,6 +87,7 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
     export SECRET_KEY=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 16) APP_DB_PASSWORD=$(openssl rand -hex 16)
     export MFA_ENCRYPTION_KEY=$(openssl rand -hex 32)            # back it up: see "Two-factor authentication"
     export EMAIL_BACKEND=disabled                                # or smtp with its settings: see "Email"
+    export REDIS_PASSWORD=$(openssl rand -hex 32)                # the rate limits' Valkey: see "Rate limits"
     docker compose up --build    # migrate: alembic as the owner; roles: db/roles.sql as the owner; then the API as erp_app
     docker compose exec api python -m app.bootstrap "Company" admin@example.com 'long-password'   # first admin
     # (they set up two-factor at their first sign-in; see "Two-factor authentication")
@@ -123,7 +124,11 @@ by `RATE_LIMIT_BACKEND`, checked when the API starts (it refuses to start with s
   It logs a warning, without any key, when Redis memory use passes 80% of `maxmemory` (checked at most once a
   minute), so a flood of keys shows before Redis has to evict counters.
 
-In production `RATE_LIMIT_BACKEND` must be set. Its tests run against a real server when `TEST_REDIS_URL` is set
+In production `RATE_LIMIT_BACKEND` must be set. Compose runs `redis`: Valkey 9.2 (`valkey/valkey:9.2-alpine`, the
+BSD-licensed fork of Redis, same protocol and client), with `REDIS_PASSWORD` (required), no published port, no
+persistence (counters only: a restart forgets them), and `maxmemory 128mb` with `allkeys-lru`, so past it the least
+recently used counters go, as the in-process limiter drops its oldest keys past its cap; the API's warning at 80%
+comes first. The API waits for it to be healthy. Its tests run against a real server when `TEST_REDIS_URL` is set
 (CI runs a Valkey service); locally, a throwaway one:
 
     docker run -d --rm --name erp-test-valkey -p 127.0.0.1:6390:6379 \
@@ -273,13 +278,18 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
     Active sessions are never touched, nor the used refresh tokens of active sessions (a replay of one must still
     end the session). Prints how many sessions and refresh tokens it deleted.
 - **Two-factor**, as the DB owner: `rotate-mfa-key` and `reset-mfa <email>` (see "Two-factor authentication").
+- **Rate limits** (see "Rate limits"): while the `redis` service is down, sign-in, signup and password reset answer
+  503 (the API logs "Rate limiter unavailable", at most once a minute); `docker compose start redis` brings them
+  back, with the counters empty. "Redis memory use is N% of maxmemory" in the API log means a flood of new
+  counters (many addresses or IPs): look for its source at the reverse proxy; past 100% the oldest counters go.
 - **Point-in-time recovery:** `db/postgresql.archiving.conf` (WAL archiving) and `scripts/pitr_drill.sh`, which archives WAL, takes a
   base backup, deletes data, restores to just before the delete and verifies. Passed on local PostgreSQL 16; CI runs it in a `postgres:16` container.
   Use UTC for `recovery_target_time` (a `TZH` timestamp silently drops the minutes of offsets such as +05:30).
 - Every response carries `X-Request-ID` (a valid one from the proxy is kept); one access-log line per request; 500s return that id.
-- CI also builds and runs the real compose stack (db -> migrate -> roles -> api as `erp_app`), checks that a new admin
-  must set up two-factor before getting a session, and runs the HTTP smoke test (with a code) from inside the API
-  container.
+- CI also builds and runs the real compose stack (db -> migrate -> roles, redis -> api as `erp_app`), checks that a
+  new admin must set up two-factor before getting a session, runs the HTTP smoke test (with a code) from inside the
+  API container, and checks the rate limits: the lockout holds across an API restart (the counts are in Redis), and
+  with Redis stopped sign-in answers 503 while `/health` stays up.
 
 ## Known gaps (still not a finished product)
 - No vendor *bill* matching (supplier invoice vs PO vs receipt); supplier payments exist (`POST /purchase-orders/{id}/payments`, `Dr AP / Cr Cash`, only up to the value received).
@@ -288,7 +298,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   smoke test passed) and CI runs them on every push; base images are not pinned by digest and there is no reverse
   proxy yet (roadmap 0.2.9). Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
 - No point-in-time recovery / WAL archiving, connection pooler, or replica. Backups are logical dumps.
-- Rate limiting is in-process (one worker); use Redis for several. No SSO.
+- No SSO.
 - No reversal/return documents, period close, partial shipments, reservations, multi-currency;
   GST is a flat rate (no CGST/SGST/IGST split, no e-invoicing).
 - No frontend and no AI layer yet. No monitoring beyond health check and logs. No load testing.

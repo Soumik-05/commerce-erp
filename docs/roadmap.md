@@ -165,10 +165,14 @@ cannot grow without bound.
   `memory` is refused. Redis keys are HMACs of the counter names (no email or IP in Redis), under
   `RATE_LIMIT_PREFIX`. Compose runs Valkey (BSD-3; same protocol and client) with a password, no persistence and
   `maxmemory 128mb` with `allkeys-lru`; the API logs a warning when Redis memory passes 80% of maxmemory.
-- Status: in progress. Done: limits checked and counted in one atomic step (commit "Check and count rate limits in
-  one atomic step", fixes R22); the Redis limiter, `RATE_LIMIT_BACKEND`, 503 when Redis is down, the memory warning,
-  and the CI test job's Valkey (commit "Redis rate limiter, selected by RATE_LIMIT_BACKEND; 503 when it is down").
-  Next: compose and the CI docker job.
+- Status: done 2026-12-13 (commits "Check and count rate limits in one atomic step", which fixes R22, "Redis rate
+  limiter, selected by RATE_LIMIT_BACKEND; 503 when it is down", "Compose and CI run the API with Redis rate
+  limits"; R5 (c) done). The existing lockout, signup, reset and two-factor limit tests pass on both versions; two
+  instances sharing one Redis keep one limit (in process and as two uvicorn servers, also in a burst); with Redis
+  down the limited endpoints answer 503 and the rest of the API works; the CI docker job checks the same on the
+  real compose stack. Tests: `tests/core/test_ratelimit.py`, `tests/core/test_ratelimit_servers.py`,
+  `tests/identity/test_limiter_down.py`, the limit tests in `tests/identity/` (on both versions),
+  `frontend/src/test/logic.test.ts`; `redteam_probe.py` attack 23.
 
 **0.2.5 Period close.** Journal entries get a business `entry_date` (posting date) separate from `created_at`.
 Accounting periods (month) can be closed and reopened by an admin (audited). No posting may be dated in a closed
