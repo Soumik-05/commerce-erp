@@ -69,19 +69,20 @@ The GitHub Actions run on cc14a08 failed in two jobs (test and docker; pitr and 
 
 ### 0.2 Close the README "known gaps"
 Each item is a separate step, in this order. Decided 2026-12-13: email and password reset (0.2.1), MFA and the smoke
-test's TOTP secret (0.2.3), accounts payable at the supplier bill (0.2.7), and the frontend screens and their order
-(0.2.8).
+test's TOTP secret (0.2.3), accounts payable at the supplier bill with its tolerances and accounts (0.2.7), and the
+frontend screens and their order (0.2.8).
 
 **0.2.1 Email and password reset.** Email goes through an `EmailSender` interface in `app/core`. Development and
 tests: an outbox, emails saved to a table (owned by core, like `audit_log`) that admins can read in development
-only; no network. Production: SMTP, configured from settings (`.env`, never committed). Password reset:
-`POST /auth/password-reset/request` and `/confirm`; the email carries a reset link whose token is random, single
-use, expires in 30 minutes and is stored only as a hash; requests are rate limited per email and per IP, and the
-answer is the same whether or not the email exists (no account enumeration).
+only; no network. Production: SMTP, configured from settings (`.env`, never committed). `.dockerignore` gets
+`**/.env`, so no `.env` file reaches an image (the Dockerfile copies `app/` and `scripts/` whole), as `.gitignore`
+keeps it out of git. Password reset: `POST /auth/password-reset/request` and `/confirm`; the email carries a reset
+link whose token is random, single use, expires in 30 minutes and is stored only as a hash; requests are rate
+limited per email and per IP, and the answer is the same whether or not the email exists (no account enumeration).
 - Acceptance: an unknown email gets the same response and similar timing as a known one; a token works once;
   an expired token fails; the old password stops working; the database holds only token hashes; a deactivated
   user cannot reset; tests read the link from the outbox and make no network call; only admins can read the
-  outbox, and not in production.
+  outbox, and not in production; `.dockerignore` excludes `.env` in every folder.
 
 **0.2.2 Refresh tokens.** Short access token (15 min) and a rotating refresh token (stored hashed, one family per
 login). Reusing an old refresh token revokes the family; logout and deactivation revoke all of a user's tokens.
@@ -140,28 +141,45 @@ rows are never changed.
 
 **0.2.7 Supplier bill with three-way match.** A supplier bill document with lines against PO lines. Accounts
 payable moves from the receipt to the bill:
-- Postings: a receipt posts Dr Inventory / Cr GRNI (a new liability account, "Goods Received Not Invoiced"). A
-  matched bill posts Dr GRNI / Cr AP, and a price difference within tolerance goes to a new expense account,
-  "Purchase Price Variance". A quantity or price beyond tolerance blocks the bill until it is approved (by
-  `purchase.approve`, as for POs). Supplier payments are limited to the billed, unpaid amount.
+- Accounts: 2200 Goods Received Not Invoiced (GRNI, liability) and 5100 Purchase Price Variance (expense), the next
+  free codes after 2100 GST Payable (1.4 plans 2101-2103 under it) and 5000 Cost of Goods Sold.
+- Postings: a receipt posts Dr Inventory / Cr GRNI. A matched bill posts Dr GRNI at the received value and Cr AP
+  at the billed value, the difference to Purchase Price Variance. Supplier payments are limited to the billed,
+  unpaid amount.
+- Tolerances, checked per bill line against its PO line:
+  - Price: the unit price may differ from the PO price, up or down, by at most 2%, and the line's difference
+    (price difference times billed quantity) by at most 500.00. Both limits are per-company settings with these
+    defaults. Beyond either, the whole bill is held until approved (by `purchase.approve`, as for POs); once
+    approved it posts the same way, the whole difference to Purchase Price Variance.
+  - Quantity: tolerance 0, a fixed rule rather than a setting: a bill line can never exceed the received, unbilled
+    quantity of its PO line. A bill that would is refused (409), not held for approval.
+  - The two price limits are columns on the company (`tenants`, read through `identity.tenant_settings`), like
+    `po_approval_threshold` and `gst_rate`. Decision needed before coding: no endpoint changes company settings
+    today (those two included); does 0.2.7 add one (admin only, audited)?
 - Cut-over: posted journals are never edited, so the change applies to receipts after the migration. Receipts
   posted before it keep their Dr Inventory / Cr AP entries and stay payable as today (received value minus
   payments), without a bill. The migration records, per PO line, the quantity received before it, so only
-  quantity received after it can be billed, and adds the two new accounts to every existing tenant.
-- GRNI report: goods received and not yet billed, per vendor, PO and line; its total equals the GRNI account.
+  quantity received after it can be billed, and adds 2200 and 5100 to every existing company (new companies get
+  them with the seeded chart).
+- GRNI report (API): goods received and not yet billed, per vendor, PO and line; its total equals the GRNI
+  account. Its screen is in 0.2.8.
+- GST on supplier bills (input tax credit) is not in this step: bills carry no GST, like receipts and supplier
+  payments today, and no step plans it (1.4 covers GST on sales). Decision needed before coding: add it here or
+  in 1.4.
 - Behaviour change: receipts credit GRNI instead of AP, and supplier payments (today
   `POST /purchase-orders/{id}/payments`) are limited to billed, unpaid amounts instead of received value; the
   affected tests change explicitly in the same commit.
-- Acceptance: a bill within tolerance posts at once, and one beyond it (quantity or price) is blocked until
-  approved; a price variance posts to its own account; payments never exceed the billed, unpaid amount;
-  receipts from before the migration keep their postings and stay payable as before; the GRNI report equals the
-  GRNI account; books balance; bill posting is idempotent.
+- Acceptance: a bill line within both price limits posts at once, its difference in 5100; one beyond either holds
+  the bill until approved; a bill line over the received, unbilled quantity is refused; existing companies get the
+  default limits; payments never exceed the billed, unpaid amount; receipts from before the migration keep their
+  postings and stay payable as before; the GRNI report equals the GRNI account; books balance; bill posting is
+  idempotent.
 
 **0.2.8 Missing frontend screens**, in this order, each with the backend endpoints it needs first:
 1. Sales orders, invoices and payments (order list, create, confirm, ship, invoice, receive payment).
-2. Finance reports: trial balance, P&L, journals, stock valuation, and AR and AP lists. Journals need an endpoint
-   that lists journal entries; after 0.2.7 the AP list shows unpaid supplier bills and, from before 0.2.7,
-   unpaid receipts.
+2. Finance reports: trial balance, P&L, journals, stock valuation, AR and AP lists, and the GRNI report (0.2.7).
+   Journals need an endpoint that lists journal entries; after 0.2.7 the AP list shows unpaid supplier bills and,
+   from before 0.2.7, unpaid receipts.
 3. User admin: invite users, set roles (approver included), reset MFA, deactivate users. Needs `GET /users` and
    endpoints to invite (by email, through the `EmailSender` of 0.2.1), change a role and reset MFA (0.2.3);
    deactivation exists (`POST /users/{user_id}/deactivate`).
