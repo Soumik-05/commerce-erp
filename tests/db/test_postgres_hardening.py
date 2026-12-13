@@ -1,6 +1,7 @@
 """Verifies the hardening migration, DB-level guarantees, roles and backup/restore on real PostgreSQL.
 Skipped unless TEST_DATABASE_URL points at PostgreSQL (the user needs CREATE DATABASE rights)."""
 import base64
+import datetime
 import json
 import os
 import re
@@ -23,6 +24,7 @@ URL = os.getenv("TEST_DATABASE_URL") or ""
 pytestmark = pytest.mark.skipif(not URL.startswith("postgresql"), reason="needs PostgreSQL (TEST_DATABASE_URL)")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 INITIAL, HEAD = "9e9e026221c7", "head"
+BEFORE_BUSINESS_DATES = "df6df6e1017d"   # the last revision before entry_date (roadmap 0.2.5)
 # db/roles.sql creates and alters erp_app, one role for the whole server: under pytest -n these tests run on one
 # worker, one after another (two at once can fail with "tuple concurrently updated").
 ERP_APP_ROLE = pytest.mark.xdist_group("erp_app_role")
@@ -83,6 +85,33 @@ def test_migration_backfills_existing_data(scratch):
         assert c.execute(sa.text("SELECT created_at FROM purchase_orders WHERE id=7")).scalar() is not None
 
 
+def test_migration_dates_existing_postings_in_india_time_and_leaves_the_append_only_guards_on(scratch):
+    """entry_date is filled from created_at, as the date in India (every company's time zone at the migration),
+    without an UPDATE: the append-only triggers stay enabled throughout, and would have refused one."""
+    assert alembic(scratch, "upgrade", BEFORE_BUSINESS_DATES).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at) VALUES "
+                          "(1,1,'T',1,'','2026-11-30 18:29:59+00'),(2,2,'T',2,'','2026-11-30 18:30:00+00')"))
+        c.execute(sa.text("INSERT INTO stock_ledger(id,tenant_id,item_id,warehouse_id,qty_delta,value_delta,ref_type,"
+                          "ref_id,user_id,created_at) VALUES (1,1,10,10,1,1,'T',1,1,'2026-11-30 18:29:59+00'),"
+                          "(2,2,20,20,1,1,'T',2,1,'2026-11-30 18:30:00+00')"))
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode == 0, r.stderr
+    with conn(scratch) as c:
+        nov30, dec1 = datetime.date(2026, 11, 30), datetime.date(2026, 12, 1)
+        for table in ("journal_entries", "stock_ledger"):
+            assert dict(c.execute(sa.text(f"SELECT id, entry_date FROM {table}")).all()) == {1: nov30, 2: dec1}
+            assert c.execute(sa.text(f"SELECT is_nullable, is_generated FROM information_schema.columns WHERE "
+                                     f"table_name = '{table}' AND column_name = 'entry_date'")).one() == ("NO", "NEVER")
+        assert c.execute(sa.text("SELECT tenant_id, timezone FROM finance_settings ORDER BY 1")).all() == \
+            [(1, "Asia/Kolkata"), (2, "Asia/Kolkata")]
+        assert {e for _, e in c.execute(sa.text("SELECT tgname, tgenabled FROM pg_trigger WHERE NOT tgisinternal"))} == {"O"}
+        with pytest.raises(sa.exc.DBAPIError, match="append-only"):
+            c.execute(sa.text("UPDATE journal_entries SET entry_date = entry_date + 1"))
+
+
 def test_migration_refuses_data_that_crosses_tenants_and_rolls_back(scratch):
     assert alembic(scratch, "upgrade", INITIAL).returncode == 0
     with conn(scratch) as c:
@@ -113,7 +142,7 @@ def test_database_rejects_cross_tenant_reference(migrated):
 
 def test_append_only_tables_cannot_be_changed_even_by_the_owner(migrated):
     with conn(migrated) as c:
-        c.execute(sa.text("INSERT INTO stock_ledger(tenant_id,item_id,warehouse_id,qty_delta,value_delta,ref_type,ref_id,user_id,created_at) VALUES (1,10,10,1,1,'X',1,1,now())"))
+        c.execute(sa.text("INSERT INTO stock_ledger(tenant_id,item_id,warehouse_id,qty_delta,value_delta,ref_type,ref_id,user_id,created_at,entry_date) VALUES (1,10,10,1,1,'X',1,1,now(),CURRENT_DATE)"))
         c.execute(sa.text("INSERT INTO audit_log(tenant_id,user_id,entity,entity_id,action,detail,created_at) VALUES (1,1,'e',1,'a','{}',now())"))
         c.commit()
     for stmt in ("UPDATE stock_ledger SET qty_delta=99", "DELETE FROM stock_ledger",
@@ -125,12 +154,12 @@ def test_append_only_tables_cannot_be_changed_even_by_the_owner(migrated):
 
 def test_unbalanced_journal_cannot_be_committed(migrated):
     with conn(migrated) as c:
-        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at) VALUES (1,1,'T',1,'',now())"))
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date) VALUES (1,1,'T',1,'',now(),CURRENT_DATE)"))
         c.execute(sa.text("INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES (1,1,10,100,0),(1,1,11,0,60)"))
         with pytest.raises(sa.exc.DBAPIError, match="unbalanced"):
             c.commit()
     with conn(migrated) as c:  # balanced entry commits fine
-        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at) VALUES (2,1,'T',2,'',now())"))
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date) VALUES (2,1,'T',2,'',now(),CURRENT_DATE)"))
         c.execute(sa.text("INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES (1,2,10,100,0),(1,2,11,0,100)"))
         c.commit()
         assert c.execute(sa.text("SELECT count(*) FROM journal_lines")).scalar() == 2
@@ -140,7 +169,7 @@ def test_hot_query_columns_are_indexed(migrated):
     with conn(migrated) as c:
         have = {r[0] for r in c.execute(sa.text("SELECT indexname FROM pg_indexes WHERE schemaname='public'"))}
     for name in ("ix_po_lines_po", "ix_so_lines_so", "ix_journal_lines_entry", "ix_journal_lines_account",
-                 "ix_po_tenant_status", "ix_audit_entity", "ix_ledger_ref"):
+                 "ix_po_tenant_status", "ix_audit_entity", "ix_ledger_ref", "ix_ledger_item", "ix_journal_entries_date"):
         assert name in have
 
 

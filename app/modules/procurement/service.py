@@ -102,6 +102,7 @@ def receive_po(db: Session, ctx: Ctx, po_id: int, warehouse_id: int,
     if po.status not in ("approved", "partially_received"):
         raise DomainError(409, f"Cannot receive against a PO in status {po.status}")
     inventory.ensure_warehouse(db, ctx.tenant_id, warehouse_id)
+    day = finance.today(db, ctx.tenant_id)
     by_id = {ln.id: ln for ln in po.lines}
     unknown = [r["line_id"] for r in receipts if r["line_id"] not in by_id]
     if unknown:
@@ -113,10 +114,10 @@ def receive_po(db: Session, ctx: Ctx, po_id: int, warehouse_id: int,
         if r["qty"] <= 0 or ln.received_qty + r["qty"] > ln.qty:
             raise DomainError(409, "Receipt exceeds ordered quantity", {"line_id": ln.id})
         total += inventory.receive(db, ctx, ln.item_id, warehouse_id, r["qty"], ln.unit_price,
-                                   "PO_RECEIPT", po.id)
+                                   "PO_RECEIPT", po.id, entry_date=day)
         ln.received_qty += r["qty"]
     finance.post_journal(db, ctx.tenant_id, "PO_RECEIPT", po.id, f"Goods received {po.number}",
-                         [("1200", total, 0), ("2000", 0, total)])
+                         [("1200", total, 0), ("2000", 0, total)], entry_date=day)
     po.status = "received" if all(l.received_qty == l.qty for l in po.lines) else "partially_received"
     audit(db, ctx, "purchase_order", po.id, "receive", {"value": str(total)})
     return po
@@ -161,7 +162,7 @@ def pay_vendor(db: Session, ctx: Ctx, po_id: int, amount: Decimal) -> PurchaseOr
     if amount <= 0 or amount > due:
         raise DomainError(409, "Payment must be positive and not exceed the amount due", {"due": str(due)})
     finance.post_journal(db, ctx.tenant_id, "SUPPLIER_PAYMENT", po.id, f"Supplier payment {po.number}",
-                         [("2000", amount, 0), ("1000", 0, amount)])
+                         [("2000", amount, 0), ("1000", 0, amount)], entry_date=finance.today(db, ctx.tenant_id))
     po.paid += amount
     audit(db, ctx, "purchase_order", po.id, "payment", {"amount": str(amount)})
     return po

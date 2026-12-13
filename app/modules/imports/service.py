@@ -271,6 +271,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     db.flush()
     loaded = Decimal("0")
     stock = sorted(plan["stock"], key=lambda s: (items[s[0]].id, whs[s[1]].id))
+    day = finance.today(db, t)   # opening stock is dated the day it is loaded
     inventory.lock_balances(db, t, receipts=[(items[sku].id, whs[wc].id) for sku, wc, *_ in stock])
     # Validation found no other movement for these rows, but a receipt or shipment may have committed since; with
     # the rows locked nothing new can, so look again (R19).
@@ -279,10 +280,12 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     if late:
         raise DomainError(409, "Stock moved while the import ran; opening stock must come first. Nothing was saved", late)
     for sku, wc, q, c, value in stock:
-        loaded += inventory.receive(db, ctx, items[sku].id, whs[wc].id, q, c, "OPENING", items[sku].id, total_value=value)
+        loaded += inventory.receive(db, ctx, items[sku].id, whs[wc].id, q, c, "OPENING", items[sku].id, total_value=value,
+                                    entry_date=day)
     if loaded:
         finance.ensure_account(db, t, "3000", "Opening Balance Equity", "equity")
-        finance.post_journal(db, t, "OPENING", 0, "Opening stock", [("1200", loaded, 0), ("3000", 0, loaded)])
+        finance.post_journal(db, t, "OPENING", 0, "Opening stock", [("1200", loaded, 0), ("3000", 0, loaded)],
+                             entry_date=day)
     audit(db, ctx, "import", 0, "commit", {k: v["create"] for k, v in rep.sheets.items()})
     db.flush()
 

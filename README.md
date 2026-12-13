@@ -10,6 +10,14 @@ weighted-average cost, output finished goods at rolled-up cost.
 Sales order (draft -> confirmed -> shipped -> invoiced -> paid): `Dr COGS / Cr Inventory`,
 `Dr AR / Cr Sales + GST`, `Dr Cash / Cr AR`.
 
+## Business dates
+Every journal entry and stock movement has a business date, `entry_date`: the company's own date when it was posted,
+in its time zone (`finance_settings.timezone`, `Asia/Kolkata` unless changed; no endpoint changes it yet), kept apart
+from the UTC timestamp `created_at`. A posting at 00:30 on 1 December in India is dated 1 December, though it is still
+30 November in UTC. The migration dated existing rows the same way, from their `created_at`, without changing a row
+(the append-only triggers stay on). `GET /reports/trial-balance?as_of=YYYY-MM-DD` and
+`GET /reports/profit-and-loss?as_of=...` count only the entries dated on or before that day; without `as_of`, all.
+
 ## Guarantees (each has a test)
 - Append-only `stock_ledger`; `stock_balances` must reconcile to it (`/reports/stock-ledger/reconcile`).
 - Stock can never go negative (409 + full rollback, plus a DB CHECK constraint).

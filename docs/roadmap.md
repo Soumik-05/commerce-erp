@@ -180,6 +180,20 @@ period.
 - Acceptance: posting into a closed period is a 409 for every document type; reopening allows it again and both
   actions are in the audit log; the trial balance can be run as of a date; the migration back-fills
   `entry_date` from `created_at`.
+- Decided 2026-12-13, before coding:
+  - Business dates are the company's own date, in `finance_settings.timezone` (`Asia/Kolkata` by default).
+  - Postings take an optional `posting_date` (default the company's today, never in the future). Postings stay in date
+    order, per document and per item and warehouse, so every "as of" view is a real point in history.
+  - One "closed through" date per company: closing a month closes every earlier one; reopening one (reason
+    required) reopens every later one. Only an admin closes or reopens, and only a month that has ended can be
+    closed.
+  - Closing runs pre-close checks as of the month's last day and refuses (409, every failure listed) unless all
+    pass: the trial balance balances, GL inventory equals the stock valuation, and the stock ledger reconciles to
+    the stock balances. The results come back with the close and are stored with it in the audit log.
+    `GET /periods/close-check?through=YYYY-MM` runs them without closing.
+- Status: in progress. Done: business dates on journal entries and stock movements, and the trial balance and P&L
+  as of a date (commit "Journal entries and stock movements get a business date"). Next: dated postings, then
+  period close with its pre-close checks.
 
 **0.2.6 Reversal documents.** Reverse a posted document (PO receipt, production completion, shipment, payment)
 by posting opposite stock ledger rows and an opposite journal entry that reference the original. The original

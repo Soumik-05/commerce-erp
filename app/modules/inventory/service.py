@@ -1,5 +1,6 @@
 """Warehouses and stock: ledger with moving weighted-average cost. All stock changes go through here; only this
 module writes stock_balances and stock_ledger."""
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import event, func, select
@@ -99,7 +100,8 @@ def _balance(db: Session, tenant_id: int, item_id: int, wh_id: int) -> StockBala
 
 
 def receive(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
-            unit_cost: Decimal, ref_type: str, ref_id: int, total_value: Decimal | None = None) -> Decimal:
+            unit_cost: Decimal, ref_type: str, ref_id: int, total_value: Decimal | None = None, *,
+            entry_date: date) -> Decimal:
     if qty <= 0:
         raise DomainError(422, "Quantity must be positive")
     bal = _balance(db, ctx.tenant_id, item_id, wh_id)
@@ -110,12 +112,12 @@ def receive(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
     bal.value += value
     db.add(StockLedger(tenant_id=ctx.tenant_id, item_id=item_id, warehouse_id=wh_id,
                        qty_delta=qty, value_delta=value, ref_type=ref_type, ref_id=ref_id,
-                       user_id=ctx.user_id))
+                       user_id=ctx.user_id, entry_date=entry_date))
     return value
 
 
 def issue(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
-          ref_type: str, ref_id: int) -> Decimal:
+          ref_type: str, ref_id: int, *, entry_date: date) -> Decimal:
     """Returns the cost value issued. Raises 409 rather than going negative."""
     if qty <= 0:
         raise DomainError(422, "Quantity must be positive")
@@ -129,7 +131,7 @@ def issue(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
     bal.value -= cost
     db.add(StockLedger(tenant_id=ctx.tenant_id, item_id=item_id, warehouse_id=wh_id,
                        qty_delta=-qty, value_delta=-cost, ref_type=ref_type, ref_id=ref_id,
-                       user_id=ctx.user_id))
+                       user_id=ctx.user_id, entry_date=entry_date))
     return cost
 
 

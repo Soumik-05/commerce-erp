@@ -8,6 +8,7 @@ from app.core.context import Ctx
 from app.core.errors import DomainError
 from app.core.numbering import next_number
 from app.modules.catalog import service as catalog
+from app.modules.finance import service as finance
 from app.modules.inventory import service as inventory
 
 from .models import BOM, BOMLine, ProductionOrder
@@ -118,6 +119,7 @@ def complete(db: Session, ctx: Ctx, order_id: int):
     if o.status != "released":
         raise DomainError(409, f"Cannot complete an order in status {o.status}")
     wh = o.warehouse_id
+    day = finance.today(db, ctx.tenant_id)   # no journal entry (value moves within inventory), but a business date
     inventory.lock_balances(db, ctx.tenant_id, issues=[(r["item_id"], wh) for r in requirements(db, ctx, o)],
                             receipts=[(o.item_id, wh)])  # every stock row, one sorted pass, before any movement
     reqs = requirements(db, ctx, o)  # on hand read again under the locks
@@ -127,9 +129,10 @@ def complete(db: Session, ctx: Ctx, order_id: int):
             {k: str(v) for k, v in r.items()} for r in short])
     cost = Decimal("0")
     for r in reqs:
-        cost += inventory.issue(db, ctx, r["item_id"], o.warehouse_id, r["required"], "MO_CONSUME", o.id)
+        cost += inventory.issue(db, ctx, r["item_id"], o.warehouse_id, r["required"], "MO_CONSUME", o.id,
+                                entry_date=day)
     inventory.receive(db, ctx, o.item_id, o.warehouse_id, o.qty, cost / o.qty, "MO_OUTPUT", o.id,
-                      total_value=cost)  # exact: no value created or lost by rounding
+                      total_value=cost, entry_date=day)  # exact: no value created or lost by rounding
     o.status, o.cost = "completed", cost
     audit(db, ctx, "production_order", o.id, "complete", {"cost": str(cost)})
     return o

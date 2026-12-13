@@ -83,7 +83,7 @@ def create_company(db: Session, company: str, email: str, password: str) -> tupl
     tenant = Tenant(name=company)
     db.add(tenant)
     db.flush()
-    finance.seed_accounts(db, tenant.id)
+    finance.open_books(db, tenant.id)
     user = User(tenant_id=tenant.id, email=email, role="admin", password_hash=hash_password(password))
     db.add(user)
     return tenant, user

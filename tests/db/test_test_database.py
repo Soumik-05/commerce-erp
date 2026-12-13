@@ -1,6 +1,7 @@
 """Risk R1: the suite runs on the real migrated schema. These tests prove that the database the API uses during a
 test has the production triggers active, so code that edits the ledger or books an unbalanced entry fails in the
 suite instead of first in production."""
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -62,9 +63,10 @@ def test_posting_an_unbalanced_journal_entry_fails(client, world):
         # the service refuses it ...
         with pytest.raises(DomainError, match="Unbalanced journal entry"):
             finance.post_journal(db, tenant_id, "TEST", 1, "", [("1200", Decimal("100"), Decimal("0")),
-                                                                ("2000", Decimal("0"), Decimal("60"))])
+                                                                ("2000", Decimal("0"), Decimal("60"))],
+                                 entry_date=date.today())
         # ... and the database refuses it at commit even when code bypasses the service
-        entry = JournalEntry(tenant_id=tenant_id, ref_type="TEST", ref_id=1, memo="")
+        entry = JournalEntry(tenant_id=tenant_id, ref_type="TEST", ref_id=1, memo="", entry_date=date.today())
         entry.lines += [JournalLine(account_id=accounts["1200"].id, debit=Decimal("100"), credit=Decimal("0")),
                         JournalLine(account_id=accounts["2000"].id, debit=Decimal("0"), credit=Decimal("60"))]
         db.add(entry)

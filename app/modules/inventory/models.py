@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, Qty, Value, tenant_unique, tfk, utcnow
@@ -33,7 +33,7 @@ class StockBalance(Base):
 class StockLedger(Base):
     """Append-only. Never updated or deleted; corrections are new reversing rows."""
     __tablename__ = "stock_ledger"
-    __table_args__ = (Index("ix_ledger_item", "tenant_id", "item_id", "warehouse_id"),
+    __table_args__ = (Index("ix_ledger_item", "tenant_id", "item_id", "warehouse_id", "entry_date"),
                       Index("ix_ledger_ref", "tenant_id", "ref_type", "ref_id"),
                       tfk("stock_ledger", "item_id", "items"), tfk("stock_ledger", "warehouse_id", "warehouses"))
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -45,4 +45,5 @@ class StockLedger(Base):
     ref_type: Mapped[str] = mapped_column(String(20))
     ref_id: Mapped[int] = mapped_column(Integer)
     user_id: Mapped[int] = mapped_column(Integer)
+    entry_date: Mapped[date] = mapped_column(Date)   # business date of the posting (finance's, so books and stock agree)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

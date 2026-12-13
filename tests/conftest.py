@@ -7,6 +7,7 @@ Without TEST_DATABASE_URL the suite runs on SQLite (create_all, no triggers) for
 id, template, per-test database and lock, so workers never share a database. A test marked `alone` (timing) runs
 with no other test running; tests in one `xdist_group` run on one worker, one after another (pytest.ini)."""
 import base64
+import io
 import itertools
 import os
 import re
@@ -20,6 +21,7 @@ import time
 import urllib.request
 import uuid
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -403,6 +405,30 @@ def make_widgets(client, w, qty="10"):
     mo = client.post("/production-orders", headers=w["h"], json={"item_id": w["widget"], "warehouse_id": w["wh"], "qty": qty}).json()
     assert client.post(f"/production-orders/{mo['id']}/release", headers=w["h"]).status_code == 200
     return mo, client.post(f"/production-orders/{mo['id']}/complete", headers=w["h"])
+
+
+def book(**sheets) -> bytes:
+    """An .xlsx file for the Excel import: book(Items=[header, row, ...], ...), one sheet per keyword, in order."""
+    from openpyxl import Workbook
+    wb = Workbook(); wb.remove(wb.active)
+    for name, rows in sheets.items():
+        ws = wb.create_sheet(name)
+        for r in rows:
+            ws.append(r)
+    out = io.BytesIO(); wb.save(out)
+    return out.getvalue()
+
+
+@pytest.fixture
+def books_at(monkeypatch):
+    """books_at("2026-11-30T18:30:00+00:00") sets the instant the books take as now (finance.clock). A posting's
+    business date is the company's own date at that instant: in India (the default), 2026-12-01 here."""
+    from app.modules.finance import service as finance
+
+    def move(instant: str):
+        when = datetime.fromisoformat(instant)
+        monkeypatch.setattr(finance, "clock", lambda: when)
+    return move
 
 
 def po(client, w, price="10", qty="2", h=None):

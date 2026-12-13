@@ -3,19 +3,8 @@ import io
 import zipfile
 
 import pytest
-from openpyxl import Workbook
 
-from tests.conftest import login, signup
-
-
-def book(**sheets):
-    wb = Workbook(); wb.remove(wb.active)
-    for name, rows in sheets.items():
-        ws = wb.create_sheet(name)
-        for r in rows:
-            ws.append(r)
-    out = io.BytesIO(); wb.save(out)
-    return out.getvalue()
+from tests.conftest import book, login, signup
 
 
 GOOD = dict(

@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base, Money, tenant_unique, tfk, utcnow
@@ -17,14 +17,26 @@ class Account(Base):
     type: Mapped[str] = mapped_column(String(10))  # asset|liability|income|expense
 
 
+DEFAULT_TIMEZONE = "Asia/Kolkata"
+
+
+class FinanceSettings(Base):
+    """One row per company: the time zone of its business dates (a posting is dated with the company's own date)."""
+    __tablename__ = "finance_settings"
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    timezone: Mapped[str] = mapped_column(String(64), default=DEFAULT_TIMEZONE, server_default=DEFAULT_TIMEZONE)
+
+
 class JournalEntry(Base):
     __tablename__ = "journal_entries"
-    __table_args__ = (tenant_unique("journal_entries"), Index("ix_journal_ref", "tenant_id", "ref_type", "ref_id"))
+    __table_args__ = (tenant_unique("journal_entries"), Index("ix_journal_ref", "tenant_id", "ref_type", "ref_id"),
+                      Index("ix_journal_entries_date", "tenant_id", "entry_date"))
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
     ref_type: Mapped[str] = mapped_column(String(20))
     ref_id: Mapped[int] = mapped_column(Integer)
     memo: Mapped[str] = mapped_column(String(200), default="")
+    entry_date: Mapped[date] = mapped_column(Date)   # business (posting) date, in the company's time zone
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     lines: Mapped[list["JournalLine"]] = relationship(cascade="all, delete-orphan")
 
