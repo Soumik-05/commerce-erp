@@ -382,3 +382,45 @@ def create_bill(db: Session, ctx: Ctx, po_id: int, vendor_ref: str, bill_date: d
         **({"posting_date": day.isoformat(), "variance": str(bill.variance)} if day else
            {"held_for": {str(bl.po_line_id): bl.held_for.split(",") for bl in bill_lines if bl.held_for}})})
     return bill
+
+
+def _locked_bill(db: Session, ctx: Ctx, po: PurchaseOrder, bill_id: int) -> SupplierBill:
+    """The PO's bill, locked FOR UPDATE (fresh), after its PO; 404 for another PO's or an unknown bill."""
+    bill = db.scalar(select(SupplierBill).where(SupplierBill.tenant_id == ctx.tenant_id, SupplierBill.id == bill_id,
+                                                SupplierBill.po_id == po.id)
+                     .with_for_update().execution_options(populate_existing=True))
+    if bill is None:
+        raise DomainError(404, "Bill not found")
+    return bill
+
+
+def approve_bill(db: Session, ctx: Ctx, po_id: int, bill_id: int, posting_date: date | None = None) -> SupplierBill:
+    """A held bill, approved (purchase.approve; never one's own unless admin), posts as a matched bill would, the
+    whole price difference to Purchase Price Variance, dated like any posting."""
+    po = get_po(db, ctx, po_id)
+    bill = _locked_bill(db, ctx, po, bill_id)
+    if bill.status != "held":
+        raise DomainError(409, f"Only a held bill can be approved (this one is {bill.status})")
+    if bill.created_by == ctx.user_id and not identity.allowed(ctx.role, "*"):
+        raise DomainError(403, "You cannot approve your own bill")   # segregation of duties
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
+    bill.approved_by = ctx.user_id
+    _post_bill(db, ctx, po, bill, day)
+    audit(db, ctx, "purchase_order", po.id, "approve_bill", {"bill_id": bill.id, "number": bill.number,
+          "value": str(bill.value), "variance": str(bill.variance), "posting_date": day.isoformat()})
+    return bill
+
+
+def reject_bill(db: Session, ctx: Ctx, po_id: int, bill_id: int, reason: str) -> SupplierBill:
+    """A held bill declined (purchase.approve): it posts nothing, its quantities can be billed again and the supplier's
+    invoice number is free for a corrected bill. The reason is kept in the audit log."""
+    po = get_po(db, ctx, po_id)
+    bill = _locked_bill(db, ctx, po, bill_id)
+    if bill.status != "held":
+        raise DomainError(409, f"Only a held bill can be rejected (this one is {bill.status})")
+    by_id = {ln.id: ln for ln in po.lines}
+    for ln in bill.lines:
+        by_id[ln.po_line_id].billed_qty -= ln.qty
+    bill.status = "rejected"
+    audit(db, ctx, "purchase_order", po.id, "reject_bill", {"bill_id": bill.id, "number": bill.number, "reason": reason})
+    return bill

@@ -6,7 +6,7 @@ from app.core.db import get_db
 from app.core.deps import AuthFirstRoute, require
 from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
-from app.core.schemas import PaymentIn, ReverseIn
+from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
 from . import service as procurement
 from .schemas import BillIn, POIn, ReasonIn, ReceiveIn, bill_dict, po_dict, receipt_dict
@@ -62,6 +62,22 @@ def create_bill(po_id: int, b: BillIn, ctx: Ctx = Depends(require("finance.write
 def po_bills(po_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
     """The PO's supplier bills, oldest first, with their lines."""
     return out([bill_dict(x) for x in procurement.bills(db, ctx.tenant_id, po_id)])
+
+
+@router.post("/purchase-orders/{po_id}/bills/{bill_id}/approve")
+def approve_bill(po_id: int, bill_id: int, b: PostingIn | None = None, ctx: Ctx = Depends(require("purchase.approve")),
+                 db: Session = Depends(get_db), key: str | None = Idem):
+    """A held bill posts (never one's own unless admin); optional body {posting_date}."""
+    return _run(db, ctx, key, f"po.bill.approve.{po_id}.{bill_id}",
+                lambda: procurement.approve_bill(db, ctx, po_id, bill_id, b and b.posting_date), bill_dict, posting_body(b))
+
+
+@router.post("/purchase-orders/{po_id}/bills/{bill_id}/reject")
+def reject_bill(po_id: int, bill_id: int, b: ReasonIn, ctx: Ctx = Depends(require("purchase.approve")),
+                db: Session = Depends(get_db), key: str | None = Idem):
+    """A held bill declined, with a reason: nothing posts and its quantities can be billed again."""
+    return _run(db, ctx, key, f"po.bill.reject.{po_id}.{bill_id}",
+                lambda: procurement.reject_bill(db, ctx, po_id, bill_id, b.reason), bill_dict, b.model_dump_json())
 
 
 @router.get("/purchase-orders/{po_id}/payments")

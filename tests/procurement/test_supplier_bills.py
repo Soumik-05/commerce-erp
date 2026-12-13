@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.conftest import posting_counts, signup, user
+from tests.conftest import ON_PG, login, posting_counts, signup, user
 
 TODAY = "2026-12-13"          # the company's today in these tests (noon in India)
 NOT_BILLABLE = "Bill exceeds received, unbilled quantity"
@@ -278,6 +278,117 @@ def test_a_receipt_whose_quantity_is_billed_is_not_reversed(client, w):
     assert posting_counts() == counts
     b = balances(client, w["h"])
     assert (b["1200"], b["2200"], b["2000"]) == (600, -100, -500)
+
+
+# ---- held bills: approved (then posted) or rejected, by purchase.approve
+def held(client, w, po=None, ref="INV-H", h=None):
+    """A bill held for approval: all 100 steel at 10.50, 5% over the PO price. (po, bill)."""
+    po = po or received(client, w)
+    r = bill(client, w, po, ref=ref, h=h, steel=("100", "10.50"))
+    assert r.status_code == 201 and r.json()["status"] == "held", r.text
+    return po, r.json()
+
+
+def decide(client, h, po, b, action, **body):
+    return client.post(f"/purchase-orders/{po['id']}/bills/{b['id']}/{action}", headers=h, json=body or None)
+
+
+def audited(client, h, action):
+    return [a for a in client.get("/reports/audit", headers=h, params={"limit": 500}).json() if a["action"] == action]
+
+
+def test_an_approved_bill_posts_its_whole_difference_to_price_variance(client, w):
+    acct = user(client, w, "acct@acme.com", "accountant")
+    approver = user(client, w, "boss@acme.com", "approver")
+    po, b = held(client, w, h=acct)
+    r = decide(client, approver, po, b, "approve")
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert (got["status"], got["value"], got["variance"], got["posting_date"], got["approved_by"], got["created_by"]) == \
+        ("posted", "1050.00", "50.00", TODAY, me(client, approver), me(client, acct))
+    assert [(l["grni_value"], l["held_for"]) for l in got["lines"]] == [("1000.00", ["price_pct"])]   # why it was held
+    b2 = balances(client, w["h"])
+    assert (b2["2200"], b2["2000"], b2["5100"]) == (-400, -1050, 50)                  # the bolts are not billed yet
+    assert pay(client, w, po, "1050").status_code == 200
+    [a] = audited(client, w["h"], "approve_bill")
+    assert a["detail"] == {"bill_id": b["id"], "number": b["number"], "value": "1050.00", "variance": "50.00",
+                           "posting_date": TODAY}
+    refused(decide(client, approver, po, b, "approve"), 409, "Only a held bill can be approved (this one is posted)")
+    refused(decide(client, approver, po, b, "reject", reason="too late"), 409,
+            "Only a held bill can be rejected (this one is posted)")
+
+
+def test_a_rejected_bill_posts_nothing_and_frees_its_quantity_and_number(client, w):
+    approver = user(client, w, "boss@acme.com", "approver")
+    po, b = held(client, w)
+    counts = posting_counts()
+    for body in ({}, {"reason": "no"}, {"reason": "x" * 501}):
+        assert decide(client, approver, po, b, "reject", **body).status_code == 422
+    r = decide(client, approver, po, b, "reject", reason="price not agreed")
+    assert (r.status_code, r.json()["status"], r.json()["approved_by"]) == (200, "rejected", None)
+    assert posting_counts() == counts
+    now = fresh(client, w, po)
+    assert (now["billed"], now["lines"][0]["billed_qty"]) == ("0.00", "0.0000")
+    [a] = audited(client, w["h"], "reject_bill")
+    assert a["detail"] == {"bill_id": b["id"], "number": b["number"], "reason": "price not agreed"}
+    refused(decide(client, approver, po, b, "approve"), 409, "Only a held bill can be approved (this one is rejected)")
+    again = bill(client, w, po, ref="inv h", steel=("100", "10"))      # corrected: same number, the PO's price
+    assert (again.status_code, again.json()["status"]) == (201, "posted")
+
+
+def test_only_approvers_decide_and_never_on_their_own_bill_unless_admin(client, w):
+    acct = user(client, w, "acct@acme.com", "accountant")
+    po, b = held(client, w, h=acct)
+    for role in ("purchaser", "warehouse", "sales"):
+        h = user(client, w, f"{role}@acme.com", role)
+        assert decide(client, h, po, b, "approve").status_code == 403, role
+        assert decide(client, h, po, b, "reject", reason="not mine").status_code == 403, role
+    assert decide(client, acct, po, b, "approve").status_code == 403         # accountants enter bills, not approve
+    from app.core.db import engine
+    with engine.begin() as c:                                               # the bill's author becomes an approver
+        c.execute(sa.text("UPDATE users SET role = 'approver' WHERE email = 'acct@acme.com'"))
+    acct = login(client, "acct@acme.com")
+    refused(decide(client, acct, po, b, "approve"), 403, "You cannot approve your own bill")
+    assert fresh(client, w, po)["billed"] == "0.00"
+    approver = user(client, w, "boss@acme.com", "approver")
+    assert decide(client, approver, po, b, "approve").status_code == 200
+    mine, own = held(client, w, ref="INV-ADMIN")                             # an admin approves their own
+    assert decide(client, w["h"], mine, own, "approve").status_code == 200
+
+
+def test_a_bill_is_decided_only_from_its_own_po(client, w):
+    approver = user(client, w, "boss@acme.com", "approver")
+    po, b = held(client, w)
+    other = received(client, w)
+    for wrong_po, wrong_bill in ((other, b), (po, {"id": 10 ** 9})):
+        refused(decide(client, approver, wrong_po, wrong_bill, "approve"), 404, "Bill not found")
+        refused(decide(client, approver, wrong_po, wrong_bill, "reject", reason="wrong po"), 404, "Bill not found")
+    outsider = signup(client, "Other Co", "boss@other.com")
+    assert decide(client, outsider, po, b, "approve").status_code == 404
+    assert fresh(client, w, po)["billed"] == "0.00"
+
+
+def test_approving_a_bill_is_idempotent(client, w):
+    approver = user(client, w, "boss@acme.com", "approver")
+    po, b = held(client, w)
+    h, path = {**approver, "Idempotency-Key": "approve-1"}, f"/purchase-orders/{po['id']}/bills/{b['id']}/approve"
+    first, again = client.post(path, headers=h), client.post(path, headers=h)
+    assert first.status_code == again.status_code == 200 and first.json() == again.json()
+    assert fresh(client, w, po)["billed"] == "1050.00"
+    refused(client.post(path, headers=h, json={"posting_date": TODAY}), 422,
+            "Idempotency-Key was already used for a different request")
+
+
+@pytest.mark.skipif(not ON_PG, reason="needs PostgreSQL: row locks")
+def test_a_bill_approved_by_many_at_once_posts_once(client, w):
+    from concurrent.futures import ThreadPoolExecutor
+    approver = user(client, w, "boss@acme.com", "approver")
+    po, b = held(client, w)
+    with ThreadPoolExecutor(8) as ex:
+        codes = sorted(f.result().status_code for f in [ex.submit(decide, client, approver, po, b, "approve")
+                                                        for _ in range(8)])
+    assert codes == [200] + [409] * 7
+    assert fresh(client, w, po)["billed"] == "1050.00" and balances(client, w["h"])["2000"] == -1050
 
 
 # ---- receipts posted before bills existed (Dr Inventory / Cr AP)

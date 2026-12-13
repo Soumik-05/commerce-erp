@@ -106,6 +106,10 @@ supplier bill against the PO's received lines moves it to payables, and only bil
   `Cr AP` at the bill amount, the difference `Dr` or `Cr 5100 Purchase Price Variance`. Inventory keeps the PO price,
   so GL inventory still equals the stock value. Beyond either limit on any line, the whole bill is `held` (each line
   says why in `held_for`: `price_pct`, `price_amount`); it posts nothing and its quantities are taken meanwhile.
+- A held bill is decided by `purchase.approve` (admin, approver), never on one's own bill unless admin (403 "You
+  cannot approve your own bill"): `POST /purchase-orders/{id}/bills/{bill_id}/approve` (optional `{posting_date}`)
+  posts it as above, the whole difference to Purchase Price Variance; `.../reject` (`{reason}`, audited) posts nothing
+  and frees its quantities and invoice number for a corrected bill. Only a held bill is approved or rejected (409).
 - `vendor_ref` is the supplier's invoice number as entered (1-50 characters); it is compared upper case without
   spaces, dashes, dots and slashes, and a supplier has one live (held or posted) bill per number: 409 "This supplier
   bill is already recorded" (`detail`: that bill). `bill_date` is the supplier's invoice date (not after the
@@ -408,8 +412,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   with Redis stopped sign-in answers 503 while `/health` stays up.
 
 ## Known gaps (still not a finished product)
-- Held supplier bills cannot be approved or rejected yet, nor posted ones reversed, and there is no GRNI report (roadmap
-  0.2.7, in progress). Supplier bills carry no GST (input tax credit: roadmap 1.4) and have no screen yet (0.2.8).
+- Posted supplier bills cannot be reversed yet and there is no GRNI report (roadmap 0.2.7, in progress). Supplier bills carry no GST (input tax credit: roadmap 1.4) and have no screen yet (0.2.8).
 - Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version. The image and the compose
   stack were built and run on the dev machine once (2026-12-13: db -> migrate -> roles -> api as `erp_app`, the HTTP
   smoke test passed) and CI runs them on every push; base images are not pinned by digest and there is no reverse

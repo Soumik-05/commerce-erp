@@ -502,12 +502,17 @@ def one_of_each(client, w, day) -> dict[str, tuple[str, dict]]:
     received, _ = bought(True)
     bill_received(client, w, received["id"], day)           # billed: payable
     unbilled, _ = bought(True)
+    to_approve, _ = bought(True)
+    held = post(f"/purchase-orders/{to_approve['id']}/bills", {"vendor_ref": f"INV-{to_approve['id']}", "bill_date": day,
+                "lines": [{"line_id": to_approve["lines"][0]["id"], "qty": "100", "unit_price": "10.50"}]})
+    assert held["status"] == "held"                          # 5% over the PO price: waits for approval
     pending, receipt = bought(False)
     post(f"/production-orders/{released()}/complete", at)     # 10 widgets to sell
     bill = {"vendor_ref": f"INV-{unbilled['id']}", "bill_date": day, "lines": [
         {"line_id": l["id"], "qty": l["qty"], "unit_price": l["unit_price"]} for l in unbilled["lines"]]}
     return {"PO receipt": (f"/purchase-orders/{pending['id']}/receive", receipt),
             "supplier bill": (f"/purchase-orders/{unbilled['id']}/bills", bill),
+            "bill approval": (f"/purchase-orders/{to_approve['id']}/bills/{held['id']}/approve", {}),
             "supplier payment": (f"/purchase-orders/{received['id']}/payments", {"amount": "100"}),
             "production completion": (f"/production-orders/{released()}/complete", {}),
             "shipment": (f"/sales-orders/{sold()}/ship", {}),
