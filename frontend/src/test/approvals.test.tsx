@@ -12,8 +12,7 @@ const APPROVER = { id: 3, email: "a@x.com", role: "approver", company: "Acme", p
 const DRAFT = { ...PO, status: "draft", created_by: 1, approved_by: null };
 
 const signedInAs = (me: object) => {
-  sessionStorage.setItem("erp_token", "t");
-  mockApi({ "GET /me": me, "GET /purchase-orders/7": DRAFT, "GET /purchase-orders": [DRAFT], "GET /items": ITEMS,
+  mockApi({ "POST /auth/refresh": { access_token: "t", token_type: "bearer", expires_in: 900 }, "GET /me": me, "GET /purchase-orders/7": DRAFT, "GET /purchase-orders": [DRAFT], "GET /items": ITEMS,
             "GET /partners": [{ id: 1, kind: "vendor", name: "SteelCo", gstin: null }] });
 };
 // Like the app shell: screens render once /me has loaded.

@@ -14,6 +14,15 @@ def test_app_refuses_weak_secret(env):
     assert r.returncode != 0 and "SECRET_KEY" in r.stderr
 
 
+# ---- 0.2.2: short access tokens, renewed with the refresh cookie
+def test_session_lifetimes_default_to_short_access_tokens():
+    names = ("TOKEN_MINUTES", "SESSION_MAX_DAYS", "REFRESH_IDLE_HOURS", "REFRESH_REUSE_GRACE_SECONDS")
+    code = ("from app.core.config import settings as s; "
+            "print(s.token_minutes, s.session_max_days, s.refresh_idle_hours, s.refresh_reuse_grace_seconds)")
+    r = run_py(code, SECRET_KEY="k" * 32, **{n: "" for n in names})   # unset: an empty value counts as unset
+    assert r.returncode == 0 and r.stdout.split() == ["15", "7", "12", "10"], r.stderr
+
+
 # ---- 0.2.2: a lifetime below 1 would end every session as it starts
 @pytest.mark.parametrize("name", ["TOKEN_MINUTES", "SESSION_MAX_DAYS", "REFRESH_IDLE_HOURS"])
 @pytest.mark.parametrize("value", ["0", "-5"])

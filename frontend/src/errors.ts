@@ -1,5 +1,6 @@
 /** Turns backend errors into sentences a storekeeper can act on. Never shows raw codes or stack traces. */
 const KNOWN: Record<string, string> = {
+  "Session ended; sign in again": "Your session has ended. Please sign in again.",
   "Receipt exceeds ordered quantity": "You can't receive more than was ordered on this line.",
   "Insufficient stock": "There isn't enough stock for this.",
   "You cannot approve your own PO": "You can't approve a purchase order you created. Ask another approver.",

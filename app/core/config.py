@@ -9,11 +9,12 @@ class Settings:
     env: str = os.getenv("ENV", "production")  # safe default; set ENV=dev locally
     database_url: str = os.getenv("DATABASE_URL", "sqlite:///./erp.db")
     secret_key: str = os.getenv("SECRET_KEY", DEFAULT_SECRET)
-    token_minutes: int = int(os.getenv("TOKEN_MINUTES", "60"))      # access tokens
-    session_max_days: int = int(os.getenv("SESSION_MAX_DAYS", "7"))  # a login lasts at most this long
-    refresh_idle_hours: int = int(os.getenv("REFRESH_IDLE_HOURS", "12"))  # an unused refresh token lasts this long
+    # sessions (empty = unset): short access tokens, renewed with the refresh cookie
+    token_minutes: int = int(os.getenv("TOKEN_MINUTES") or "15")            # an access token
+    session_max_days: int = int(os.getenv("SESSION_MAX_DAYS") or "7")       # a login lasts at most this long
+    refresh_idle_hours: int = int(os.getenv("REFRESH_IDLE_HOURS") or "12")  # an unused refresh token lasts this long
     # a rotated refresh token presented again this soon gets the same successor (a lost response), not theft
-    refresh_reuse_grace_seconds: int = int(os.getenv("REFRESH_REUSE_GRACE_SECONDS", "10"))
+    refresh_reuse_grace_seconds: int = int(os.getenv("REFRESH_REUSE_GRACE_SECONDS") or "10")
     algorithm: str = "HS256"
     allow_signup: bool = os.getenv("ALLOW_SIGNUP", "false").lower() == "true"  # off unless set, in every ENV
     # login failures per 15 min: one email from one IP (the lockout), one IP for any email, and one email from

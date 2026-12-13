@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "../App";
+import { token } from "../api";
 import { passwordProblem } from "../pages/ResetPassword";
 import { mockApi } from "./helpers";
 
@@ -22,8 +23,9 @@ describe("forgot password", () => {
     await userEvent.type(screen.getByLabelText("Email"), " ann@acme.com ");
     await userEvent.click(screen.getByRole("button", { name: "Send reset link" }));
     expect(await screen.findByRole("status")).toHaveTextContent("If ann@acme.com belongs to an active account, we have sent it a link");
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ method: "POST", url: "/auth/password-reset/request", body: { email: "ann@acme.com" } });
+    const asked = calls.filter((c) => c.url.startsWith("/auth/password-reset/"));   // the page load also tried /auth/refresh
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ method: "POST", url: "/auth/password-reset/request", body: { email: "ann@acme.com" } });
     await userEvent.click(screen.getByRole("link", { name: "Back to sign in" }));
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   });
@@ -43,14 +45,15 @@ describe("forgot password", () => {
 
 describe("reset password from the emailed link", () => {
   it("sets the new password, ends the session on this device and leads back to sign in", async () => {
-    sessionStorage.setItem("erp_token", "old-session");
-    const calls = mockApi({ "GET /me": ME, "POST /auth/password-reset/confirm": () => ({ body: { detail: "Password changed; sign in with the new password" } }) });
+    const calls = mockApi({ "POST /auth/refresh": { access_token: "old-session" }, "GET /me": ME, "POST /auth/logout": () => ({ status: 204 }),
+                            "POST /auth/password-reset/confirm": () => ({ body: { detail: "Password changed; sign in with the new password" } }) });
     openAt("#/reset-password?token=abc_DEF-123");
     await typeNew("brand-new-password-1");
     expect(await screen.findByRole("status")).toHaveTextContent("Your password has been changed");
-    expect(calls.find((c) => c.method === "POST")).toMatchObject({
-      url: "/auth/password-reset/confirm", body: { token: "abc_DEF-123", password: "brand-new-password-1" } });
-    expect(sessionStorage.getItem("erp_token")).toBeNull();
+    expect(calls.find((c) => c.url === "/auth/password-reset/confirm")).toMatchObject({
+      method: "POST", body: { token: "abc_DEF-123", password: "brand-new-password-1" } });
+    expect(token.get()).toBeNull();
+    expect(calls.map((c) => c.url)).toContain("/auth/logout");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   });
@@ -63,7 +66,7 @@ describe("reset password from the emailed link", () => {
     await userEvent.clear(screen.getByLabelText("New password")); await userEvent.clear(screen.getByLabelText("New password again"));
     await typeNew("brand-new-password-1", "brand-new-password-2");
     expect(screen.getByRole("alert")).toHaveTextContent("The two passwords are not the same.");
-    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+    expect(calls.filter((c) => c.url.startsWith("/auth/password-reset/"))).toHaveLength(0);
   });
 
   it("explains an expired or used link and offers a new one", async () => {

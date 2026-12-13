@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { token } from "../api";
 import { AuthProvider } from "../auth";
 import Login from "../pages/Login";
 import { ReceiveForm } from "../pages/Receive";
@@ -20,8 +21,8 @@ describe("login", () => {
     await userEvent.type(screen.getByLabelText("Password"), "wrongpass");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Email or password is wrong");
-    expect(String(calls[0].body)).toContain("username=a%40b.com");
-    expect(sessionStorage.getItem("erp_token")).toBeNull();
+    expect(String(calls.find((c) => c.url === "/auth/login")!.body)).toContain("username=a%40b.com");
+    expect(token.get()).toBeNull();
   });
 });
 

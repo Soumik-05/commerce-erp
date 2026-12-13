@@ -40,10 +40,10 @@ Sales order (draft -> confirmed -> shipped -> invoiced -> paid): `Dr COGS / Cr I
   (`RATE_RESET_IP`, also the cap on failed confirms from one IP). A reset ends every session that began before it
   (tokens carry their issue time; `users.password_changed_at`), lifts the login lockout from that IP, and is in the
   audit log with the request. With `EMAIL_BACKEND=disabled` the request answers 503.
-- Sessions: each login starts one (`login_sessions`), at most `SESSION_MAX_DAYS` long (7). Every access token names
-  its session and works only while it is active, checked on every request, so ending a session takes effect at once.
-  `POST /auth/logout-all` ends all of the caller's sessions; deactivating a user or resetting a password ends theirs.
-  The role always comes from the user row, never from the token.
+- Sessions: each login starts one (`login_sessions`), at most `SESSION_MAX_DAYS` long (7). Every access token
+  (`TOKEN_MINUTES`, 15) names its session and works only while it is active, checked on every request, so ending a
+  session takes effect at once. `POST /auth/logout-all` ends all of the caller's sessions; deactivating a user or
+  resetting a password ends theirs. The role always comes from the user row, never from the token.
 - Refresh tokens: login also sets `erp_refresh`, an httpOnly, `SameSite=Strict` cookie sent only to `/auth/*`
   (`Secure` in production) and never put in a response body; only its SHA-256 is stored. `POST /auth/refresh` swaps
   it for a new access token and a new refresh token, and it is used up. An unused one lasts `REFRESH_IDLE_HOURS` (12),
@@ -145,12 +145,16 @@ approve/reject/cancel with reasons, supplier payment, plain-language errors. Mon
 Every posting action carries an idempotency key that is re-used on retry, so a double-tap or flaky Wi-Fi cannot double-post.
 - Dev: `ENV=dev uvicorn app.main:app` and `cd frontend && npm ci && npm run dev` (proxies API calls to :8000).
 - Build: `cd frontend && npm run build`; the backend then serves it at `/app` (same origin, no CORS). The Dockerfile builds it.
-- Tests: `npm run typecheck && npm test` (30 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
+- Tests: `npm run typecheck && npm test` (40 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
   API client against a real backend (CI does this on PostgreSQL).
 - Admin screens: items / vendors & customers / warehouses entry, and the Excel import wizard (check file, fix listed problems, import, reconciliation).
 - Password reset: "Forgot password?" on the sign-in screen asks for a link (same answer for any address); the link from the email opens
   `#/reset-password`, signed in or not, which checks the new password like the server does (10 characters, at most 72 bytes, typed twice)
   before it can spend the link, then signs this device out too.
+- Sessions: the access token is kept in memory only, never in storage (R14). On page load, and when it runs out,
+  the UI gets a new one with the refresh cookie and sends the failed request again with the same idempotency key.
+  Calls that fail at once share one renewal, and a Web Lock queues tabs. "Sign out" ends this device's session on the
+  server; if the session has ended (logout elsewhere, a reused token, a password reset) the sign-in screen shows.
 - Not built yet: sales/production/finance screens, user admin, editing existing records, Bengali/Hindi labels.
   The screens have been tested with a component test runner and a live API contract test, **not yet looked at by a person in a real browser or on a tablet**.
 

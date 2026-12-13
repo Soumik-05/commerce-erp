@@ -1,12 +1,46 @@
 import { ApiError, friendlyMessage } from "./errors";
 import type { ImportReport, Item, Me, Partner, PO, Warehouse } from "./types";
 
-const KEY = "erp_token";
+/** The access token lives in memory only (R14): no script can read it from storage, and it is gone with the page.
+ *  The refresh token is an httpOnly cookie the browser sends to /auth/refresh, which brings a session back. */
+let access: string | null = null;
 export const token = {
-  get: (): string | null => { try { return sessionStorage.getItem(KEY); } catch { return null; } },
-  set: (t: string) => { try { sessionStorage.setItem(KEY, t); } catch { /* storage blocked: stay signed in for this page only */ } },
-  clear: () => { try { sessionStorage.removeItem(KEY); } catch { /* ignore */ } },
+  get: (): string | null => access,
+  set: (t: string) => { access = t; },
+  clear: () => { access = null; },
 };
+// Earlier versions kept the token in sessionStorage: leave no copy there.
+try { sessionStorage.removeItem("erp_token"); } catch { /* storage blocked */ }
+
+const OFFLINE = "Can't reach the server. Check the connection and try again; nothing was saved twice.";
+// Every call says it comes from this app: /auth/refresh and /auth/logout refuse a request without it (CSRF).
+const XHR = { "X-Requested-With": "XMLHttpRequest" };
+// A 401 from these is their own answer (wrong password, session over), not an access token to renew.
+const OWN_401 = new Set(["/auth/login", "/auth/refresh", "/auth/logout"]);
+
+let refreshing: Promise<boolean> | null = null;
+/** Swaps the refresh cookie for a new access token: true if the session goes on, false if it has ended. Calls made
+ *  at the same time share one request, and a Web Lock queues tabs, so no tab sends a token another has just used. */
+export function refreshSession(): Promise<boolean> {
+  const run = async (): Promise<boolean> => {
+    let res: Response;
+    try {
+      res = await fetch("/auth/refresh", { method: "POST", headers: XHR });
+    } catch {
+      throw new ApiError(0, OFFLINE);
+    }
+    const data = await res.json().catch(() => null);
+    if (res.status === 401 || res.status === 403) { access = null; return false; }
+    if (!res.ok) throw new ApiError(res.status, friendlyMessage(res.status, data), data);
+    access = (data as { access_token: string }).access_token;
+    return true;
+  };
+  if (!refreshing) {
+    const locks = globalThis.navigator?.locks;
+    refreshing = (locks ? locks.request("erp-refresh", run) : run()).finally(() => { refreshing = null; });
+  }
+  return refreshing;
+}
 
 let onUnauthorized: () => void = () => {};
 export const setUnauthorizedHandler = (fn: () => void) => { onUnauthorized = fn; };
@@ -15,25 +49,39 @@ export const setUnauthorizedHandler = (fn: () => void) => { onUnauthorized = fn;
 export const newIdempotencyKey = (): string =>
   globalThis.crypto?.randomUUID?.() ?? `k-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-async function request<T>(method: string, path: string, body?: unknown, idemKey?: string, form?: URLSearchParams | FormData): Promise<T> {
-  const headers: Record<string, string> = {};
-  const t = token.get();
-  if (t) headers.Authorization = `Bearer ${t}`;
+async function send(method: string, path: string, body?: unknown, idemKey?: string, form?: URLSearchParams | FormData): Promise<Response> {
+  const headers: Record<string, string> = { ...XHR };
+  if (access) headers.Authorization = `Bearer ${access}`;
   if (idemKey) headers["Idempotency-Key"] = idemKey;
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  let res: Response;
   try {
-    res = await fetch(path, { method, headers, body: form ?? (body !== undefined ? JSON.stringify(body) : undefined) });
+    return await fetch(path, { method, headers, body: form ?? (body !== undefined ? JSON.stringify(body) : undefined) });
   } catch {
-    throw new ApiError(0, "Can't reach the server. Check the connection and try again; nothing was saved twice.");
+    throw new ApiError(0, OFFLINE);
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown, idemKey?: string, form?: URLSearchParams | FormData): Promise<T> {
+  let res = await send(method, path, body, idemKey, form);
+  if (res.status === 401 && !OWN_401.has(path)) {
+    // The access token ran out: renew it once and send the same request again, with the same Idempotency-Key,
+    // so a post that did reach the server is not made twice.
+    if (await refreshSession()) res = await send(method, path, body, idemKey, form);
+    if (res.status === 401) { access = null; onUnauthorized(); }
   }
   if (res.ok && res.headers.get("Content-Type")?.includes("spreadsheetml")) return (await res.blob()) as T;
   const data = await res.json().catch(() => null);
-  if (!res.ok) {
-    if (res.status === 401 && path !== "/auth/login") { token.clear(); onUnauthorized(); }
-    throw new ApiError(res.status, friendlyMessage(res.status, data), data);
-  }
+  if (!res.ok) throw new ApiError(res.status, friendlyMessage(res.status, data), data);
   return data as T;
+}
+
+/** On page load: the access token was in memory, so ask the refresh cookie for a new one. null: not signed in. */
+export async function restoreSession(): Promise<Me | null> {
+  try {
+    return (await refreshSession()) ? await api.me() : null;
+  } catch {
+    return null;
+  }
 }
 
 export const api = {
@@ -42,6 +90,8 @@ export const api = {
       new URLSearchParams({ username: email, password }));
     token.set(r.access_token);
   },
+  /** Ends this device's session on the server and clears the refresh cookie; other devices stay signed in. */
+  logout: () => request<null>("POST", "/auth/logout"),
   me: () => request<Me>("GET", "/me"),
   requestPasswordReset: (email: string) => request<{ detail: string }>("POST", "/auth/password-reset/request", { email }),
   confirmPasswordReset: (token: string, password: string) =>

@@ -101,6 +101,17 @@ The UI keeps the refresh token in an httpOnly cookie and the access token in mem
 - Acceptance: refresh returns a new pair and invalidates the old refresh token; replaying it revokes the family
   (the newer token stops working too); a deactivated user cannot refresh; access tokens still carry no
   authority beyond the user row (role is read from the database).
+- Decided 2026-12-13, before coding: logout ends this device's session only, and `POST /auth/logout-all` ends all of
+  them. Every request checks the session its access token names (sid), so an ended session stops at once. A refresh
+  token lasts 12 hours unused (`REFRESH_IDLE_HOURS`), a session 7 days (`SESSION_MAX_DAYS`). A rotated token presented
+  again within `REFRESH_REUSE_GRACE_SECONDS` (10) gets the same successor back (a lost response); the successor is
+  an HMAC of the old token under a key from `SECRET_KEY`, so only hashes are stored. Any reuse after the window, or
+  after the successor was used, ends the whole session. Refresh and logout need `X-Requested-With` (CSRF).
+- Status: done 2026-12-13 (commits "Login sessions: every access token names its session, checked on each
+  request", "Rotating refresh tokens in an httpOnly cookie, with reuse detection", "UI keeps the access token in
+  memory and renews it with the refresh cookie; 15-minute access tokens"). Fixes R14 (b). Tests:
+  `tests/identity/test_sessions.py`, `tests/identity/test_refresh.py`, `tests/core/test_config.py`,
+  `tests/db/test_postgres_hardening.py`, `frontend/src/test/session.test.tsx`.
 
 **0.2.3 MFA (TOTP).** TOTP (RFC 6238, any authenticator app), enrolled with a confirmation code, plus 10 one-time
 backup codes stored hashed; a two-step login (password, then code) for a user with MFA. Required for the admin
