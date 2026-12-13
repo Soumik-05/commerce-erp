@@ -15,8 +15,23 @@ try { sessionStorage.removeItem("erp_token"); } catch { /* storage blocked */ }
 const OFFLINE = "Can't reach the server. Check the connection and try again; nothing was saved twice.";
 // Every call says it comes from this app: /auth/refresh and /auth/logout refuse a request without it (CSRF).
 const XHR = { "X-Requested-With": "XMLHttpRequest" };
-// A 401 from these is their own answer (wrong password, session over), not an access token to renew.
-const OWN_401 = new Set(["/auth/login", "/auth/refresh", "/auth/logout"]);
+// A 401 from these is their own answer (wrong password or code, sign-in or session over), not an access token to renew.
+const OWN_401 = new Set(["/auth/login", "/auth/refresh", "/auth/logout", "/auth/login/code", "/auth/login/enrol",
+                         "/auth/login/enrol/confirm"]);
+
+/** Where a sign-in stands after a step: signed in (with the backup codes, once, right after setting up two-factor), or
+ *  the next step of a two-factor login, with its mfa_token (kept in memory by the sign-in screen only). */
+export type SignIn =
+  | { kind: "done"; backupCodes?: string[] }
+  | { kind: "code" | "enrol"; ticket: string };
+interface Granted { access_token: string; backup_codes?: string[] }
+interface NextStep { mfa: "code" | "enrol"; mfa_token: string }
+
+function signedIn(r: Granted | NextStep): SignIn {
+  if ("mfa" in r) return { kind: r.mfa, ticket: r.mfa_token };
+  access = r.access_token;
+  return r.backup_codes ? { kind: "done", backupCodes: r.backup_codes } : { kind: "done" };
+}
 
 let refreshing: Promise<boolean> | null = null;
 /** Swaps the refresh cookie for a new access token: true if the session goes on, false if it has ended. Calls made
@@ -85,11 +100,19 @@ export async function restoreSession(): Promise<Me | null> {
 }
 
 export const api = {
-  login: async (email: string, password: string) => {
-    const r = await request<{ access_token: string }>("POST", "/auth/login", undefined, undefined,
-      new URLSearchParams({ username: email, password }));
-    token.set(r.access_token);
-  },
+  /** The password step. With two-factor on (or required and not set up yet) the answer is the next step. */
+  login: async (email: string, password: string): Promise<SignIn> =>
+    signedIn(await request<Granted | NextStep>("POST", "/auth/login", undefined, undefined,
+      new URLSearchParams({ username: email, password }))),
+  /** The code step: a code from the authenticator app, or a backup code. */
+  loginCode: async (ticket: string, code: string): Promise<SignIn> =>
+    signedIn(await request<Granted>("POST", "/auth/login/code", { mfa_token: ticket, code })),
+  /** An admin or approver without two-factor: a new secret and its otpauth:// URI for the QR code. */
+  enrolStart: (ticket: string) =>
+    request<{ secret: string; otpauth_uri: string }>("POST", "/auth/login/enrol", { mfa_token: ticket }),
+  /** Turns two-factor on with a code for that secret; signed in, with the backup codes. */
+  enrolConfirm: async (ticket: string, code: string): Promise<SignIn> =>
+    signedIn(await request<Granted>("POST", "/auth/login/enrol/confirm", { mfa_token: ticket, code })),
   /** Ends this device's session on the server and clears the refresh cookie; other devices stay signed in. */
   logout: () => request<null>("POST", "/auth/logout"),
   me: () => request<Me>("GET", "/me"),

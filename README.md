@@ -207,8 +207,8 @@ approve/reject/cancel with reasons, supplier payment, plain-language errors. Mon
 Every posting action carries an idempotency key that is re-used on retry, so a double-tap or flaky Wi-Fi cannot double-post.
 - Dev: `ENV=dev uvicorn app.main:app` and `cd frontend && npm ci && npm run dev` (proxies API calls to :8000).
 - Build: `cd frontend && npm run build`; the backend then serves it at `/app` (same origin, no CORS). The Dockerfile builds it.
-- Tests: `npm run typecheck && npm test` (40 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
-  API client against a real backend (CI does this on PostgreSQL).
+- Tests: `npm run typecheck && npm test` (48 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
+  API client against a real backend (CI does this on PostgreSQL), enrolling its admin with codes it computes.
 - Admin screens: items / vendors & customers / warehouses entry, and the Excel import wizard (check file, fix listed problems, import, reconciliation).
 - Password reset: "Forgot password?" on the sign-in screen asks for a link (same answer for any address); the link from the email opens
   `#/reset-password`, signed in or not, which checks the new password like the server does (10 characters, at most 72 bytes, typed twice)
@@ -217,7 +217,15 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   the UI gets a new one with the refresh cookie and sends the failed request again with the same idempotency key.
   Calls that fail at once share one renewal, and a Web Lock queues tabs. "Sign out" ends this device's session on the
   server; if the session has ended (logout elsewhere, a reused token, a password reset) the sign-in screen shows.
-- Not built yet: sales/production/finance screens, user admin, editing existing records, Bengali/Hindi labels.
+- Two-factor sign-in: after the password, a "Code" step takes the code from the authenticator app or a backup code.
+  An admin or approver without two-factor sets it up there first: a QR code drawn in the page (`qrcode-generator`,
+  pinned; the secret never goes to another service), the key to type in by hand, and an `otpauth:` link for a phone;
+  then a code to confirm it, and the 10 backup codes, shown once, before the app opens ("I have saved these codes").
+  The `mfa_token` between the steps is kept in the sign-in screen's memory only. A sign-in that took too long goes back
+  to the password. Turning two-factor on or off for the other roles, and an admin's reset, have no screens yet (the
+  API has them; the user admin screens are roadmap 0.2.8).
+- Not built yet: sales/production/finance screens, user admin (with the two-factor reset), a two-factor settings
+  page for the optional roles, editing existing records, Bengali/Hindi labels.
   The screens have been tested with a component test runner and a live API contract test, **not yet looked at by a person in a real browser or on a tablet**.
 
 ## Operations

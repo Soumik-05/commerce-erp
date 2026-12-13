@@ -34,3 +34,9 @@ th, td { text-align: left; padding: .6rem .75rem; border-bottom: 1px solid var(-
 [aria-invalid="true"] { border-color: var(--bad); outline: 1px solid var(--bad); }
 .steps { padding-left: 1.2rem; } .steps li { margin: .9rem 0; } .errors td:last-child { color: var(--bad); }
 h2 { font-size: 1.2rem; margin-top: 1.5rem; } [role="tab"][aria-selected="true"] { font-weight: 700; }
+/* sign-in with two-factor (0.2.3) */
+.link { background: none; border: none; color: var(--brand); text-decoration: underline; padding: 0; min-height: 0; }
+.check { display: flex; gap: .5rem; align-items: center; }
+.check input { min-height: 0; width: 1.25rem; height: 1.25rem; }
+.backup-codes { columns: 2; font-size: 1.05rem; }
+.login code { font-size: 1.05rem; letter-spacing: .05em; overflow-wrap: anywhere; }

@@ -11,6 +11,39 @@ const store = new Map<string, string>();
 vi.stubGlobal("sessionStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k), clear: () => store.clear() });
 const live = BASE ? describe : describe.skip;
 
+/** The code an authenticator app shows for a base32 secret at Unix time `at` (RFC 6238: HMAC-SHA1, 30 s, 6 digits). */
+async function totp(secret: string, at = Date.now() / 1000): Promise<string> {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bits = [...secret.replace(/=+$/, "")].map((c) => alphabet.indexOf(c).toString(2).padStart(5, "0")).join("");
+  const key = Uint8Array.from({ length: Math.floor(bits.length / 8) }, (_, i) => parseInt(bits.slice(i * 8, i * 8 + 8), 2));
+  const counter = new DataView(new ArrayBuffer(8));
+  counter.setBigUint64(0, BigInt(Math.floor(at / 30)));
+  const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", k, counter.buffer));
+  const o = mac[19] & 0xf;
+  const n = ((mac[o] & 0x7f) << 24) | (mac[o + 1] << 16) | (mac[o + 2] << 8) | mac[o + 3];
+  return String(n % 1_000_000).padStart(6, "0");
+}
+
+it("computes the codes an authenticator app shows (RFC 6238 test vectors)", async () => {
+  const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";   // base32 of "12345678901234567890"
+  expect(await totp(secret, 59)).toBe("287082");
+  expect(await totp(secret, 1111111109)).toBe("081804");
+  expect(await totp(secret, 2000000000)).toBe("279037");
+});
+
+/** A new admin's first sign-in (0.2.3): two-factor is required, so it is set up first. Returns the secret. */
+async function enrol(email: string): Promise<string> {
+  const step = await api.login(email, "supersecret1");
+  if (step.kind !== "enrol") throw new Error(`expected the enrolment step, got ${step.kind}`);
+  const { secret, otpauth_uri } = await api.enrolStart(step.ticket);
+  expect(otpauth_uri).toContain(`secret=${secret}`);
+  const done = await api.enrolConfirm(step.ticket, await totp(secret));
+  if (done.kind !== "done") throw new Error("not signed in after the enrolment");
+  expect(done.backupCodes).toHaveLength(10);
+  return secret;
+}
+
 live("UI client against the live backend", () => {
   const post = async (path: string, body: unknown, auth = true) => {
     const r = await fetch(BASE + path, { method: "POST", headers: { "Content-Type": "application/json", ...(auth ? { Authorization: `Bearer ${token.get()}` } : {}) }, body: JSON.stringify(body) });
@@ -22,9 +55,13 @@ live("UI client against the live backend", () => {
     vi.stubGlobal("fetch", (u: string, i?: RequestInit) => realFetch(u.startsWith("/") ? BASE + u : u, i));
     const tag = Math.random().toString(36).slice(2, 8), email = `ui-${tag}@example.com`;
     await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: `UI ${tag}`, email, password: "supersecret1" }) });
-    await api.login(email, "supersecret1");
+    const secret = await enrol(email);
     const me = await api.me();
     expect(me.role).toBe("admin"); expect(me.company).toBe(`UI ${tag}`);
+    const again = await api.login(email, "supersecret1");                 // from now on: password, then a code
+    if (again.kind !== "code") throw new Error(`expected the code step, got ${again.kind}`);
+    await expect(api.loginCode(again.ticket, "000000")).rejects.toMatchObject({ status: 401, message: expect.stringMatching(/code isn't right/) });
+    expect(await api.loginCode(again.ticket, await totp(secret, Date.now() / 1000 + 30))).toEqual({ kind: "done" });  // next step: not used yet
 
     const item = await post("/items", { sku: "STEEL", name: "Steel rod", kind: "raw" });
     const vendor = await post("/partners", { kind: "vendor", name: "SteelCo" });
@@ -55,7 +92,7 @@ live("UI client against the live backend", () => {
     vi.stubGlobal("fetch", (u: string, i?: RequestInit) => realFetch(u.startsWith("/") ? BASE + u : u, i));
     const email = `imp-${Math.random().toString(36).slice(2, 8)}@example.com`;
     await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: "Imp Co", email, password: "supersecret1" }) });
-    await api.login(email, "supersecret1");
+    await enrol(email);
     const file = new File([readFileSync(XLSX!)], "stock.xlsx");
     const pre = await api.importFile("preview", file);
     expect(pre.ok).toBe(true); expect(pre.sheets.Items.create).toBe(3); expect(await api.items()).toEqual([]);

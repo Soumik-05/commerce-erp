@@ -1,8 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { api, restoreSession, setUnauthorizedHandler, token } from "./api";
+import { api, restoreSession, setUnauthorizedHandler, token, type SignIn } from "./api";
 import type { Me } from "./types";
 
-interface AuthCtx { me: Me | null; loading: boolean; signIn: (e: string, p: string) => Promise<void>; signOut: () => void; can: (perm: string) => boolean }
+interface AuthCtx {
+  me: Me | null; loading: boolean; signOut: () => void; can: (perm: string) => boolean;
+  /** The password step; signed in when no two-factor step follows. */
+  signIn: (e: string, p: string) => Promise<SignIn>;
+  /** After the last step (the code, or once the new backup codes are saved): opens the app. */
+  finishSignIn: () => Promise<void>;
+}
 const Ctx = createContext<AuthCtx>(null as unknown as AuthCtx);
 export const useAuth = () => useContext(Ctx);
 
@@ -18,7 +24,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     restoreSession().then((m) => { if (live) { setMe(m); setLoading(false); } });
     return () => { live = false; };
   }, []);
-  const signIn = async (email: string, password: string) => { await api.login(email.trim(), password); setMe(await api.me()); };
+  const finishSignIn = async () => { setMe(await api.me()); };
+  const signIn = async (email: string, password: string) => {
+    const step = await api.login(email.trim(), password);
+    if (step.kind === "done") await finishSignIn();
+    return step;
+  };
   const can = (perm: string) => !!me && (me.permissions.includes("*") || me.permissions.includes(perm));
-  return <Ctx.Provider value={{ me, loading, signIn, signOut, can }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ me, loading, signIn, finishSignIn, signOut, can }}>{children}</Ctx.Provider>;
 }

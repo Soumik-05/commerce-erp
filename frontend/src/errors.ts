@@ -16,6 +16,13 @@ const KNOWN: Record<string, string> = {
   "Please upload an Excel .xlsx file": "Please choose an Excel (.xlsx) file.",
   "This file could not be read as an Excel .xlsx workbook": "That file could not be opened as an Excel workbook. Save it as .xlsx and try again.",
   "Incorrect email or password": "Email or password is wrong. Please try again.",
+  "Incorrect code": "That code isn't right. Enter the code your authenticator app shows now, or one of your backup codes.",
+  "Sign-in expired; enter your password again": "Signing in took too long. Please enter your password again.",
+  "Two-factor authentication required; sign in again": "Please sign in again with a code from your authenticator app.",
+  "Setup expired; start again": "Setting up took too long. Please sign in again to start over.",
+  "Two-factor authentication is already on": "Two-factor authentication is already set up. Please sign in again.",
+  "Two-factor authentication is not available; ask an administrator":
+    "Signing in with a code isn't working right now. Please ask an administrator.",
   "Too many failed attempts; try again later": "Too many failed attempts. Please wait a few minutes and try again.",
   "Too many reset requests; try again later": "Too many password reset attempts. Please wait an hour and try again.",
   "This reset link is invalid or has expired": "This link has expired or was already used. Ask for a new one below.",

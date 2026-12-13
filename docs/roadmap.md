@@ -144,12 +144,15 @@ screen in this step, since admins could not log in through the UI otherwise.
   secret names its key, `MFA_ENCRYPTION_KEYS_OLD` decrypts only, and `python -m app.maintenance rotate-mfa-key`
   re-encrypts every secret with the current key. A lost-device recovery command (`reset-mfa`) for the DB owner. CI
   generates a throwaway `MFA_ENCRYPTION_KEY`; only `SMOKE_TOTP_SECRET` is a repository secret. The enrolment screen
-  draws the QR code in the browser.
-- Status: in progress. Done: two-factor for the users who turn it on, the encrypted secret and its key rotation
-  (commit "Two-factor authentication (TOTP) for users who turn it on"); required for admins and approvers, the
-  admin's reset and `reset-mfa`, `app.bootstrap` with `BOOTSTRAP_TOTP_SECRET`, the smoke test with
-  `SMOKE_TOTP_SECRET` (commit "Two-factor authentication required for admins and approvers"). Next: the login
-  screens.
+  draws the QR code in the browser. Backup codes (80 random bits each) are stored as a plain SHA-256, with no key,
+  so a key rotation leaves them working.
+- Status: done 2026-12-13 (commits "Two-factor authentication (TOTP) for users who turn it on", "Two-factor
+  authentication required for admins and approvers", "Sign-in screens for two-factor: the code step, setup with a QR
+  code, backup codes"). The screens to turn two-factor on or off for the other roles and an admin's reset come with
+  the user admin screens (0.2.8); the API has them. Tests: `tests/identity/test_mfa.py`,
+  `tests/identity/test_mfa_required.py`, `tests/identity/test_bootstrap.py`, `tests/core/test_config.py`,
+  `tests/core/test_maintenance.py`, `tests/core/test_smoke_script.py`, `tests/db/test_postgres_hardening.py`,
+  `frontend/src/test/mfa.test.tsx`, `frontend/src/test/live.test.ts`.
 
 **0.2.4 Redis-backed rate limiting.** A Redis version (production, selected by `REDIS_URL`) behind the limiter
 interface from 0.1b (R5); the in-memory version stays for tests and dev. Keys expire with the window, so memory
@@ -213,8 +216,9 @@ payable moves from the receipt to the bill:
    Journals need an endpoint that lists journal entries; after 0.2.7 the AP list shows unpaid supplier bills and,
    from before 0.2.7, unpaid receipts.
 3. User admin: invite users, set roles (approver included), reset MFA, deactivate users. Needs `GET /users` and
-   endpoints to invite (by email, through the `EmailSender` of 0.2.1), change a role and reset MFA (0.2.3);
-   deactivation exists (`POST /users/{user_id}/deactivate`).
+   endpoints to invite (by email, through the `EmailSender` of 0.2.1) and change a role; deactivation
+   (`POST /users/{user_id}/deactivate`) and the MFA reset (`POST /users/{user_id}/mfa/reset`, 0.2.3) exist. Also a
+   two-factor settings page for the optional roles (`GET /auth/mfa`, `/auth/mfa/setup`, `/confirm`, `/disable`).
 4. Production orders.
 - Acceptance: component tests for each screen (happy path, plain-language error, idempotency key reused on
   retry); the live contract test covers order-to-cash; a person checks the screens on a tablet in a real
