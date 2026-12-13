@@ -2,13 +2,18 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { newIdempotencyKey } from "./api";
 import { ApiError } from "./errors";
-import type { POStatus } from "./types";
+import type { POStatus, SOStatus } from "./types";
 
 export const STATUS_LABEL: Record<POStatus, string> = {
   draft: "Waiting for approval", approved: "Approved, goods awaited", partially_received: "Partly received",
   received: "Fully received", rejected: "Rejected", cancelled: "Cancelled",
 };
 export const Badge = ({ status }: { status: POStatus }) => <span className={`badge badge-${status}`}>{STATUS_LABEL[status]}</span>;
+export const SO_STATUS_LABEL: Record<SOStatus, string> = {
+  draft: "Draft, to confirm", confirmed: "Confirmed, to ship", shipped: "Shipped, to invoice",
+  invoiced: "Invoiced, awaiting payment", paid: "Paid",
+};
+export const SOBadge = ({ status }: { status: SOStatus }) => <span className={`badge badge-so-${status}`}>{SO_STATUS_LABEL[status]}</span>;
 export const Page = ({ title, back, children }: { title: string; back?: string; children: ReactNode }) => (
   <section>
     {back && <Link className="back" to={back}>← Back</Link>}
@@ -31,18 +36,20 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
 }
 
 /** Runs one user action. The same idempotency key is reused if the user retries after a failure,
- *  and a new one is made only after success, so a retry can never double-post. */
+ *  and a new one is made only after success, so a retry can never double-post. describe: a screen's own sentence for
+ *  an error it knows more about (which item is short), or null for the usual one. */
 export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  return { busy, error, setError, run: async <T,>(fn: (key: string) => Promise<T>, keyName: string): Promise<T | undefined> => {
+  return { busy, error, setError, run: async <T,>(fn: (key: string) => Promise<T>, keyName: string,
+                                                 describe?: (e: unknown) => string | null): Promise<T | undefined> => {
     setBusy(true); setError(null);
     try {
       const k = keys.get(keyName) ?? makeKey(keyName);
       const r = await fn(k);
       keys.delete(keyName);
       return r;
-    } catch (e) { setError(msg(e)); return undefined; } finally { setBusy(false); }
+    } catch (e) { setError(describe?.(e) ?? msg(e)); return undefined; } finally { setBusy(false); }
   } };
 }
 const keys = new Map<string, string>();

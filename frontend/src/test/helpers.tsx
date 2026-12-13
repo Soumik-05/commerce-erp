@@ -1,4 +1,8 @@
+import { render } from "@testing-library/react";
+import type { ReactElement, ReactNode } from "react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { vi } from "vitest";
+import { AuthProvider, useAuth } from "../auth";
 
 type Handler = (init: RequestInit, url: string) => { status?: number; body: unknown } | Promise<{ status?: number; body: unknown }>;
 export interface Call { method: string; url: string; headers: Record<string, string>; body: unknown }
@@ -26,3 +30,38 @@ export const PO = {
 };
 export const ITEMS = [{ id: 5, sku: "STEEL", name: "Steel rod", kind: "raw", uom: "pcs" }, { id: 6, sku: "BOLT", name: "Bolt", kind: "raw", uom: "pcs" }];
 export const WAREHOUSES = [{ id: 3, code: "MAIN", name: "Main" }];
+
+export const WIDGET = { id: 8, sku: "WIDGET", name: "Widget", kind: "finished", uom: "pcs", sale_price: "500.00" };
+export const CUSTOMERS = [{ id: 2, kind: "customer", name: "BuyerCo", gstin: null, payment_terms_days: 30 }];
+export const VENDORS = [{ id: 1, kind: "vendor", name: "SteelCo", gstin: null, payment_terms_days: 30 }];
+export const SO = {
+  id: 9, number: "SO-00009", customer_id: 2, warehouse_id: 3, status: "draft", net_total: "1000.00", tax_total: "180.00",
+  total: "1180.00", paid: "0.00", due: "1180.00", lines: [{ item_id: 8, qty: "2.0000", unit_price: "500.00" }],
+};
+
+/** The signed-in user of each role, with that role's permissions (app/modules/identity/service.py PERMISSIONS). */
+export const ME = {
+  admin: { id: 1, email: "admin@x.com", role: "admin", company: "Acme", permissions: ["*"] },
+  sales: { id: 4, email: "sales@x.com", role: "sales", company: "Acme",
+           permissions: ["inventory.read", "master.read", "sales.read", "sales.write"] },
+  accountant: { id: 5, email: "acct@x.com", role: "accountant", company: "Acme",
+                permissions: ["finance.write", "inventory.read", "master.read", "posting.reverse", "production.read",
+                              "purchase.read", "reports.read", "sales.read"] },
+  approver: { id: 3, email: "approver@x.com", role: "approver", company: "Acme",
+              permissions: ["master.read", "purchase.approve", "purchase.read"] },
+  warehouse: { id: 6, email: "stores@x.com", role: "warehouse", company: "Acme",
+               permissions: ["inventory.read", "master.read", "production.read", "production.write", "purchase.read",
+                             "purchase.receive"] },
+};
+/** The routes a signed-in page load makes: the refresh cookie gives an access token, then GET /me. */
+export const session = (me: object) => ({ "POST /auth/refresh": { access_token: "t", token_type: "bearer", expires_in: 900 },
+                                          "GET /me": me });
+/** GET /partners answers by kind, as the API does. */
+export const partners = (_init: RequestInit, url: string) => ({ body: url.includes("kind=customer") ? CUSTOMERS : VENDORS });
+
+const SignedIn = ({ children }: { children: ReactNode }) => (useAuth().me ? <>{children}</> : <p>Loading…</p>);
+/** Renders the app's screens at path, signed in (mock session() first), like the shell does once /me has loaded. */
+export const renderAt = (path: string, routes: Record<string, ReactElement>) => render(
+  <AuthProvider><SignedIn><MemoryRouter initialEntries={[path]}><Routes>
+    {Object.entries(routes).map(([p, el]) => <Route key={p} path={p} element={el} />)}
+  </Routes></MemoryRouter></SignedIn></AuthProvider>);

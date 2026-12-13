@@ -1,5 +1,5 @@
 import { friendlyMessage } from "../errors";
-import { compare, isMoney, isPositive, isQty, isZero, minus, orderTotal, remaining } from "../decimal";
+import { compare, isMoney, isPositive, isQty, isZero, minus, orderTotal, plain, remaining } from "../decimal";
 import { toId } from "../ids";
 
 describe("friendly errors", () => {
@@ -63,5 +63,15 @@ describe("exact comparisons and differences (strings, never Number())", () => {
   it("turns an id from a form or a URL into a number, and refuses anything else", () => {
     expect(toId("7")).toBe(7); expect(toId(undefined)).toBeNaN(); expect(toId("7.5")).toBeNaN(); expect(toId("")).toBeNaN();
     expect(toId("1e3")).toBeNaN(); expect(toId("-1")).toBeNaN();
+  });
+});
+
+describe("plain language for state errors", () => {
+  it("says an order has moved on, whatever its states", () => {
+    expect(friendlyMessage(409, { error: "Order is shipped, expected confirmed" }))
+      .toBe("This order has already moved on: it is shipped now. Reload the page to see where it is.");
+  });
+  it("shows quantities without trailing zeros", () => {
+    expect(plain("2.0000")).toBe("2"); expect(plain("0.5000")).toBe("0.5"); expect(plain("100")).toBe("100"); expect(plain("10.50")).toBe("10.5");
   });
 });

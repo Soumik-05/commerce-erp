@@ -1,3 +1,5 @@
+import { plain } from "./decimal";
+
 /** Turns backend errors into sentences a storekeeper can act on. Never shows raw codes or stack traces. */
 const KNOWN: Record<string, string> = {
   "Session ended; sign in again": "Your session has ended. Please sign in again.",
@@ -34,7 +36,25 @@ const KNOWN: Record<string, string> = {
   "Another request changed the same data at the same moment; please retry":
     "Someone else changed the same stock or order at the same moment. Nothing was saved; please try again.",
   "Payment must be positive and not exceed the amount due": "The payment must be more than zero and no more than the amount due.",
+  "Only invoiced orders can be paid": "An order can be paid once it has been invoiced.",
+  "Customer not found": "That customer wasn't found. It may have been removed.",
+  "Warehouse not found": "That warehouse wasn't found. It may have been removed.",
+  "Sales order not found": "That sales order wasn't found.",
+  "Zero-price lines need an admin": "A line with a zero price needs an admin to create the order.",
 };
+
+/** A 409 "Insufficient stock" as a sentence naming the item and how much is short; null for any other error. */
+export function stockShortage(e: unknown, itemName: (id: number) => string): string | null {
+  const raw = e instanceof ApiError ? (e.raw as { error?: string; detail?: { item_id?: number; required?: string; available?: string } } | null) : null;
+  const d = raw?.error === "Insufficient stock" ? raw.detail : undefined;
+  if (!d?.item_id || d.required === undefined || d.available === undefined) return null;
+  return `Not enough ${itemName(d.item_id)} in stock: ${plain(d.required)} needed, ${plain(d.available)} available.`;
+}
+
+/** Messages with values in them: matched whole, rewritten with what they carry. */
+const PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
+  [/^Order is (\w+), expected (\w+)$/, (m) => `This order has already moved on: it is ${m[1]} now. Reload the page to see where it is.`],
+];
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public raw?: unknown) {
@@ -46,6 +66,7 @@ export function friendlyMessage(status: number, body: unknown): string {
   const b = (body ?? {}) as { error?: string; detail?: unknown };
   const text = b.error ?? (typeof b.detail === "string" ? b.detail : undefined);
   if (text && KNOWN[text]) return KNOWN[text];
+  for (const [pattern, say] of PATTERNS) { const m = text?.match(pattern); if (m) return say(m); }
   if (status === 401) return "Your session has ended. Please sign in again.";
   if (status === 403) return "You don't have permission to do this.";
   if (status === 404) return "That record wasn't found. It may have been removed.";

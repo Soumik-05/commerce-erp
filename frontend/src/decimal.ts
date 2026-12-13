@@ -36,6 +36,9 @@ export function orderTotal(lines: { qty: string; price: string }[]): string | nu
   return `${s.slice(0, -2)}.${s.slice(-2)}`;
 }
 
+/** A quantity or amount as people write it: "2.0000" is "2", "0.5000" is "0.5" (display only). */
+export const plain = (v: string) => (v.includes(".") ? v.replace(/\.?0+$/, "") : v);
+
 /** remaining = ordered - received, exact, as a plain decimal string. */
 export function remaining(ordered: string, received: string): string {
   const o = scaled(ordered, 4) ?? 0n, r = scaled(received, 4) ?? 0n;

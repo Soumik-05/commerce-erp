@@ -10,6 +10,9 @@ import PODetail from "./pages/PODetail";
 import POList from "./pages/POList";
 import { ReceiveForm, ReceiveList } from "./pages/Receive";
 import ResetPassword from "./pages/ResetPassword";
+import NewSO from "./pages/NewSO";
+import SODetail from "./pages/SODetail";
+import SOList from "./pages/SOList";
 
 function Shell() {
   const { me, loading, signOut } = useAuth();
@@ -35,6 +38,9 @@ function Shell() {
           <Route path="/purchase" element={<POList />} />
           <Route path="/purchase/new" element={<NewPO />} />
           <Route path="/purchase/:id" element={<PODetail />} />
+          <Route path="/sales" element={<SOList />} />
+          <Route path="/sales/new" element={<NewSO />} />
+          <Route path="/sales/:id" element={<SODetail />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

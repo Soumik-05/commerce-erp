@@ -1,5 +1,5 @@
 import { ApiError, friendlyMessage } from "./errors";
-import type { ImportReport, Item, Me, Partner, PO, Warehouse } from "./types";
+import type { ImportReport, Item, Me, Partner, Payment, PO, SO, Warehouse } from "./types";
 
 /** The access token lives in memory only (R14): no script can read it from storage, and it is gone with the page.
  *  The refresh token is an httpOnly cookie the browser sends to /auth/refresh, which brings a session back. */
@@ -142,4 +142,13 @@ export const api = {
   receivePO: (id: number, warehouse_id: number, lines: { line_id: number; qty: string }[], key: string) =>
     request<PO>("POST", `/purchase-orders/${id}/receive`, { warehouse_id, lines }, key),
   payPO: (id: number, amount: string, key: string) => request<PO>("POST", `/purchase-orders/${id}/payments`, { amount }, key),
+  listSOs: (status?: string) => request<SO[]>("GET", `/sales-orders${status ? `?status=${status}` : ""}`),
+  getSO: (id: number) => request<SO>("GET", `/sales-orders/${id}`),
+  createSO: (customer_id: number, warehouse_id: number, lines: { item_id: number; qty: string; unit_price: string }[], key: string) =>
+    request<SO>("POST", "/sales-orders", { customer_id, warehouse_id, lines }, key),
+  confirmSO: (id: number, key: string) => request<SO>("POST", `/sales-orders/${id}/confirm`, undefined, key),
+  shipSO: (id: number, key: string) => request<SO>("POST", `/sales-orders/${id}/ship`, undefined, key),
+  invoiceSO: (id: number, key: string) => request<SO>("POST", `/sales-orders/${id}/invoice`, undefined, key),
+  paySO: (id: number, amount: string, key: string) => request<SO>("POST", `/sales-orders/${id}/payments`, { amount }, key),
+  soPayments: (id: number) => request<Payment[]>("GET", `/sales-orders/${id}/payments`),
 };
