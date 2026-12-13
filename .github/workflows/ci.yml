@@ -74,6 +74,8 @@ jobs:
           TOKEN=$(curl -fsS -d 'username=ci@example.com&password=long-password-123' localhost:8000/auth/login | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
           curl -fsS -H "Authorization: Bearer $TOKEN" localhost:8000/items
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/docs)" = "404"   # docs are off in production
+          # EMAIL_BACKEND=disabled: password reset by email answers 503
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"email":"ci@example.com"}' localhost:8000/auth/password-reset/request)" = "503"
       - name: End-to-end smoke test over HTTP, from inside the API container (standard library only)
         run: |
           docker compose exec -T api python -m app.bootstrap "Smoke Co" smoke@example.com 'smoke-password-123'

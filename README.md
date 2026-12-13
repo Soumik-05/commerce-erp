@@ -31,6 +31,15 @@ Sales order (draft -> confirmed -> shipped -> invoiced -> paid): `Dr COGS / Cr I
 - Size limits on lines, zero-price control, security headers, API docs off in production.
 - Request bodies: at most `MAX_BODY_BYTES` (default 1 MiB; 6 MiB under `/imports/`), refused with 413 before they
   are read. A request without a valid token gets 401 before its body is read or parsed.
+- Password reset by email (`POST /auth/password-reset/request`, then `/confirm` with the token and the new password):
+  the request always gets the same 202, given before any lookup, and the link is made and emailed after it (a
+  background task), so neither the answer nor its timing shows whether an address has an account. The link
+  (`PUBLIC_URL/app/#/reset-password?token=...`, the token in the fragment, which browsers never send to a server)
+  works once, for 30 minutes, for an active user; only a SHA-256 of the token is stored. Every bad link gets the
+  same 400. Limits per hour: 5 requests per address from all IPs (`RATE_RESET_EMAIL`), 20 per IP
+  (`RATE_RESET_IP`, also the cap on failed confirms from one IP). A reset ends every session that began before it
+  (tokens carry their issue time; `users.password_changed_at`), lifts the login lockout from that IP, and is in the
+  audit log with the request. With `EMAIL_BACKEND=disabled` the request answers 503.
 
 ## Database (PostgreSQL 16 in production; SQLite only for fast tests/dev)
 Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and a concurrent-approval race):
@@ -145,7 +154,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   smoke test passed) and CI runs them on every push; base images are not pinned by digest and there is no reverse
   proxy yet (roadmap 0.2.9). Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
 - No point-in-time recovery / WAL archiving, connection pooler, or replica. Backups are logical dumps.
-- Rate limiting is in-process (one worker); use Redis for several. No refresh tokens, MFA/SSO or password reset.
+- Rate limiting is in-process (one worker); use Redis for several. No refresh tokens or MFA/SSO.
 - No reversal/return documents, period close, partial shipments, reservations, multi-currency;
   GST is a flat rate (no CGST/SGST/IGST split, no e-invoicing).
 - No frontend and no AI layer yet. No monitoring beyond health check and logs. No load testing.

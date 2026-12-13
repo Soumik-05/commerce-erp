@@ -15,6 +15,17 @@ class RegisterTenant(BaseModel):
     _pw = field_validator("password")(_pw)
 
 
+class ResetRequest(BaseModel):
+    email: EmailStr
+    _lower = field_validator("email")(lambda v: v.lower())
+
+
+class ResetConfirm(BaseModel):
+    token: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=10)
+    _pw = field_validator("password")(_pw)
+
+
 class NewUser(BaseModel):
     email: EmailStr
     password: str = Field(min_length=10)

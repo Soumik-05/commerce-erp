@@ -60,8 +60,8 @@ STARTUP = ("from fastapi.testclient import TestClient\nfrom app.main import app\
            "    print('outbox', c.get('/dev/outbox').status_code)\n")
 
 
-def start_in_production(tmp_path, **env):
-    return run_py(STARTUP, ENV="production", SECRET_KEY="s" * 40,
+def start_in_production(tmp_path, then="", **env):
+    return run_py(STARTUP + then, ENV="production", SECRET_KEY="s" * 40,
                   DATABASE_URL=f"sqlite:///{tmp_path.as_posix()}/prod.db", **env)
 
 
@@ -84,8 +84,12 @@ def test_production_api_starts_with_smtp_and_has_no_outbox(tmp_path):
 
 
 def test_production_api_starts_with_email_disabled_and_says_so(tmp_path):
-    r = start_in_production(tmp_path, EMAIL_BACKEND="disabled")
-    assert r.returncode == 0 and r.stdout.split() == ["health", "200", "outbox", "404"], r.stdout + r.stderr[-1500:]
+    reset = ("    r = c.post('/auth/password-reset/request', json={'email': 'ann@acme.com'})\n"
+             "    print('reset', r.status_code, r.json()['detail'])\n")
+    r = start_in_production(tmp_path, then=reset, EMAIL_BACKEND="disabled")
+    assert r.returncode == 0 and r.stdout.splitlines() == [
+        "health 200", "outbox 404",
+        "reset 503 Password reset by email is not configured; ask an administrator"], r.stdout + r.stderr[-1500:]
     assert "WARNING erp Email is off (EMAIL_BACKEND=disabled)" in r.stderr
 
 

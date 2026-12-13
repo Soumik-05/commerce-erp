@@ -18,6 +18,10 @@ class Settings:
     rate_login_ip: int = int(os.getenv("RATE_LOGIN_IP", "20"))
     rate_login_email: int = int(os.getenv("RATE_LOGIN_EMAIL", "50"))
     rate_register_ip: int = int(os.getenv("RATE_REGISTER", "5"))         # attempts / hour
+    # password reset, per hour: requests for one address from all IPs (no mail-bombing a person), and requests from
+    # one IP for any address (no sweeping), which also caps failed confirms from one IP
+    rate_reset_email: int = int(os.getenv("RATE_RESET_EMAIL", "5"))
+    rate_reset_ip: int = int(os.getenv("RATE_RESET_IP", "20"))
     cors_origins: tuple = tuple(o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip())
     max_body_bytes: int = int(os.getenv("MAX_BODY_BYTES", str(1024 * 1024)))  # request body; /imports/* has its own
     max_lines: int = 200

@@ -120,6 +120,7 @@ def test_every_route_except_login_signup_and_health_refuses_a_missing_token_befo
             url = re.sub(r"\{[^}]+\}", "1", path)
             r = client.request(method, url, content=b"{not json", headers=JSON)
             assert r.status_code == 401, (method, path, r.status_code, r.text)
-    assert public == {("get", "/health"), ("post", "/auth/login"), ("post", "/auth/register-tenant")}
+    assert public == {("get", "/health"), ("post", "/auth/login"), ("post", "/auth/register-tenant"),
+                      ("post", "/auth/password-reset/request"), ("post", "/auth/password-reset/confirm")}  # 0.2.1
     r = client.post("/auth/register-tenant", content=b"{not json", headers=JSON)   # public: still validated
     assert r.status_code == 422

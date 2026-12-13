@@ -16,8 +16,11 @@ def verify_password(pw: str, hashed: str) -> bool:
 
 
 def create_token(user_id: int, tenant_id: int, role: str) -> str:
-    exp = datetime.now(timezone.utc) + timedelta(minutes=settings.token_minutes)
-    return jwt.encode({"sub": str(user_id), "tid": tenant_id, "role": role, "exp": exp},
+    now = datetime.now(timezone.utc)
+    # iat to the microsecond (a JWT NumericDate may have a fraction): a password reset ends every token issued
+    # before it (core.deps), and a login right after a reset must not count as before it
+    return jwt.encode({"sub": str(user_id), "tid": tenant_id, "role": role, "iat": now.timestamp(),
+                       "exp": now + timedelta(minutes=settings.token_minutes)},
                       settings.secret_key, algorithm=settings.algorithm)
 
 

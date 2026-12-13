@@ -192,6 +192,19 @@ def user(client, w, email, role):
     return login(client, email)
 
 
+def outbox(client, h, to=None):
+    """Emails the outbox backend kept, newest first, read through GET /dev/outbox as an admin (h) of their company."""
+    r = client.get("/dev/outbox", headers=h, params={"to": to} if to else None)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def reset_token(client, h, email, newest=0):
+    """The token in the newest reset email to email (newest=1: the one before), read from the outbox."""
+    bodies = [e["body"] for e in outbox(client, h, email) if e["subject"] == "Reset your password"]
+    return re.search(r"/app/#/reset-password\?token=([A-Za-z0-9_-]+)", bodies[newest]).group(1)
+
+
 def run_py(code, **env):
     """code in a fresh Python process; SECRET_KEY, ENV, DATABASE_URL and EMAIL_BACKEND only as given in env."""
     e = {k: v for k, v in os.environ.items() if k not in ("SECRET_KEY", "ENV", "DATABASE_URL", "EMAIL_BACKEND")}
