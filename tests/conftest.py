@@ -22,6 +22,7 @@ import urllib.request
 import uuid
 from contextlib import contextmanager
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -400,6 +401,22 @@ def stock_up(client, w, steel_qty="100", bolt_qty="400", steel_price="10", bolt_
     return po
 
 
+def bill_received(client, w, po_id, posting_date=None, ref=None, h=None) -> dict:
+    """Bills, at the PO prices, everything received on PO po_id and not billed yet: a matched bill, so it posts at once
+    (posting_date, default the company's today), owing the supplier what was received (0.2.7). Dated (the supplier's
+    invoice date) like the PO's last receipt. The bill."""
+    po = client.get(f"/purchase-orders/{po_id}", headers=w["h"]).json()
+    receipts = client.get(f"/purchase-orders/{po_id}/receipts", headers=w["h"]).json()
+    bills = client.get(f"/purchase-orders/{po_id}/bills", headers=w["h"]).json()
+    open_ = [(l, Decimal(l["received_qty"]) - Decimal(l["billed_qty"])) for l in po["lines"]]
+    body = {"vendor_ref": ref or f"INV-{po_id}-{len(bills) + 1}", "bill_date": receipts[-1]["posting_date"],
+            "lines": [{"line_id": l["id"], "qty": str(q), "unit_price": l["unit_price"]} for l, q in open_ if q > 0],
+            **({"posting_date": posting_date} if posting_date else {})}
+    r = client.post(f"/purchase-orders/{po_id}/bills", headers=h or w["h"], json=body)
+    assert r.status_code == 201 and r.json()["status"] == "posted", r.text
+    return r.json()
+
+
 # ---- helpers used by several test files
 def make_widgets(client, w, qty="10"):
     mo = client.post("/production-orders", headers=w["h"], json={"item_id": w["widget"], "warehouse_id": w["wh"], "qty": qty}).json()
@@ -467,7 +484,7 @@ def one_of_each(client, w, day) -> dict[str, tuple[str, dict]]:
         receipt = {"warehouse_id": w["wh"], "lines": [{"line_id": l["id"], "qty": l["qty"]} for l in po["lines"]]}
         if receive:
             post(f"/purchase-orders/{po['id']}/receive", {**receipt, **at})
-        return po["id"], receipt
+        return po, receipt
 
     def released():
         mo = post("/production-orders", {"item_id": w["widget"], "warehouse_id": w["wh"], "qty": "10"})
@@ -483,10 +500,15 @@ def one_of_each(client, w, day) -> dict[str, tuple[str, dict]]:
         return so["id"]
 
     received, _ = bought(True)
+    bill_received(client, w, received["id"], day)           # billed: payable
+    unbilled, _ = bought(True)
     pending, receipt = bought(False)
     post(f"/production-orders/{released()}/complete", at)     # 10 widgets to sell
-    return {"PO receipt": (f"/purchase-orders/{pending}/receive", receipt),
-            "supplier payment": (f"/purchase-orders/{received}/payments", {"amount": "100"}),
+    bill = {"vendor_ref": f"INV-{unbilled['id']}", "bill_date": day, "lines": [
+        {"line_id": l["id"], "qty": l["qty"], "unit_price": l["unit_price"]} for l in unbilled["lines"]]}
+    return {"PO receipt": (f"/purchase-orders/{pending['id']}/receive", receipt),
+            "supplier bill": (f"/purchase-orders/{unbilled['id']}/bills", bill),
+            "supplier payment": (f"/purchase-orders/{received['id']}/payments", {"amount": "100"}),
             "production completion": (f"/production-orders/{released()}/complete", {}),
             "shipment": (f"/sales-orders/{sold()}/ship", {}),
             "invoice": (f"/sales-orders/{sold('ship')}/invoice", {}),

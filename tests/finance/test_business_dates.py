@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import func, select
 
-from tests.conftest import book, make_widgets, posting_dates, signup, stock_up
+from tests.conftest import bill_received, book, make_widgets, posting_dates, signup, stock_up
 
 NOV_30_LATE = "2026-11-30T18:29:59+00:00"    # 23:59:59 on 30 November in India
 DEC_1_EARLY = "2026-11-30T18:30:00+00:00"    # 00:00:00 on 1 December in India, still 30 November in UTC
@@ -32,6 +32,7 @@ def test_every_posting_is_dated_with_the_company_date_in_india(client, world, bo
     assert make_widgets(client, w, "10")[1].status_code == 200
     so = sell(client, w)
     assert client.post(f"/sales-orders/{so['id']}/payments", headers=w["h"], json={"amount": "2360"}).status_code == 200
+    bill_received(client, w, po["id"])
     assert client.post(f"/purchase-orders/{po['id']}/payments", headers=w["h"], json={"amount": "100"}).status_code == 200
     other = signup(client, "Beta Foods", "admin@beta.com")
     workbook = book(Items=[["sku", "name", "kind", "uom", "reorder_level", "sale_price"], ["RICE", "Rice", "raw", "kg", 0, 0]],
@@ -42,7 +43,7 @@ def test_every_posting_is_dated_with_the_company_date_in_india(client, world, bo
     nov30, dec1 = date(2026, 11, 30), date(2026, 12, 1)
     journals, stock = posting_dates()
     assert journals == {("PO_RECEIPT", nov30), ("SO_SHIP", dec1), ("INVOICE", dec1), ("PAYMENT", dec1),
-                        ("SUPPLIER_PAYMENT", dec1), ("OPENING", dec1)}
+                        ("SUPPLIER_BILL", dec1), ("SUPPLIER_PAYMENT", dec1), ("OPENING", dec1)}
     assert stock == {("PO_RECEIPT", nov30), ("MO_CONSUME", dec1), ("MO_OUTPUT", dec1), ("SO_SHIP", dec1),
                      ("OPENING", dec1)}
 
@@ -62,7 +63,7 @@ def history(client, world, books_at):
     """Bought on 10 November, made and sold on 20 November, paid on 2 December (all at noon in India)."""
     w = world
     books_at("2026-11-10T06:30:00+00:00")
-    stock_up(client, w)                                       # inventory 1400 / AP 1400
+    stock_up(client, w)                                       # inventory 1400 / GRNI 1400 (0.2.7: not billed)
     books_at("2026-11-20T06:30:00+00:00")
     assert make_widgets(client, w, "10")[1].status_code == 200   # 10 widgets at 24 each, inside inventory
     so = sell(client, w)                                      # 4 widgets: COGS 96, sales 2000, GST 360
@@ -82,8 +83,8 @@ def balances(client, h, as_of=None):
 def test_the_trial_balance_and_the_pnl_can_be_run_as_of_a_date(client, history):
     h = history["h"]
     assert balances(client, h, "2026-11-09") == {}
-    assert balances(client, h, "2026-11-10") == {"1200": D(1400), "2000": D(-1400)}
-    nov = {"1100": D(2360), "1200": D(1304), "2000": D(-1400), "2100": D(-360), "4000": D(-2000), "5000": D(96)}
+    assert balances(client, h, "2026-11-10") == {"1200": D(1400), "2200": D(-1400)}
+    nov = {"1100": D(2360), "1200": D(1304), "2200": D(-1400), "2100": D(-360), "4000": D(-2000), "5000": D(96)}
     assert balances(client, h, "2026-11-30") == balances(client, h, "2026-12-01") == nov
     paid = {**{k: v for k, v in nov.items() if k != "1100"}, "1000": D(2360)}
     assert balances(client, h, "2026-12-02") == balances(client, h) == paid      # no date: everything

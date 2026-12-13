@@ -23,10 +23,10 @@ export default function PODetail() {
     <Page title={p.number} back="/purchase">
       <p><Badge status={p.status} /> {vendors.data?.find((v) => v.id === p.vendor_id)?.name}</p>
       <table>
-        <thead><tr><th>Item</th><th>Ordered</th><th>Received</th><th>Price</th></tr></thead>
-        <tbody>{p.lines.map((l) => <tr key={l.id}><td>{itemName(l.item_id)}</td><td>{l.qty}</td><td>{l.received_qty}</td><td>₹ {l.unit_price}</td></tr>)}</tbody>
+        <thead><tr><th>Item</th><th>Ordered</th><th>Received</th><th>Billed</th><th>Price</th></tr></thead>
+        <tbody>{p.lines.map((l) => <tr key={l.id}><td>{itemName(l.item_id)}</td><td>{l.qty}</td><td>{l.received_qty}</td><td>{l.billed_qty}</td><td>₹ {l.unit_price}</td></tr>)}</tbody>
       </table>
-      <p className="total">Total <b>₹ {p.total}</b> · Paid <b>₹ {p.paid}</b></p>
+      <p className="total">Total <b>₹ {p.total}</b> · Billed <b>₹ {p.billed}</b> · Paid <b>₹ {p.paid}</b></p>
       <ErrorBox error={act.error} />
 
       {p.status === "draft" && can("purchase.approve") && (
@@ -65,7 +65,7 @@ export default function PODetail() {
         }}>
           <label>Pay supplier (₹)<input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
           <button className="primary" disabled={act.busy || !isPositive(amount, 2)}>Record payment</button>
-          <p className="muted">You can pay up to the value of goods received so far.</p>
+          <p className="muted">You can pay up to what the supplier has billed and is not paid yet.</p>
         </form>
       )}
     </Page>

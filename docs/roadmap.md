@@ -290,7 +290,8 @@ payable moves from the receipt to the bill:
     AP), so they stay payable as before and cannot be billed again.
 - Status: in progress. Done: company settings and the bill price limits (commit "Company settings: the PO approval
   limit and the supplier bill price limits"); supplier payment terms (commit "Payment terms on vendors and
-  customers").
+  customers"); receipts owed through GRNI, supplier bills posted or held, payments up to the billed amount, and the
+  cut-over (commit "Receipts owe GRNI; supplier bills move it to payables").
 
 **0.2.8 Missing frontend screens**, in this order, each with the backend endpoints it needs first:
 1. Sales orders, invoices and payments (order list, create, confirm, ship, invoice, receive payment).

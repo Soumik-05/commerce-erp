@@ -9,7 +9,7 @@ from app.core.idempotency import _run
 from app.core.schemas import PaymentIn, ReverseIn
 
 from . import service as procurement
-from .schemas import POIn, ReasonIn, ReceiveIn, po_dict, receipt_dict
+from .schemas import BillIn, POIn, ReasonIn, ReceiveIn, bill_dict, po_dict, receipt_dict
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 
@@ -46,6 +46,22 @@ def reverse_po_receipt(po_id: int, receipt_id: int, b: ReverseIn, ctx: Ctx = Dep
     return _run(db, ctx, key, f"po.receipt.reverse.{po_id}.{receipt_id}",
                 lambda: procurement.reverse_receipt(db, ctx, po_id, receipt_id, b.reason, b.posting_date), po_dict,
                 b.model_dump_json(exclude_none=True))
+
+
+@router.post("/purchase-orders/{po_id}/bills", status_code=201)
+def create_bill(po_id: int, b: BillIn, ctx: Ctx = Depends(require("finance.write")), db: Session = Depends(get_db),
+                key: str | None = Idem):
+    """A supplier's invoice against the PO's received lines: posted at once (Dr GRNI, Cr AP, the difference to Purchase
+    Price Variance) or, with a unit price beyond the company's limits, held for approval."""
+    return _run(db, ctx, key, f"po.bill.{po_id}", lambda: procurement.create_bill(
+        db, ctx, po_id, b.vendor_ref, b.bill_date, b.due_date, [l.model_dump() for l in b.lines], b.posting_date),
+        bill_dict, b.model_dump_json(exclude_none=True))
+
+
+@router.get("/purchase-orders/{po_id}/bills")
+def po_bills(po_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
+    """The PO's supplier bills, oldest first, with their lines."""
+    return out([bill_dict(x) for x in procurement.bills(db, ctx.tenant_id, po_id)])
 
 
 @router.get("/purchase-orders/{po_id}/payments")

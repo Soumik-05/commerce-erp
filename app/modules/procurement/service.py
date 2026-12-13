@@ -1,7 +1,8 @@
+import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.audit import audit
@@ -15,14 +16,23 @@ from app.modules.identity import service as identity
 from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
 
-from .models import GoodsReceipt, GoodsReceiptLine, POLine, PurchaseOrder
+from .models import GoodsReceipt, GoodsReceiptLine, POLine, PurchaseOrder, SupplierBill, SupplierBillLine
 
-CENT = Decimal("0.01")
+CENT, Q4 = Decimal("0.01"), Decimal("0.0001")
+GRNI, AP, PPV = "2200", "2000", "5100"   # Goods Received Not Invoiced, Accounts Payable, Purchase Price Variance
+NOT_BILLABLE = "Bill exceeds received, unbilled quantity"
+_NOT_IN_KEY = re.compile(r"[\s\-\u2010-\u2015./\\]")    # spaces, dashes, dots and slashes
 
 
 def _postings(po_id: int) -> list[tuple[str, int]]:
     """The journal entries of a PO: its postings, kept in date order."""
-    return [("PO_RECEIPT", po_id), ("SUPPLIER_PAYMENT", po_id)]
+    return [("PO_RECEIPT", po_id), ("SUPPLIER_BILL", po_id), ("SUPPLIER_PAYMENT", po_id)]
+
+
+def invoice_key(ref: str) -> str:
+    """A supplier's invoice number as compared for duplicates: upper case, without spaces, dashes, dots and slashes, so
+    "INV-001", "inv 001" and "INV001" are one bill."""
+    return _NOT_IN_KEY.sub("", ref).upper()
 
 
 def create_po(db: Session, ctx: Ctx, vendor_id: int, lines: list[dict]) -> PurchaseOrder:
@@ -125,7 +135,7 @@ def receive_po(db: Session, ctx: Ctx, po_id: int, warehouse_id: int,
                                       ledger_id=moved.ledger_id))
         ln.received_qty += r["qty"]
     entry = finance.post_journal(db, ctx.tenant_id, "PO_RECEIPT", po.id, f"Goods received {po.number}",
-                                 [("1200", total, 0), ("2000", 0, total)], entry_date=day, user_id=ctx.user_id)
+                                 [("1200", total, 0), (GRNI, 0, total)], entry_date=day, user_id=ctx.user_id)
     receipt = GoodsReceipt(tenant_id=ctx.tenant_id, number=next_number(db, ctx.tenant_id, "GRN"), po_id=po.id,
                            warehouse_id=warehouse_id, entry_date=day, value=total, entry_id=entry.id,
                            created_by=ctx.user_id, lines=lines)
@@ -161,23 +171,18 @@ def cancel_po(db: Session, ctx: Ctx, po_id: int, reason: str) -> PurchaseOrder:
     return po
 
 
-def received_value(db: Session, ctx: Ctx, po_id: int) -> Decimal:
-    """What we owe for goods actually received, taken from the stock ledger (the same figures the
-    receipt journals used), so payable can never drift from the books by a rounding cent."""
-    return inventory.ledger_value(db, ctx.tenant_id, "PO_RECEIPT", po_id)
-
-
 def pay_vendor(db: Session, ctx: Ctx, po_id: int, amount: Decimal, posting_date: date | None = None) -> PurchaseOrder:
-    """Supplier payment: Dr Accounts Payable / Cr Cash. Only for goods already received."""
+    """Supplier payment: Dr Accounts Payable / Cr Cash, up to the billed, unpaid amount (posted bills, and receipts
+    posted before bills existed)."""
     po = get_po(db, ctx, po_id)
     if po.status not in ("partially_received", "received"):
         raise DomainError(409, f"Nothing to pay: PO is {po.status}")
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
-    due = received_value(db, ctx, po.id) - po.paid
+    due = po.billed - po.paid
     if amount <= 0 or amount > due:
-        raise DomainError(409, "Payment must be positive and not exceed the amount due", {"due": str(due)})
+        raise DomainError(409, "Payment must be positive and not exceed the amount due", {"due": str(due.quantize(CENT))})
     finance.post_journal(db, ctx.tenant_id, "SUPPLIER_PAYMENT", po.id, f"Supplier payment {po.number}",
-                         [("2000", amount, 0), ("1000", 0, amount)], entry_date=day, user_id=ctx.user_id)
+                         [(AP, amount, 0), ("1000", 0, amount)], entry_date=day, user_id=ctx.user_id)
     po.paid += amount
     audit(db, ctx, "purchase_order", po.id, "payment", {"amount": str(amount), "posting_date": day.isoformat()})
     return po
@@ -218,10 +223,11 @@ def receipts(db: Session, tenant_id: int, po_id: int) -> list[GoodsReceipt]:
 
 def reverse_receipt(db: Session, ctx: Ctx, po_id: int, receipt_id: int, reason: str,
                     posting_date: date | None = None) -> PurchaseOrder:
-    """Undoes one receipt: its stock goes back out at the value it came in with, its entry is reversed (Dr Payables /
-    Cr Inventory) and its quantities count as not received; the PO is approved or partially received again. 409 if some
-    of a received item has left that warehouse since (the stock may have been used: a return to the vendor corrects
-    that, roadmap 1.9), or if the PO would then be paid for more than it has received."""
+    """Undoes one receipt: its stock goes back out at the value it came in with, its entry is reversed (Dr GRNI, or Dr
+    Payables for a receipt from before bills, / Cr Inventory) and its quantities count as not received; the PO is
+    approved or partially received again. 409 if some of a received item has left that warehouse since (the stock may
+    have been used: a return to the vendor corrects that, roadmap 1.9); if a line would keep more billed than received
+    (its bills go first); or, for a receipt from before bills, if the PO would be paid more than it then owes."""
     po = get_po(db, ctx, po_id)
     receipt = db.scalar(select(GoodsReceipt).where(GoodsReceipt.tenant_id == ctx.tenant_id, GoodsReceipt.id == receipt_id,
                                                    GoodsReceipt.po_id == po.id)
@@ -231,18 +237,148 @@ def reverse_receipt(db: Session, ctx: Ctx, po_id: int, receipt_id: int, reason: 
     if receipt.status == "reversed":
         raise DomainError(409, "Already reversed")
     identity.ensure_may_reverse(ctx, {receipt.created_by})
-    received_after = received_value(db, ctx, po.id) - receipt.value
-    if received_after < po.paid:
-        raise DomainError(409, "Reverse the supplier payments first",
-                          {"paid": str(po.paid.quantize(CENT)), "received_after": str(received_after.quantize(CENT))})
+    by_id = {ln.id: ln for ln in po.lines}
+    if receipt.payable_at_receipt:                   # counted as billed: the PO owes less after it
+        payable_after = po.billed - receipt.value
+        if payable_after < po.paid:
+            raise DomainError(409, "Reverse the supplier payments first",
+                              {"paid": str(po.paid.quantize(CENT)), "payable_after": str(payable_after.quantize(CENT))})
+    else:
+        for ln in receipt.lines:
+            pl = by_id[ln.po_line_id]
+            if pl.received_qty - ln.qty < pl.billed_qty:
+                raise DomainError(409, "Reverse the supplier bills first", {
+                    "line_id": pl.id, "billed": str(pl.billed_qty.quantize(Q4)),
+                    "received_after": str((pl.received_qty - ln.qty).quantize(Q4))})
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
     inventory.reverse(db, ctx, [ln.ledger_id for ln in receipt.lines], entry_date=day)
     finance.reverse_entry(db, ctx, receipt.entry_id, f"Reversal of receipt {receipt.number}", entry_date=day)
-    by_id = {ln.id: ln for ln in po.lines}
     for ln in receipt.lines:
         by_id[ln.po_line_id].received_qty -= ln.qty
+        if receipt.payable_at_receipt:
+            by_id[ln.po_line_id].billed_qty -= ln.qty
+    if receipt.payable_at_receipt:
+        po.billed -= receipt.value
     po.status = "approved" if all(ln.received_qty == 0 for ln in po.lines) else "partially_received"
     receipt.status = "reversed"
     audit(db, ctx, "purchase_order", po.id, "reverse_receipt", {"receipt_id": receipt.id, "number": receipt.number,
           "reason": reason, "value": str(receipt.value), "posting_date": day.isoformat()})
     return po
+
+
+# ---- supplier bills (three-way match: PO line, receipt, bill)
+def bills(db: Session, tenant_id: int, po_id: int) -> list[SupplierBill]:
+    """The PO's supplier bills, oldest first, lines loaded."""
+    po = find_po(db, tenant_id, po_id)
+    return list(db.scalars(select(SupplierBill).where(SupplierBill.tenant_id == tenant_id, SupplierBill.po_id == po.id)
+                           .options(selectinload(SupplierBill.lines)).order_by(SupplierBill.id)))
+
+
+def _sums(db: Session, tenant_id: int, q, line_col, ids: list[int]) -> dict[int, tuple[Decimal, Decimal]]:
+    rows = db.execute(q.where(line_col.in_(ids)).group_by(line_col)).all()
+    return {i: (Decimal(str(qty)), Decimal(str(value))) for i, qty, value in rows}
+
+
+def grni_open(db: Session, tenant_id: int, po_line_ids: list[int]) -> dict[int, tuple[Decimal, Decimal]]:
+    """Per PO line: the quantity and value received through GRNI (posted receipts not payable at receipt) and not yet
+    cleared by a posted bill. Their total is the GRNI account's balance."""
+    got = _sums(db, tenant_id, select(GoodsReceiptLine.po_line_id, func.sum(GoodsReceiptLine.qty), func.sum(GoodsReceiptLine.value))
+                .join(GoodsReceipt, and_(GoodsReceipt.tenant_id == GoodsReceiptLine.tenant_id,
+                                         GoodsReceipt.id == GoodsReceiptLine.receipt_id))
+                .where(GoodsReceiptLine.tenant_id == tenant_id, GoodsReceipt.status == "posted",
+                       GoodsReceipt.payable_at_receipt.is_(False)), GoodsReceiptLine.po_line_id, po_line_ids)
+    cleared = _sums(db, tenant_id, select(SupplierBillLine.po_line_id, func.sum(SupplierBillLine.qty),
+                                          func.sum(SupplierBillLine.grni_value))
+                    .join(SupplierBill, and_(SupplierBill.tenant_id == SupplierBillLine.tenant_id,
+                                             SupplierBill.id == SupplierBillLine.bill_id))
+                    .where(SupplierBillLine.tenant_id == tenant_id, SupplierBill.status == "posted"),
+                    SupplierBillLine.po_line_id, po_line_ids)
+    zero = (Decimal("0"), Decimal("0"))
+    return {i: (got.get(i, zero)[0] - cleared.get(i, zero)[0], got.get(i, zero)[1] - cleared.get(i, zero)[1])
+            for i in po_line_ids}
+
+
+def _post_bill(db: Session, ctx: Ctx, po: PurchaseOrder, bill: SupplierBill, day: date) -> None:
+    """Posts a bill dated day: Dr GRNI at the received value being billed (per line, its share of what is open in GRNI;
+    the bill that takes a line's last open quantity clears all of it), Cr AP at the bill amount, the difference to
+    Purchase Price Variance. The supplier may then be paid the bill."""
+    open_ = grni_open(db, ctx.tenant_id, [ln.po_line_id for ln in bill.lines])
+    for ln in bill.lines:
+        qty, value = open_[ln.po_line_id]
+        ln.grni_value = value if ln.qty >= qty else (value * ln.qty / qty).quantize(CENT)
+    cleared = sum((ln.grni_value for ln in bill.lines), Decimal("0"))
+    variance = bill.value - cleared
+    lines = [(GRNI, cleared, 0), (AP, 0, bill.value)]
+    lines.append((PPV, variance, 0) if variance > 0 else (PPV, 0, -variance))
+    entry = finance.post_journal(db, ctx.tenant_id, "SUPPLIER_BILL", po.id,
+                                 f"Supplier bill {bill.number} ({bill.vendor_ref}) for {po.number}", lines,
+                                 entry_date=day, user_id=ctx.user_id)
+    bill.status, bill.entry_id, bill.entry_date, bill.variance = "posted", entry.id, day, variance
+    po.billed += bill.value
+
+
+def create_bill(db: Session, ctx: Ctx, po_id: int, vendor_ref: str, bill_date: date, due_date: date | None,
+                lines: list[dict], posting_date: date | None = None) -> SupplierBill:
+    """A supplier's invoice against the PO's received lines. Each line takes at most its line's received, unbilled
+    quantity (409 otherwise: never held). If every line's unit price is within the company's limits of the PO price
+    (percentage and line amount), the bill posts at once; otherwise the whole bill is held for approval, its quantities
+    taken meanwhile. One live bill per supplier invoice number (compared by invoice_key)."""
+    po = get_po(db, ctx, po_id)
+    key = invoice_key(vendor_ref)
+    if not key:
+        raise DomainError(422, "A supplier invoice number needs a letter or a digit")
+    today = finance.today(db, ctx.tenant_id)
+    if bill_date > today:
+        raise DomainError(422, "The bill date cannot be in the future", {"today": today.isoformat()})
+    if due_date is not None and due_date < bill_date:
+        raise DomainError(422, "The due date cannot be before the bill date")
+    by_id, seen = {ln.id: ln for ln in po.lines}, set()
+    for r in lines:
+        if r["line_id"] not in by_id:
+            raise DomainError(422, f"Line {r['line_id']} is not on this PO")
+        if r["line_id"] in seen:
+            raise DomainError(422, "A PO line can be billed only once per bill", {"line_id": r["line_id"]})
+        seen.add(r["line_id"])
+    for r in lines:
+        ln = by_id[r["line_id"]]
+        billable = ln.received_qty - ln.billed_qty
+        if r["qty"] > billable:
+            raise DomainError(409, NOT_BILLABLE, {"line_id": ln.id, "billable": str(billable.quantize(Q4))})
+    partners.lock_partner(db, ctx.tenant_id, po.vendor_id)   # one live bill per invoice number, per supplier
+    dup = db.scalar(select(SupplierBill).where(SupplierBill.tenant_id == ctx.tenant_id,
+                                               SupplierBill.vendor_id == po.vendor_id, SupplierBill.vendor_ref_key == key,
+                                               SupplierBill.status.in_(("held", "posted"))))
+    if dup:
+        raise DomainError(409, "This supplier bill is already recorded", {"bill_id": dup.id, "number": dup.number})
+    limits = identity.tenant_settings(db, ctx.tenant_id)
+    bill_lines, total = [], Decimal("0")
+    for r in lines:
+        ln = by_id[r["line_id"]]
+        diff = abs(r["unit_price"] - ln.unit_price)
+        held = [name for name, over in (("price_pct", diff * 100 > ln.unit_price * limits.bill_price_tolerance_pct),
+                                        ("price_amount", diff * r["qty"] > limits.bill_price_tolerance_amount)) if over]
+        value = (r["qty"] * r["unit_price"]).quantize(CENT)
+        bill_lines.append(SupplierBillLine(po_line_id=ln.id, item_id=ln.item_id, qty=r["qty"].quantize(Q4),
+                                           unit_price=r["unit_price"].quantize(CENT), value=value,
+                                           held_for=",".join(held) or None))
+        total += value
+    if total > MAX_DOC_TOTAL:
+        raise DomainError(422, "Bill total is too large")
+    held = any(bl.held_for for bl in bill_lines)
+    day = None if held else finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
+    for r in lines:
+        by_id[r["line_id"]].billed_qty += r["qty"]
+    terms = partners.get_partner(db, po.vendor_id).payment_terms_days
+    bill = SupplierBill(tenant_id=ctx.tenant_id, number=next_number(db, ctx.tenant_id, "BILL"), po_id=po.id,
+                        vendor_id=po.vendor_id, vendor_ref=vendor_ref, vendor_ref_key=key, bill_date=bill_date,
+                        due_date=due_date or bill_date + timedelta(days=terms), status="held", value=total,
+                        created_by=ctx.user_id, lines=bill_lines)
+    db.add(bill)
+    db.flush()
+    if day:
+        _post_bill(db, ctx, po, bill, day)
+    audit(db, ctx, "purchase_order", po.id, "bill", {
+        "bill_id": bill.id, "number": bill.number, "vendor_ref": vendor_ref, "value": str(total), "status": bill.status,
+        **({"posting_date": day.isoformat(), "variance": str(bill.variance)} if day else
+           {"held_for": {str(bl.po_line_id): bl.held_for.split(",") for bl in bill_lines if bl.held_for}})})
+    return bill

@@ -110,7 +110,7 @@ def test_posting_into_a_closed_period_is_refused_for_every_document_type(client,
     assert reopen(client, h, "2026-11").status_code == 200
     for kind, (path, body) in todo.items():                                         # open again: allowed
         r = call(client, h, path, body, "2026-11-20")
-        assert r.status_code == 200, (kind, r.text)
+        assert r.status_code in (200, 201), (kind, r.text)                     # a bill is created: 201
     assert [len(audited(client, h, a)) for a in ("close", "reopen")] == [1, 1]
 
 

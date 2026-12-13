@@ -1,0 +1,345 @@
+"""Supplier bills with three-way match (roadmap 0.2.7). A receipt owes the supplier through GRNI (Dr Inventory / Cr
+GRNI at the PO price); a bill against received PO lines moves it to payables (Dr GRNI at the received value being
+billed, Cr AP at the bill amount, the difference to Purchase Price Variance), and only billed, unpaid amounts are paid.
+A bill line priced beyond either company limit holds the whole bill for approval; one over the received, unbilled
+quantity is refused."""
+import importlib.util
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+
+from tests.conftest import posting_counts, signup, user
+
+TODAY = "2026-12-13"          # the company's today in these tests (noon in India)
+NOT_BILLABLE = "Bill exceeds received, unbilled quantity"
+DUPLICATE = "This supplier bill is already recorded"
+
+
+def D(x):
+    return Decimal(str(x))
+
+
+@pytest.fixture
+def w(world, books_at):
+    books_at("2026-12-13T06:30:00+00:00")
+    return world
+
+
+def balances(client, h) -> dict:
+    tb = client.get("/reports/trial-balance", headers=h).json()
+    assert D(tb["total_debit"]) == D(tb["total_credit"])
+    return {a["code"]: D(a["balance"]) for a in tb["accounts"]}
+
+
+def refused(r, status, error):
+    assert (r.status_code, r.json().get("error")) == (status, error), r.text
+    return r.json()["detail"]
+
+
+def me(client, h) -> int:
+    return client.get("/me", headers=h).json()["id"]
+
+
+def received(client, w, steel="100", bolt="400", price="10", got=None, vendor=None) -> dict:
+    """An approved PO for steel at price and bolts at 1, received in full or as got ({"steel": qty, ...}): the PO."""
+    po = client.post("/purchase-orders", headers=w["h"], json={"vendor_id": vendor or w["vendor"], "lines": [
+        {"item_id": w["steel"], "qty": steel, "unit_price": price}, {"item_id": w["bolt"], "qty": bolt, "unit_price": "1"}]})
+    assert po.status_code == 201, po.text
+    po = po.json()
+    assert client.post(f"/purchase-orders/{po['id']}/approve", headers=w["h"]).status_code == 200
+    got = {"steel": steel, "bolt": bolt} if got is None else got
+    if got:
+        receive(client, w, po, **got)
+    return po
+
+
+def receive(client, w, po, **qty):
+    lines = {l["item_id"]: l["id"] for l in po["lines"]}
+    r = client.post(f"/purchase-orders/{po['id']}/receive", headers=w["h"], json={
+        "warehouse_id": w["wh"], "lines": [{"line_id": lines[w[k]], "qty": v} for k, v in qty.items()]})
+    assert r.status_code == 200, r.text
+
+
+def bill(client, w, po, ref="INV-001", h=None, bill_date=TODAY, **lines):
+    """POST a bill against po: steel=(qty, unit price), bolt=(qty, unit price)."""
+    ids = {l["item_id"]: l["id"] for l in po["lines"]}
+    return client.post(f"/purchase-orders/{po['id']}/bills", headers=h or w["h"], json={
+        "vendor_ref": ref, "bill_date": bill_date,
+        "lines": [{"line_id": ids[w[k]], "qty": q, "unit_price": p} for k, (q, p) in lines.items()]})
+
+
+def pay(client, w, po, amount):
+    return client.post(f"/purchase-orders/{po['id']}/payments", headers=w["h"], json={"amount": amount})
+
+
+def fresh(client, w, po) -> dict:
+    return client.get(f"/purchase-orders/{po['id']}", headers=w["h"]).json()
+
+
+def test_a_receipt_owes_grni_and_a_matched_bill_moves_it_to_payables(client, w):
+    po = received(client, w)
+    b = balances(client, w["h"])
+    assert (b["1200"], b["2200"], b["2000"]) == (1400, -1400, 0)
+    r = bill(client, w, po, steel=("100", "10"), bolt=("400", "1"))
+    assert r.status_code == 201, r.text
+    got = r.json()
+    lines = {l["item_id"]: l["id"] for l in po["lines"]}
+    assert got == {
+        "id": got["id"], "number": "BILL-00001", "po_id": po["id"], "vendor_id": w["vendor"], "vendor_ref": "INV-001",
+        "bill_date": TODAY, "due_date": "2027-01-12", "status": "posted", "value": "1400.00", "variance": "0.00",
+        "posting_date": TODAY, "created_by": me(client, w["h"]), "approved_by": None, "lines": [
+            {"po_line_id": lines[w["steel"]], "item_id": w["steel"], "qty": "100.0000", "unit_price": "10.00",
+             "value": "1000.00", "grni_value": "1000.00", "held_for": []},
+            {"po_line_id": lines[w["bolt"]], "item_id": w["bolt"], "qty": "400.0000", "unit_price": "1.00",
+             "value": "400.00", "grni_value": "400.00", "held_for": []}]}
+    b = balances(client, w["h"])
+    assert (b["1200"], b["2200"], b["2000"], b["5100"]) == (1400, 0, -1400, 0)
+    now = fresh(client, w, po)
+    assert (now["billed"], [l["billed_qty"] for l in now["lines"]]) == ("1400.00", ["100.0000", "400.0000"])
+    assert client.get(f"/purchase-orders/{po['id']}/bills", headers=w["h"]).json() == [got]
+    assert client.get("/reports/stock-ledger/reconcile", headers=w["h"]).json()["consistent"]
+
+
+def test_price_differences_within_both_limits_go_to_price_variance(client, w):
+    po = received(client, w)
+    r = bill(client, w, po, steel=("100", "10.20"), bolt=("400", "0.98"))   # +2% (20.00) and -2% (8.00): the limits
+    assert r.status_code == 201, r.text
+    assert (r.json()["status"], r.json()["value"], r.json()["variance"]) == ("posted", "1412.00", "12.00")
+    b = balances(client, w["h"])
+    assert (b["2200"], b["2000"], b["5100"]) == (0, -1412, 12)          # paying more than received: an expense
+    cheaper = received(client, w, bolt="1", got={"steel": "100"})
+    r = bill(client, w, cheaper, ref="INV-002", steel=("100", "9.80"))
+    assert (r.json()["status"], r.json()["variance"]) == ("posted", "-20.00")
+    b = balances(client, w["h"])
+    assert (b["2200"], b["2000"], b["5100"], b["1200"]) == (0, -2392, -8, 2400)   # inventory stays at the PO price
+
+
+@pytest.mark.parametrize("qty, po_price, bill_price, held_for", [
+    ("10", "10", "10.21", ["price_pct"]),                     # 2.1% over, 2.10 in all
+    ("10", "10", "9.79", ["price_pct"]),                      # 2.1% under
+    ("1000", "100", "101", ["price_amount"]),                 # 1%, but 1000.00 in all
+    ("1000", "100", "90", ["price_pct", "price_amount"]),
+    ("1000", "25", "25.50", []),                              # exactly 2% and exactly 500.00: posts
+])
+def test_a_bill_line_beyond_either_limit_holds_the_whole_bill(client, w, qty, po_price, bill_price, held_for):
+    po = received(client, w, steel=qty, price=po_price)
+    counts, before = posting_counts(), balances(client, w["h"])
+    r = bill(client, w, po, steel=(qty, bill_price), bolt=("400", "1"))
+    assert r.status_code == 201, r.text
+    got = r.json()
+    assert [l["held_for"] for l in got["lines"]] == [held_for, []]
+    if not held_for:
+        assert got["status"] == "posted"
+        return
+    assert (got["status"], got["variance"], got["posting_date"], [l["grni_value"] for l in got["lines"]]) == \
+        ("held", None, None, [None, None])
+    assert posting_counts() == counts and balances(client, w["h"]) == before    # nothing posted
+    now = fresh(client, w, po)
+    assert (now["billed"], [l["billed_qty"] for l in now["lines"]]) == ("0.00", [f"{qty}.0000", "400.0000"])
+    detail = refused(bill(client, w, po, ref="INV-002", bolt=("1", "1")), 409, NOT_BILLABLE)   # held: taken
+    assert detail["billable"] == "0.0000"
+    assert refused(pay(client, w, po, "1"), 409, "Payment must be positive and not exceed the amount due") == \
+        {"due": "0.00"}
+
+
+def test_the_company_sets_the_limits(client, w):
+    po = received(client, w)
+    assert bill(client, w, po, steel=("10", "10.40")).json()["status"] == "held"          # 4% over the default 2%
+    assert client.patch("/company/settings", headers=w["h"], json={"bill_price_tolerance_pct": "5"}).status_code == 200
+    assert bill(client, w, po, ref="INV-002", steel=("10", "10.40")).json()["status"] == "posted"
+    assert client.patch("/company/settings", headers=w["h"], json={"bill_price_tolerance_amount": "0"}).status_code == 200
+    assert bill(client, w, po, ref="INV-003", steel=("10", "10.01")).json()["status"] == "held"  # 0.10 over 0
+    assert bill(client, w, po, ref="INV-004", steel=("10", "10")).json()["status"] == "posted"   # no difference
+
+
+def test_a_bill_never_exceeds_the_received_unbilled_quantity(client, w):
+    po = received(client, w, got={"steel": "60"})          # ordered 100 steel and 400 bolts; received 60 steel
+    steel, bolt = (l["id"] for l in po["lines"])
+    counts = posting_counts()
+    assert refused(bill(client, w, po, ref="A", steel=("60.0001", "10")), 409, NOT_BILLABLE) == \
+        {"line_id": steel, "billable": "60.0000"}
+    assert refused(bill(client, w, po, ref="A", bolt=("1", "1")), 409, NOT_BILLABLE) == {"line_id": bolt, "billable": "0.0000"}
+    assert posting_counts() == counts
+    assert bill(client, w, po, ref="A", steel=("40", "10")).status_code == 201
+    assert refused(bill(client, w, po, ref="B", steel=("20.0001", "10")), 409, NOT_BILLABLE)["billable"] == "20.0000"
+    assert bill(client, w, po, ref="B", steel=("20", "10")).status_code == 201
+    counts = posting_counts()
+    assert refused(bill(client, w, po, ref="C", steel=("0.0001", "10")), 409, NOT_BILLABLE)["billable"] == "0.0000"
+    receive(client, w, po, steel="40")                      # more received: billable again
+    assert bill(client, w, po, ref="C", steel=("40", "10")).status_code == 201
+    assert fresh(client, w, po)["billed"] == "1000.00"
+    unreceived = received(client, w, got={})
+    refused(bill(client, w, unreceived, ref="D", steel=("1", "10")), 409, NOT_BILLABLE)
+    path, body = f"/purchase-orders/{po['id']}/bills", {"vendor_ref": "E", "bill_date": TODAY}
+    r = client.post(path, headers=w["h"], json={**body, "lines": [{"line_id": unreceived["lines"][0]["id"], "qty": "1",
+                                                                     "unit_price": "10"}]})
+    assert refused(r, 422, f"Line {unreceived['lines'][0]['id']} is not on this PO") is None
+    r = client.post(path, headers=w["h"], json={**body, "lines": [{"line_id": steel, "qty": "1", "unit_price": "10"}] * 2})
+    assert refused(r, 422, "A PO line can be billed only once per bill") == {"line_id": steel}
+    for bad in ([], [{"line_id": steel, "qty": "0", "unit_price": "10"}], [{"line_id": steel, "qty": "1", "unit_price": "-1"}],
+                [{"line_id": steel, "qty": "1", "unit_price": "1.001"}]):
+        assert client.post(path, headers=w["h"], json={**body, "lines": bad}).status_code == 422
+
+
+def test_the_same_supplier_invoice_is_recorded_once(client, w):
+    a, b = received(client, w), received(client, w)
+    first = bill(client, w, a, ref="INV-001", steel=("10", "10")).json()
+    counts = posting_counts()
+    for ref in ("INV-001", "inv 001", "INV001", "i.n/v 0-01", " Inv-001 "):
+        assert refused(bill(client, w, b, ref=ref, steel=("10", "10")), 409, DUPLICATE) == \
+            {"bill_id": first["id"], "number": first["number"]}, ref
+    assert posting_counts() == counts
+    other = client.post("/partners", headers=w["h"], json={"kind": "vendor", "name": "Other Steel"}).json()["id"]
+    elsewhere = received(client, w, vendor=other)
+    r = bill(client, w, elsewhere, ref="INV-001", steel=("10", "10"))           # another supplier's INV-001
+    assert r.status_code == 201 and r.json()["vendor_ref"] == "INV-001"
+    assert bill(client, w, b, ref="INV/001/A", steel=("10", "10")).status_code == 201
+    for ref in ("", "x" * 51):
+        assert bill(client, w, b, ref=ref, steel=("1", "10")).status_code == 422
+    for ref in (" ", "-./", " - / . "):
+        refused(bill(client, w, b, ref=ref, steel=("1", "10")), 422, "A supplier invoice number needs a letter or a digit")
+
+
+def test_a_bill_has_its_supplier_date_and_a_due_date(client, w):
+    slow = client.post("/partners", headers=w["h"], json={"kind": "vendor", "name": "Slow Pay",
+                                                           "payment_terms_days": 45}).json()["id"]
+    po = received(client, w, vendor=slow)
+    got = bill(client, w, po, ref="S1", bill_date="2026-12-01", steel=("10", "10")).json()
+    assert (got["bill_date"], got["due_date"], got["posting_date"]) == ("2026-12-01", "2027-01-15", TODAY)
+    ids = {l["item_id"]: l["id"] for l in po["lines"]}
+    path = f"/purchase-orders/{po['id']}/bills"
+
+    def post(ref="S2", **body):
+        return client.post(path, headers=w["h"], json={"vendor_ref": ref, "lines": [
+            {"line_id": ids[w["steel"]], "qty": "1", "unit_price": "10"}], **body})
+    assert post(bill_date="2026-12-01", due_date="2026-12-01").json()["due_date"] == "2026-12-01"
+    counts = posting_counts()
+    refused(post(bill_date="2026-12-02", due_date="2026-12-01"), 422, "The due date cannot be before the bill date")
+    assert refused(post(bill_date="2026-12-14"), 422, "The bill date cannot be in the future") == {"today": TODAY}
+    for bad in ({}, {"bill_date": None}, {"bill_date": "2026-02-30"}, {"bill_date": "2026-12-01", "due_date": "soon"}):
+        assert post(**bad).status_code == 422, bad
+    assert posting_counts() == counts
+    assert post("S3", bill_date="2025-01-15").json()["due_date"] == "2025-03-01"   # an old invoice is still a bill
+
+
+def test_payments_are_limited_to_the_billed_unpaid_amount(client, w):
+    po = received(client, w)                                # 1400.00 received, nothing billed
+    too_much = "Payment must be positive and not exceed the amount due"
+    assert refused(pay(client, w, po, "1"), 409, too_much) == {"due": "0.00"}
+    assert bill(client, w, po, steel=("50", "10")).status_code == 201
+    assert refused(pay(client, w, po, "500.01"), 409, too_much) == {"due": "500.00"}
+    assert pay(client, w, po, "500").status_code == 200
+    b = balances(client, w["h"])
+    assert (b["2000"], b["2200"], b["1000"]) == (0, -900, -500)
+    assert bill(client, w, po, ref="INV-002", steel=("50", "20")).json()["status"] == "held"   # not payable yet
+    assert refused(pay(client, w, po, "0.01"), 409, too_much) == {"due": "0.00"}
+
+
+def test_finance_enters_bills_and_buyers_read_them(client, w):
+    po = received(client, w)
+    for role in ("purchaser", "warehouse", "approver", "sales"):
+        h = user(client, w, f"{role}@acme.com", role)
+        assert bill(client, w, po, h=h, steel=("1", "10")).status_code == 403, role
+        assert client.get(f"/purchase-orders/{po['id']}/bills", headers=h).status_code == (403 if role == "sales" else 200)
+    acct = user(client, w, "acct@acme.com", "accountant")
+    r = bill(client, w, po, h=acct, steel=("1", "10"))
+    assert r.status_code == 201 and r.json()["created_by"] == me(client, acct)
+    outsider = signup(client, "Other Co", "boss@other.com")
+    assert bill(client, w, po, h=outsider, ref="X", steel=("1", "10")).status_code == 404
+    assert client.get(f"/purchase-orders/{po['id']}/bills", headers=outsider).status_code == 404
+
+
+def test_entering_a_bill_is_idempotent(client, w):
+    po = received(client, w)
+    ids = {l["item_id"]: l["id"] for l in po["lines"]}
+    body = {"vendor_ref": "INV-9", "bill_date": TODAY, "lines": [{"line_id": ids[w["steel"]], "qty": "10", "unit_price": "10"}]}
+    h, path = {**w["h"], "Idempotency-Key": "bill-1"}, f"/purchase-orders/{po['id']}/bills"
+    a, b = client.post(path, headers=h, json=body), client.post(path, headers=h, json=body)
+    assert a.status_code == b.status_code == 201 and a.json() == b.json()
+    assert len(client.get(path, headers=w["h"]).json()) == 1 and fresh(client, w, po)["billed"] == "100.00"
+    refused(client.post(path, headers=h, json={**body, "vendor_ref": "INV-10"}), 422,
+            "Idempotency-Key was already used for a different request")
+
+
+def test_a_receipt_whose_quantity_is_billed_is_not_reversed(client, w):
+    acct = user(client, w, "acct@acme.com", "accountant")
+    po = received(client, w, got={"steel": "60"})
+    receive(client, w, po, steel="40")
+    first, second = client.get(f"/purchase-orders/{po['id']}/receipts", headers=w["h"]).json()
+    assert bill(client, w, po, steel=("50", "10")).status_code == 201
+    reverse = lambda g: client.post(f"/purchase-orders/{po['id']}/receipts/{g['id']}/reverse", headers=acct,
+                                    json={"reason": "wrong delivery"})
+    assert reverse(second).status_code == 200              # 60 received, 50 billed
+    counts = posting_counts()
+    assert refused(reverse(first), 409, "Reverse the supplier bills first") == \
+        {"line_id": po["lines"][0]["id"], "billed": "50.0000", "received_after": "0.0000"}
+    assert posting_counts() == counts
+    b = balances(client, w["h"])
+    assert (b["1200"], b["2200"], b["2000"]) == (600, -100, -500)
+
+
+# ---- receipts posted before bills existed (Dr Inventory / Cr AP)
+def cut_over():
+    """The migration's statements that count everything received so far as billed (run on the test's database)."""
+    path = next(Path(__file__).parents[2].glob("alembic/versions/*_supplier_bills_and_grni.py"))
+    spec = importlib.util.spec_from_file_location("grni_migration", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    from app.core.db import engine
+    with engine.begin() as c:
+        for statement in migration.CUT_OVER:
+            c.execute(sa.text(statement))
+
+
+@pytest.fixture
+def before_bills(monkeypatch):
+    """receive_old(client, w, po, **qty): a receipt as the code before 0.2.7 posted it (Cr AP), then the migration."""
+    from app.modules.procurement import service as procurement
+
+    def receive_old(client, w, po, **qty):
+        with monkeypatch.context() as m:
+            m.setattr(procurement, "GRNI", "2000")
+            receive(client, w, po, **qty)
+        cut_over()
+    return receive_old
+
+
+def test_receipts_from_before_bills_stay_payable_as_before(client, w, before_bills):
+    acct = user(client, w, "acct@acme.com", "accountant")
+    po = received(client, w, got={})
+    before_bills(client, w, po, steel="60", bolt="400")      # 1000.00 owed in AP, as before
+    b = balances(client, w["h"])
+    assert (b["2000"], b["2200"]) == (-1000, 0)
+    now = fresh(client, w, po)
+    assert (now["billed"], [l["billed_qty"] for l in now["lines"]]) == ("1000.00", ["60.0000", "400.0000"])
+    refused(bill(client, w, po, steel=("1", "10")), 409, NOT_BILLABLE)   # nothing to bill: already payable
+    receive(client, w, po, steel="40")                      # received after the change: owed through GRNI
+    assert bill(client, w, po, steel=("40", "10")).status_code == 201
+    assert refused(pay(client, w, po, "1400.01"), 409, "Payment must be positive and not exceed the amount due") == \
+        {"due": "1400.00"}
+    assert pay(client, w, po, "1400").status_code == 200
+    b = balances(client, w["h"])
+    assert (b["2000"], b["2200"], b["1200"]) == (0, 0, 1400)
+
+
+def test_a_receipt_from_before_bills_is_reversed_after_its_payments(client, w, before_bills):
+    acct = user(client, w, "acct@acme.com", "accountant")
+    po = received(client, w, got={})
+    before_bills(client, w, po, steel="60")
+    [old] = client.get(f"/purchase-orders/{po['id']}/receipts", headers=w["h"]).json()
+    assert old["payable_at_receipt"] is True
+    assert pay(client, w, po, "100").status_code == 200
+    reverse = lambda: client.post(f"/purchase-orders/{po['id']}/receipts/{old['id']}/reverse", headers=acct,
+                                  json={"reason": "wrong delivery"})
+    assert refused(reverse(), 409, "Reverse the supplier payments first") == {"paid": "100.00", "payable_after": "0.00"}
+    [p] = client.get(f"/purchase-orders/{po['id']}/payments", headers=w["h"]).json()
+    assert client.post(f"/purchase-orders/{po['id']}/payments/{p['id']}/reverse", headers=acct,
+                       json={"reason": "paid in error"}).status_code == 200
+    r = reverse()
+    assert r.status_code == 200, r.text
+    assert (r.json()["billed"], r.json()["lines"][0]["billed_qty"], r.json()["lines"][0]["received_qty"]) == \
+        ("0.00", "0.0000", "0.0000")
+    b = balances(client, w["h"])
+    assert (b["1200"], b["2000"], b["2200"], b["1000"]) == (0, 0, 0, 0)

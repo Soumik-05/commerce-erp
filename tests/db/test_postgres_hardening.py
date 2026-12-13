@@ -25,6 +25,7 @@ pytestmark = pytest.mark.skipif(not URL.startswith("postgresql"), reason="needs 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 INITIAL, HEAD = "9e9e026221c7", "head"
 BEFORE_BUSINESS_DATES = "df6df6e1017d"   # the last revision before entry_date (roadmap 0.2.5)
+BEFORE_BILLS = "e5269474ee36"            # the last revision before supplier bills and GRNI (roadmap 0.2.7)
 # db/roles.sql creates and alters erp_app, one role for the whole server: under pytest -n these tests run on one
 # worker, one after another (two at once can fail with "tuple concurrently updated").
 ERP_APP_ROLE = pytest.mark.xdist_group("erp_app_role")
@@ -110,6 +111,63 @@ def test_migration_dates_existing_postings_in_india_time_and_leaves_the_append_o
         assert {e for _, e in c.execute(sa.text("SELECT tgname, tgenabled FROM pg_trigger WHERE NOT tgisinternal"))} == {"O"}
         with pytest.raises(sa.exc.DBAPIError, match="append-only"):
             c.execute(sa.text("UPDATE journal_entries SET entry_date = entry_date + 1"))
+
+
+def seed_received_po(c, paid):
+    """Tenant 1 (seed_two_tenants first): PO 7 for 10 of item 10 at 10.00, 6 received as the code before bills posted
+    it (Dr Inventory / Cr AP 60.00, with its goods receipt), paid `paid`; PO 8, approved, nothing received."""
+    for statement in (
+            "INSERT INTO partners(id,tenant_id,kind,name) VALUES (5,1,'vendor','v')",
+            f"INSERT INTO purchase_orders(id,tenant_id,number,vendor_id,status,total,paid,created_by,created_at) VALUES "
+            f"(7,1,'PO-1',5,'partially_received',100,{paid},1,now()),(8,1,'PO-2',5,'approved',50,0,1,now())",
+            "INSERT INTO po_lines(id,tenant_id,po_id,item_id,qty,unit_price,received_qty) VALUES (9,1,7,10,10,10,6),"
+            "(10,1,8,10,5,10,0)",
+            "INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id) VALUES "
+            "(1,1,'PO_RECEIPT',7,'Goods received PO-1',now(),'2026-12-01',1)",
+            "INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES (1,1,10,60,0),(1,1,11,0,60)",
+            "INSERT INTO stock_ledger(id,tenant_id,item_id,warehouse_id,qty_delta,value_delta,ref_type,ref_id,user_id,"
+            "created_at,entry_date) VALUES (1,1,10,10,6,60,'PO_RECEIPT',7,1,now(),'2026-12-01')",
+            "INSERT INTO goods_receipts(id,tenant_id,number,po_id,warehouse_id,entry_date,value,entry_id,status,"
+            "created_by,created_at) VALUES (1,1,'GRN-00001',7,10,'2026-12-01',60,1,'posted',1,now())",
+            "INSERT INTO goods_receipt_lines(id,tenant_id,receipt_id,po_line_id,item_id,qty,value,ledger_id) VALUES "
+            "(1,1,1,9,10,6,60,1)"):
+        c.execute(sa.text(statement))
+    c.commit()
+
+
+def test_migration_counts_receipts_before_bills_as_billed_and_adds_the_accounts(scratch):
+    """Receipts posted before 0.2.7 credited AP: they stay payable as before (counted as billed at their received
+    value) and their quantity cannot be billed. Every company gets GRNI and Purchase Price Variance."""
+    assert alembic(scratch, "upgrade", BEFORE_BILLS).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_received_po(c, paid=20)
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode == 0, r.stderr
+    with conn(scratch) as c:
+        q = lambda sql: c.execute(sa.text(sql)).all()
+        assert q("SELECT id, billed_qty FROM po_lines ORDER BY id") == [(9, 6), (10, 0)]
+        assert q("SELECT id, billed, paid FROM purchase_orders ORDER BY id") == [(7, 60, 20), (8, 0, 0)]
+        assert q("SELECT id, payable_at_receipt FROM goods_receipts") == [(1, True)]
+        assert q("SELECT tenant_id, code, type FROM accounts WHERE code IN ('2200', '5100') ORDER BY 1, 2") == [
+            (1, "2200", "liability"), (1, "5100", "expense"), (2, "2200", "liability"), (2, "5100", "expense")]
+        for wrong in ("UPDATE po_lines SET billed_qty = 7 WHERE id = 9", "UPDATE po_lines SET billed_qty = -1 WHERE id = 10",
+                      "UPDATE purchase_orders SET paid = 60.01 WHERE id = 7"):
+            with pytest.raises(sa.exc.IntegrityError, match="violates check constraint"):
+                c.execute(sa.text(wrong))
+            c.rollback()
+
+
+def test_migration_refuses_a_po_paid_above_its_received_value(scratch):
+    assert alembic(scratch, "upgrade", BEFORE_BILLS).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_received_po(c, paid=60.01)
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode != 0 and "PO-1 is paid above its received value" in r.stderr
+    with conn(scratch) as c:                    # rolled back: still before bills
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == BEFORE_BILLS
+        assert c.execute(sa.text("SELECT to_regclass('supplier_bills')")).scalar() is None
 
 
 def test_migration_refuses_data_that_crosses_tenants_and_rolls_back(scratch):

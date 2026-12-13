@@ -77,6 +77,11 @@ live("UI client against the live backend", () => {
     const part = await api.receivePO(po.id, wh.id, [{ line_id: po.lines[0].id, qty: "4" }], newIdempotencyKey());
     expect(part.status).toBe("partially_received"); expect(part.lines[0].received_qty).toBe("4.0000");
 
+    await expect(api.payPO(po.id, "1", newIdempotencyKey())).rejects.toMatchObject({ status: 409 });   // not billed yet
+    const billDate = new Date().toISOString().slice(0, 10);  // UTC: never after the company's date in India
+    const bill = (await post(`/purchase-orders/${po.id}/bills`, { vendor_ref: "INV-1", bill_date: billDate,
+      lines: [{ line_id: po.lines[0].id, qty: "4", unit_price: "12.50" }] })) as unknown as { status: string; value: string };
+    expect([bill.status, bill.value]).toEqual(["posted", "50.00"]);      // 0.2.7: a matched bill makes it payable
     const key = newIdempotencyKey();                         // same key twice == one payment
     await api.payPO(po.id, "50", key); await api.payPO(po.id, "50", key);
     expect((await api.getPO(po.id)).paid).toBe("50.00");

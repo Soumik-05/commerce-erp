@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 import sqlalchemy as sa
 
-from tests.conftest import one_of_each, posting_counts, posting_dates
+from tests.conftest import bill_received, one_of_each, posting_counts, posting_dates
 
 NOON_13_DEC = "2026-12-13T06:30:00+00:00"     # 12:00 in India
 
@@ -72,16 +72,17 @@ def test_every_posting_can_be_dated_and_records_its_date(client, w):
     ok(call(client, w, f"/sales-orders/{so}/ship", None, "2026-11-15"))
     ok(call(client, w, f"/sales-orders/{so}/invoice", None, "2026-11-16"))
     ok(call(client, w, f"/sales-orders/{so}/payments", {"amount": "2360"}, "2026-11-20"))
+    bill_received(client, w, po, "2026-11-24")
     ok(call(client, w, f"/purchase-orders/{po}/payments", {"amount": "100"}, "2026-11-25"))
     journals, stock = posting_dates()
     assert journals == {("PO_RECEIPT", nov(10)), ("SO_SHIP", nov(15)), ("INVOICE", nov(16)), ("PAYMENT", nov(20)),
-                        ("SUPPLIER_PAYMENT", nov(25))}
+                        ("SUPPLIER_BILL", nov(24)), ("SUPPLIER_PAYMENT", nov(25))}
     assert stock == {("PO_RECEIPT", nov(10)), ("MO_CONSUME", nov(12)), ("MO_OUTPUT", nov(12)), ("SO_SHIP", nov(15))}
     audit = client.get("/reports/audit", headers=w["h"]).json()
     dated = {(a["entity"], a["action"]): a["detail"].get("posting_date") for a in audit}
     assert dated[("purchase_order", "receive")] == "2026-11-10" and dated[("production_order", "complete")] == "2026-11-12"
     assert [dated[("sales_order", s)] for s in ("ship", "invoice", "payment")] == ["2026-11-15", "2026-11-16", "2026-11-20"]
-    assert dated[("purchase_order", "payment")] == "2026-11-25"
+    assert dated[("purchase_order", "bill")] == "2026-11-24" and dated[("purchase_order", "payment")] == "2026-11-25"
 
 
 def test_a_posting_cannot_be_dated_after_the_company_today(client, world, books_at):
@@ -116,6 +117,11 @@ def test_a_posting_date_must_be_a_date(client, w, bad):
 def test_a_document_posts_in_date_order(client, w):
     po = buy(client, w, "2026-11-10")
     later = "This document already has a later posting"
+    lines = client.get(f"/purchase-orders/{po}", headers=w["h"]).json()["lines"]
+    bill = {"vendor_ref": "INV-1", "bill_date": "2026-11-09", "lines": [
+        {"line_id": l["id"], "qty": l["qty"], "unit_price": l["unit_price"]} for l in lines]}
+    refused(call(client, w, f"/purchase-orders/{po}/bills", bill, "2026-11-09"), 409, later)   # before its receipt
+    ok(call(client, w, f"/purchase-orders/{po}/bills", bill, "2026-11-10"))
     assert refused(call(client, w, f"/purchase-orders/{po}/payments", {"amount": "100"}, "2026-11-09"), 409, later) == \
         {"last_posting_date": "2026-11-10"}
     ok(call(client, w, f"/purchase-orders/{po}/payments", {"amount": "100"}, "2026-11-10"))      # the same day: fine
@@ -175,6 +181,7 @@ def test_every_as_of_view_is_a_real_point_in_history(client, w):
     s1 = confirmed(client, w)
     ok(call(client, w, f"/sales-orders/{s1}/ship", None, "2026-11-08"))
     b = buy(client, w, "2026-11-25", steel="50", bolt="100", steel_price="12")
+    bill_received(client, w, a, "2026-11-11")
     ok(call(client, w, f"/purchase-orders/{a}/payments", {"amount": "700"}, "2026-11-12"))
     ok(call(client, w, f"/sales-orders/{s1}/invoice", None, "2026-11-09"))
     ok(call(client, w, f"/production-orders/{released(client, w, '5')}/complete", {}, "2026-11-28"))
@@ -182,6 +189,7 @@ def test_every_as_of_view_is_a_real_point_in_history(client, w):
     s2 = confirmed(client, w, "6")
     ok(call(client, w, f"/sales-orders/{s2}/ship", None, "2026-12-05"))
     ok(call(client, w, f"/purchase-orders/{a}/payments", {"amount": "700"}, "2026-12-01"))
+    bill_received(client, w, b, "2026-12-02")
     ok(call(client, w, f"/purchase-orders/{b}/payments", {"amount": "700"}, "2026-12-03"))
     ok(call(client, w, f"/sales-orders/{s1}/payments", {"amount": "1180"}, "2026-12-02"))
     ok(call(client, w, f"/sales-orders/{s2}/invoice", None, "2026-12-06"))
@@ -197,5 +205,5 @@ def test_every_as_of_view_is_a_real_point_in_history(client, w):
                                   .group_by(StockLedger.item_id, StockLedger.warehouse_id)
                                   .having(sa.func.sum(StockLedger.qty_delta) < 0)).all()
         assert bal["1200"] == D(stock) and not negative, day
-        assert bal["1100"] >= 0 and bal["2000"] <= 0, day      # receivable and payable never below zero
+        assert bal["1100"] >= 0 and bal["2000"] <= 0 and bal["2200"] <= 0, day   # receivable, payable and GRNI
         day += timedelta(days=1)

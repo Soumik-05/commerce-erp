@@ -30,8 +30,9 @@ from .models import Account, FinanceSettings, JournalEntry, JournalLine
 
 CHART = [("1000", "Cash", "asset"), ("1100", "Accounts Receivable", "asset"),
          ("1200", "Inventory", "asset"), ("2000", "Accounts Payable", "liability"),
-         ("2100", "GST Payable", "liability"), ("4000", "Sales", "income"),
-         ("5000", "Cost of Goods Sold", "expense")]
+         ("2100", "GST Payable", "liability"), ("2200", "Goods Received Not Invoiced", "liability"),
+         ("4000", "Sales", "income"), ("5000", "Cost of Goods Sold", "expense"),
+         ("5100", "Purchase Price Variance", "expense")]
 CENT = Decimal("0.01")
 
 

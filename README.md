@@ -4,7 +4,8 @@ Multi-tenant ERP for a small manufacturer: **buy -> make -> sell -> books**.
 FastAPI + SQLAlchemy 2 + PostgreSQL. Tests run on SQLite.
 
 ## Flow
-PO (draft -> approved -> received) -> stock ledger + `Dr Inventory / Cr AP`
+PO (draft -> approved -> received) -> stock ledger + `Dr Inventory / Cr GRNI`; supplier bill against received lines
+`Dr GRNI / Cr AP` (price difference to Purchase Price Variance); supplier payment `Dr AP / Cr Cash`.
 Production order (draft -> released -> completed): BOM explosion, shortage check, consume at
 weighted-average cost, output finished goods at rolled-up cost.
 Sales order (draft -> confirmed -> shipped -> invoiced -> paid): `Dr COGS / Cr Inventory`,
@@ -60,12 +61,14 @@ books end where they were before it.
 - `POST /purchase-orders/{id}/receipts/{receipt_id}/reverse`: one goods receipt. Every `POST .../receive` records one
   (`GET /purchase-orders/{id}/receipts`: number `GRN-00001`, warehouse, posting_date, value, status `posted` or
   `reversed`, who received it, and per line the PO line, item, qty and value). Its stock goes back out at the value it
-  came in with, its entry is reversed (`Dr Payables / Cr Inventory`), its quantities count as not received and the PO
+  came in with, its entry is reversed (`Dr GRNI / Cr Inventory`), its quantities count as not received and the PO
   is approved or partially received again. Only if none of a received item has left that warehouse since, except by
   movements since reversed: then stock, its value and the average cost end exactly as if the receipt had never been
   posted. Otherwise 409 "Stock from this posting may already have been used" (`detail`: item and warehouse); a return
-  to the vendor (roadmap 1.9) will correct that. 409 "Reverse the supplier payments first" if the PO would be paid
-  for more than it then has received. Receipts made before these records existed are not listed and not reversed.
+  to the vendor (roadmap 1.9) will correct that. 409 "Reverse the supplier bills first" if a line would keep more
+  billed than received. A receipt from before supplier bills (`payable_at_receipt`, it credited AP) reverses
+  `Dr Payables / Cr Inventory`: 409 "Reverse the supplier payments first" if the PO would be paid more than it then
+  owes. Receipts made before these records existed are not listed and not reversed.
 - `POST /sales-orders/{id}/shipment/reverse`: the stock comes back at the cost it left with and the COGS entry is
   reversed; the order is `confirmed` again and can ship again. Only a `shipped` order: once invoiced it needs a
   credit note (roadmap 1.7); 409 "Order is invoiced, expected shipped".
@@ -87,6 +90,29 @@ as for postings. Nothing is reversed twice and a reversal is never reversed (pos
 it (409), and the database refuses a second reversal (unique `reverses_id`) and any reversal that is not the exact
 opposite of what it reverses, is dated before it or reverses a reversal (triggers; a journal entry with its lines when
 the transaction commits).
+
+## Supplier bills (three-way match: PO, receipt, bill)
+A receipt owes the supplier through GRNI (`Dr Inventory / Cr 2200 Goods Received Not Invoiced`, at the PO price); a
+supplier bill against the PO's received lines moves it to payables, and only billed, unpaid amounts are paid.
+- `POST /purchase-orders/{id}/bills` (`finance.write`: admin, accountant; `Idempotency-Key`):
+  `{vendor_ref, bill_date, due_date?, lines: [{line_id, qty, unit_price}], posting_date?}`, answers 201 with the bill
+  (`BILL-00001`). `GET /purchase-orders/{id}/bills` (`purchase.read`) lists them with their lines.
+- Quantity: a line takes at most its PO line's received, unbilled quantity, held bills included; more is a 409 "Bill
+  exceeds received, unbilled quantity" (`detail`: line and billable quantity), never held.
+- Price: a line's unit price may differ from the PO price by at most `bill_price_tolerance_pct` (default 2%) and the
+  line's difference (price difference times quantity) by at most `bill_price_tolerance_amount` (default 500.00), up or
+  down (`/company/settings`). Within both on every line, the bill posts at once: `Dr GRNI` at the received value being
+  billed (a line's share of what is open in GRNI; the bill that takes a line's last open quantity clears all of it),
+  `Cr AP` at the bill amount, the difference `Dr` or `Cr 5100 Purchase Price Variance`. Inventory keeps the PO price,
+  so GL inventory still equals the stock value. Beyond either limit on any line, the whole bill is `held` (each line
+  says why in `held_for`: `price_pct`, `price_amount`); it posts nothing and its quantities are taken meanwhile.
+- `vendor_ref` is the supplier's invoice number as entered (1-50 characters); it is compared upper case without
+  spaces, dashes, dots and slashes, and a supplier has one live (held or posted) bill per number: 409 "This supplier
+  bill is already recorded" (`detail`: that bill). `bill_date` is the supplier's invoice date (not after the
+  company's today); `due_date` defaults to it plus the supplier's `payment_terms_days`, and is never before it.
+- Payments: `POST /purchase-orders/{id}/payments` up to `billed - paid` (the PO's `billed`: posted bills, and receipts
+  from before bills). Receipts posted before bills existed credited AP: the migration counted them as billed at their
+  received value, so they stay payable as before and their quantity is not billed again.
 
 ## Guarantees (each has a test)
 - Append-only `stock_ledger`; `stock_balances` must reconcile to it (`/reports/stock-ledger/reconcile`).
@@ -382,7 +408,8 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   with Redis stopped sign-in answers 503 while `/health` stays up.
 
 ## Known gaps (still not a finished product)
-- No vendor *bill* matching (supplier invoice vs PO vs receipt); supplier payments exist (`POST /purchase-orders/{id}/payments`, `Dr AP / Cr Cash`, only up to the value received).
+- Held supplier bills cannot be approved or rejected yet, nor posted ones reversed, and there is no GRNI report (roadmap
+  0.2.7, in progress). Supplier bills carry no GST (input tax credit: roadmap 1.4) and have no screen yet (0.2.8).
 - Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version. The image and the compose
   stack were built and run on the dev machine once (2026-12-13: db -> migrate -> roles -> api as `erp_app`, the HTTP
   smoke test passed) and CI runs them on every push; base images are not pinned by digest and there is no reverse

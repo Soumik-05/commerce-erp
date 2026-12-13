@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 import sqlalchemy as sa
 
-from tests.conftest import ON_PG, make_widgets, posting_counts, signup, stock_up, user
+from tests.conftest import ON_PG, bill_received, make_widgets, posting_counts, signup, stock_up, user
 
 REASON = {"reason": "posted by mistake"}
 
@@ -69,8 +69,10 @@ def audited(client, h, action):
 
 @pytest.fixture
 def shop(client, world):
-    """A company with stock bought (steel, bolts: PO po), 10 widgets made from it, and an accountant, who may reverse."""
+    """A company with stock bought and billed (steel, bolts: PO po), 10 widgets made from it, and an accountant, who
+    may reverse."""
     po = stock_up(client, world)["id"]
+    bill_received(client, world, po)
     assert make_widgets(client, world)[1].status_code == 200
     return {**world, "po": po, "acct": user(client, world, "acct@acme.com", "accountant")}
 
@@ -373,11 +375,11 @@ def test_every_receipt_is_recorded(client, world):
     today = first["posting_date"]
     assert client.get(f"/purchase-orders/{po['id']}/receipts", headers=w["h"]).json() == [
         {"id": first["id"], "number": "GRN-00001", "warehouse_id": w["wh"], "posting_date": today, "value": "700.00",
-         "status": "posted", "created_by": me(client, w["h"]), "lines": [
+         "status": "posted", "created_by": me(client, w["h"]), "payable_at_receipt": False, "lines": [
              {"po_line_id": lines[w["steel"]], "item_id": w["steel"], "qty": "30.0000", "value": "300.00"},
              {"po_line_id": lines[w["bolt"]], "item_id": w["bolt"], "qty": "400.0000", "value": "400.00"}]},
         {"id": second["id"], "number": "GRN-00002", "warehouse_id": w["wh"], "posting_date": today, "value": "700.00",
-         "status": "posted", "created_by": me(client, w["h"]), "lines": [
+         "status": "posted", "created_by": me(client, w["h"]), "payable_at_receipt": False, "lines": [
              {"po_line_id": lines[w["steel"]], "item_id": w["steel"], "qty": "70.0000", "value": "700.00"}]}]
     stock, entries = rows("PO_RECEIPT", po["id"])      # the stock and the books say the same
     assert sum(Decimal(r.value_delta) for r in stock) == sum(Decimal(e.debit) for e in entries) == 1400
@@ -463,23 +465,24 @@ def test_a_receipt_is_reversed_after_later_receipts_and_after_movements_that_wer
     # exactly as if it had never been received: only the later steel, at its own price, is left at the main warehouse
     s = state(client, w)
     assert s["stock"] == {(w["steel"], w["wh"]): (Decimal("50"), Decimal("600"))}
-    assert (s["books"]["1200"], s["books"]["2000"]) == (600, -601)       # owed: 50 steel at 12 and the west bolt
+    assert (s["books"]["1200"], s["books"]["2200"]) == (600, -601)       # owed: 50 steel at 12 and the west bolt
 
 
-def test_a_paid_receipt_is_reversed_only_after_its_payments(client, world):
+def test_a_billed_receipt_is_reversed_only_after_its_bill(client, world):
+    """Since 0.2.7 a receipt's quantity can be billed (a paid receipt is a billed one): its bill goes first."""
     w = world
     acct = user(client, w, "acct@acme.com", "accountant")
     po = ordered(client, w)
-    first = receive(client, w, po, steel="30", bolt="400")  # 700
-    second = receive(client, w, po, steel="70")             # 700
-    pay(client, w["h"], f"/purchase-orders/{po['id']}/payments", "800")
-    assert refused(reverse_receipt(client, acct, po, second), 409, "Reverse the supplier payments first") == \
-           {"paid": "800.00", "received_after": "700.00"}
-    [p] = client.get(f"/purchase-orders/{po['id']}/payments", headers=w["h"]).json()
-    assert client.post(f"/purchase-orders/{po['id']}/payments/{p['id']}/reverse", headers=acct, json=REASON).status_code == 200
-    pay(client, w["h"], f"/purchase-orders/{po['id']}/payments", "700")
-    assert reverse_receipt(client, acct, po, second).status_code == 200   # paid 700, still received 700
-    refused(reverse_receipt(client, acct, po, first), 409, "Reverse the supplier payments first")
+    receive(client, w, po, steel="30", bolt="400")
+    second = receive(client, w, po, steel="70")
+    steel = po["lines"][0]["id"]
+    r = client.post(f"/purchase-orders/{po['id']}/bills", headers=w["h"], json={
+        "vendor_ref": "INV-1", "bill_date": second["posting_date"], "lines": [{"line_id": steel, "qty": "80", "unit_price": "10"}]})
+    assert r.status_code == 201, r.text
+    counts = posting_counts()
+    assert refused(reverse_receipt(client, acct, po, second), 409, "Reverse the supplier bills first") == \
+           {"line_id": steel, "billed": "80.0000", "received_after": "30.0000"}
+    assert posting_counts() == counts
 
 
 def test_the_receiver_cannot_reverse_their_own_receipt(client, world):
@@ -573,11 +576,7 @@ def test_reversing_every_posting_in_turn_brings_the_company_back_to_where_it_sta
     assert r.status_code == 200
     steps.append(state(client, w))
     so = shipped(client, w)
-    steps.append(state(client, w))
-    pay(client, w["h"], f"/purchase-orders/{po['id']}/payments", "500")
-    [payment] = client.get(f"/purchase-orders/{po['id']}/payments", headers=w["h"]).json()
-    for undo in (lambda: client.post(f"/purchase-orders/{po['id']}/payments/{payment['id']}/reverse", headers=acct, json=REASON),
-                 lambda: client.post(f"/sales-orders/{so}/shipment/reverse", headers=acct, json=REASON),
+    for undo in (lambda: client.post(f"/sales-orders/{so}/shipment/reverse", headers=acct, json=REASON),
                  lambda: reverse_completion(client, acct, mo["id"]),
                  lambda: reverse_receipt(client, acct, po, receipt)):
         assert undo().status_code == 200
