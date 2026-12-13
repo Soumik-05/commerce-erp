@@ -1,7 +1,8 @@
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { isPositive, remaining } from "../decimal";
+import { compare, isPositive, isZero, remaining } from "../decimal";
+import { toId } from "../ids";
 import { Badge, ErrorBox, Page, useAction, useLoad } from "../ui";
 
 /** Stores home: orders that are waiting for goods. */
@@ -30,7 +31,7 @@ export function ReceiveList() {
 
 /** Goods receipt: quantities are pre-filled with what is still due; the storekeeper only changes what differs. */
 export function ReceiveForm() {
-  const id = Number(useParams().id), nav = useNavigate();
+  const id = toId(useParams().id), nav = useNavigate();
   const po = useLoad(() => api.getPO(id), [id]);
   const items = useLoad(api.items, []), wh = useLoad(api.warehouses, []);
   const [qty, setQty] = useState<Record<number, string>>({}), [warehouse, setWarehouse] = useState("");
@@ -48,14 +49,14 @@ export function ReceiveForm() {
   );
   // What the storekeeper sees: their edit if any, otherwise what is still due (derived, so there is no empty first frame).
   const value = (l: (typeof p.lines)[number]) => qty[l.id] ?? remaining(l.qty, l.received_qty);
-  const entries = p.lines.map((l) => ({ l, q: value(l).trim() })).filter((e) => e.q !== "" && Number(e.q) !== 0);
+  const entries = p.lines.map((l) => ({ l, q: value(l).trim() })).filter((e) => e.q !== "" && !isZero(e.q));
   const bad = entries.some((e) => !isPositive(e.q, 4));
-  const over = entries.some((e) => Number(e.q) > Number(remaining(e.l.qty, e.l.received_qty)));
+  const over = entries.some((e) => compare(e.q, remaining(e.l.qty, e.l.received_qty)) === 1);
   const ok = entries.length > 0 && !bad && !over && warehouse !== "";
   const confirm = async () => {
     const lines = entries.map((e) => ({ line_id: e.l.id, qty: e.q }));
     const key = `receive-${p.id}-${warehouse}-${JSON.stringify(lines)}`;  // same content => same idempotency key on retry
-    const r = await act.run((k) => api.receivePO(p.id, Number(warehouse), lines, k), key);
+    const r = await act.run((k) => api.receivePO(p.id, toId(warehouse), lines, k), key);
     if (r) setDone(r.status === "received" ? `${r.number} is fully received.` : `${r.number} is partly received. The rest is still awaited.`);
   };
   void nav;
@@ -70,7 +71,7 @@ export function ReceiveForm() {
       </label>
       {p.lines.map((l) => {
         const rem = remaining(l.qty, l.received_qty), v = value(l).trim();
-        const invalid = v !== "" && (!isPositive(v, 4) && Number(v) !== 0 || Number(v) > Number(rem));
+        const invalid = v !== "" && ((!isPositive(v, 4) && !isZero(v)) || compare(v, rem) === 1);
         return (
           <div className="receive-line" key={l.id}>
             <b>{items.data?.find((x) => x.id === l.item_id)?.name ?? `Item #${l.item_id}`}</b>

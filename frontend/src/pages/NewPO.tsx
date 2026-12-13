@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, newIdempotencyKey } from "../api";
+import { toId } from "../ids";
 import { isPositive, isMoney, orderTotal } from "../decimal";
 import { ErrorBox, Page, msg, useLoad } from "../ui";
 
@@ -19,7 +20,7 @@ export default function NewPO() {
   const submit = async (e: FormEvent) => {
     e.preventDefault(); if (!valid) return; setBusy(true); setError(null);
     try {
-      const po = await api.createPO(Number(vendor), rows.map((r) => ({ item_id: Number(r.item_id), qty: r.qty.trim(), unit_price: r.price.trim() })), key.current);
+      const po = await api.createPO(toId(vendor), rows.map((r) => ({ item_id: toId(r.item_id), qty: r.qty.trim(), unit_price: r.price.trim() })), key.current);
       nav(`/purchase/${po.id}`);
     } catch (err) { setError(msg(err)); } finally { setBusy(false); }
   };

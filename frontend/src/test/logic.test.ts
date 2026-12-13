@@ -1,5 +1,6 @@
 import { friendlyMessage } from "../errors";
-import { isMoney, isPositive, isQty, orderTotal, remaining } from "../decimal";
+import { compare, isMoney, isPositive, isQty, isZero, minus, orderTotal, remaining } from "../decimal";
+import { toId } from "../ids";
 
 describe("friendly errors", () => {
   it("rewrites known backend messages into plain language", () => {
@@ -41,5 +42,26 @@ describe("decimal helpers (string maths, no floats)", () => {
   it("computes what is still due", () => {
     expect(remaining("10.0000", "4.0000")).toBe("6"); expect(remaining("3.5000", "0.0000")).toBe("3.5");
     expect(remaining("10.0000", "10.0000")).toBe("0"); expect(remaining("1.0000", "2.0000")).toBe("0");
+  });
+});
+
+describe("exact comparisons and differences (strings, never Number())", () => {
+  it("compares quantities and money exactly", () => {
+    expect(compare("6", "6.0000")).toBe(0); expect(compare("6.0001", "6")).toBe(1); expect(compare("0.1", "0.2")).toBe(-1);
+    expect(compare("12345678901234.0001", "12345678901234")).toBe(1);   // beyond a float's 15-16 digits
+    expect(compare("x", "1")).toBeNull(); expect(compare("1.00001", "1")).toBeNull();   // over 4 dp is not a quantity
+    expect(compare("10.50", "10.5", 2)).toBe(0); expect(compare("10.505", "10", 2)).toBeNull();
+  });
+  it("knows zero", () => {
+    expect(isZero("0")).toBe(true); expect(isZero("0.0000")).toBe(true); expect(isZero("0.0001")).toBe(false);
+    expect(isZero("")).toBe(false); expect(isZero("abc")).toBe(false); expect(isZero("0.00", 2)).toBe(true);
+  });
+  it("subtracts money to the cent", () => {
+    expect(minus("100.00", "0.10")).toBe("99.90"); expect(minus("0.30", "0.10")).toBe("0.20");   // 0.3-0.1 is 0.19999999999999998 in floats
+    expect(minus("5", "7.25")).toBe("-2.25"); expect(minus("1", "1")).toBe("0.00"); expect(minus("x", "1")).toBeNull();
+  });
+  it("turns an id from a form or a URL into a number, and refuses anything else", () => {
+    expect(toId("7")).toBe(7); expect(toId(undefined)).toBeNaN(); expect(toId("7.5")).toBeNaN(); expect(toId("")).toBeNaN();
+    expect(toId("1e3")).toBeNaN(); expect(toId("-1")).toBeNaN();
   });
 });

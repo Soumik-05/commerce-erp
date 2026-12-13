@@ -2,11 +2,12 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
-import { isPositive } from "../decimal";
+import { isPositive, isZero } from "../decimal";
+import { toId } from "../ids";
 import { Badge, ErrorBox, Page, useAction, useLoad } from "../ui";
 
 export default function PODetail() {
-  const id = Number(useParams().id);
+  const id = toId(useParams().id);
   const { me, can } = useAuth();
   const po = useLoad(() => api.getPO(id), [id]);
   const items = useLoad(api.items, []), vendors = useLoad(api.vendors, []);
@@ -16,7 +17,7 @@ export default function PODetail() {
   const itemName = (i: number) => items.data?.find((x) => x.id === i)?.name ?? `Item #${i}`;
   const refresh = () => { setMode(null); setReason(""); setAmount(""); po.reload(); };
   const isOwn = p?.created_by === me?.id, admin = can("*");
-  const nothingReceived = p?.lines.every((l) => Number(l.received_qty) === 0);
+  const nothingReceived = p?.lines.every((l) => isZero(l.received_qty));
 
   if (!p) return <Page title="Purchase order" back="/purchase"><ErrorBox error={po.error} />{po.loading && <p>Loading…</p>}</Page>;
   return (

@@ -319,6 +319,27 @@ payable moves from the receipt to the bill:
 - Acceptance: component tests for each screen (happy path, plain-language error, idempotency key reused on
   retry); the live contract test covers order-to-cash; a person checks the screens on a tablet in a real
   browser (the README notes this was never done).
+- Decided 2026-12-14, before coding:
+  - Read endpoints: `GET /reports/journals` (paged, by date and kind), `GET /reports/receivables` and
+    `GET /reports/payables` (`reports.read`), each list's total equal to its account (1100, 2000; tested), and
+    `GET /supplier-bills?status=held` (`purchase.read`) for the approvers' queue. Due dates: a bill's own; an invoice's
+    date plus the customer's payment terms; receipts from before 0.2.7, their date plus the supplier's terms. Days
+    overdue count from the company's today.
+  - Payments are recorded per order, not per bill or invoice: the payables list applies a PO's payments to its
+    oldest-due documents first (allocation to chosen documents: 1.6 and 1.10).
+  - User admin: `GET /users`, `POST /users/invite` (email and role; a set-password link handled like a reset link:
+    single use, stored only as a SHA-256, sent through `sender()`, 503 when email is off) valid 72 hours, re-sent
+    while pending (`users.invited_at`), at most 20 invites an hour per company; `PATCH /users/{id}` changes a role,
+    never one's own, and ends that user's sessions. A company always keeps at least one active admin: a role change
+    or deactivation that would leave none is refused (409), checked under a lock so two admins cannot remove each
+    other at once. `POST /users` (admin-chosen password) stays for the API; the screens invite.
+  - A Security page for everyone: two-factor setup and turning it off (roles that do not require it), sign out
+    everywhere.
+  - No reversal buttons in these screens (1.11); reversals stay in the API.
+  - Money and quantities stay strings in the UI: exact helpers in `decimal.ts`, ids through `toId`, and a test that
+    fails on `Number()`, `parseFloat`, `parseInt`, `toFixed` or rounding in `src/`.
+- Status: in progress. Done: exact decimal comparisons and the dev-server proxy (commit "UI: exact decimal comparisons;
+  guards for float maths and the dev proxy").
 
 **0.2.9 Real Docker build.** CI builds the image, runs the compose stack, applies `db/roles.sql`, runs the API as
 `erp_app` (compose has no owner default after R3 in 0.1b) and runs the smoke test. Pinned base images and the
@@ -379,6 +400,20 @@ date = invoice date + customer credit days).
 the item has left that warehouse since) cannot be reversed, so goods sent back to a supplier, or a receipt found wrong
 after its stock moved on, are corrected by a return-to-vendor document against the PO: it takes the quantity out of
 stock and reduces what is owed to the supplier. Its valuation, postings and acceptance are decided before coding.
+
+**1.10 Supplier payment allocation.** Decided 2026-12-14 (with 0.2.8): a supplier payment is recorded per PO today, so
+the payables list applies it to the PO's oldest-due documents first. A payment document allocated to one or more
+supplier bills (and a bill's own open balance), as 1.6 does for customer receipts and invoices; unallocated payments
+are a supplier advance until allocated.
+- Acceptance: allocations never exceed a bill's balance; the AP control account equals the open bills minus
+  unallocated advances; the payables list shows each bill's own balance; idempotent.
+
+**1.11 Reversals in the screens.** Decided 2026-12-14 (with 0.2.8): buttons to reverse a goods receipt, a supplier
+bill, a supplier or customer payment, a shipment and a production completion, with a reason and an optional date,
+shown only to who may reverse that posting (`posting.reverse`, never one's own unless admin), each explaining a 409
+("Reverse the supplier bills first", stock already used) in plain language.
+- Acceptance: component tests per button (happy path, plain-language error, idempotency key reused on retry); the
+  button is absent for one's own posting.
 
 ## Phase 2: channels and fulfilment
 
