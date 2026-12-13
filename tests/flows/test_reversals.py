@@ -508,3 +508,78 @@ def test_a_receipt_reversed_at_once_by_many_is_reversed_once(client, world):
     stock, _ = rows("PO_RECEIPT", po["id"])
     assert len([r for r in stock if r.reverses_id]) == 2
     assert state(client, w)["stock"] == {}
+
+
+# ---- production
+def reverse_completion(client, h, mo, **body):
+    return client.post(f"/production-orders/{mo}/completion/reverse", headers=h, json={**REASON, **body})
+
+
+def test_reversing_a_completion_puts_components_and_finished_goods_back(client, world):
+    w = world
+    acct = user(client, w, "acct@acme.com", "accountant")
+    stock_up(client, w)
+    before = state(client, w)
+    mo, r = make_widgets(client, w)
+    assert r.status_code == 200, r.text
+    after = state(client, w)
+    cost = r.json()["cost"]
+    r = reverse_completion(client, acct, mo["id"])
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], Decimal(r.json()["cost"])) == ("released", 0)
+    assert state(client, w) == before
+    [a] = audited(client, w["h"], "reverse_completion")
+    assert (a["entity"], a["entity_id"], a["detail"]["cost"]) == ("production_order", mo["id"], cost)
+    assert client.post(f"/production-orders/{mo['id']}/complete", headers=w["h"]).status_code == 200   # again
+    assert state(client, w) == after
+    assert reverse_completion(client, acct, mo["id"]).status_code == 200
+    assert state(client, w) == before
+
+
+def test_a_completion_is_reversed_once_and_not_after_its_goods_left(client, world):
+    w = world
+    acct = user(client, w, "acct@acme.com", "accountant")
+    stock_up(client, w)
+    mo, _ = make_widgets(client, w)
+    so = shipped(client, w)                                 # 4 of the 10 widgets left the warehouse
+    counts = posting_counts()
+    detail = refused(reverse_completion(client, acct, mo["id"]), 409, "Stock from this posting may already have been used")
+    assert detail == {"item_id": w["widget"], "warehouse_id": w["wh"]}
+    assert posting_counts() == counts
+    assert client.post(f"/sales-orders/{so}/shipment/reverse", headers=acct, json=REASON).status_code == 200
+    assert reverse_completion(client, acct, mo["id"]).status_code == 200
+    refused(reverse_completion(client, acct, mo["id"]), 409, "Cannot reverse the completion of an order in status released")
+    draft = client.post("/production-orders", headers=w["h"], json={"item_id": w["widget"], "warehouse_id": w["wh"],
+                                                                    "qty": "1"}).json()["id"]
+    refused(reverse_completion(client, acct, draft), 409, "Cannot reverse the completion of an order in status draft")
+    clerk = user(client, w, "wh@acme.com", "warehouse")    # who completed it may not reverse it
+    mo, _ = make_widgets(client, {**w, "h": clerk})
+    assert reverse_completion(client, clerk, mo["id"]).status_code == 403
+    become("wh@acme.com", "accountant")
+    refused(reverse_completion(client, clerk, mo["id"]), 403, "You cannot reverse your own posting")
+
+
+# ---- all of them
+def test_reversing_every_posting_in_turn_brings_the_company_back_to_where_it_started(client, world):
+    """Acceptance (roadmap 0.2.6): a reversal restores stock, value and the books exactly; the ledger reconciles and GL
+    inventory equals the stock value after every step (state() checks both)."""
+    w = world
+    acct = user(client, w, "acct@acme.com", "accountant")
+    steps = [state(client, w)]
+    po = ordered(client, w)
+    receipt = receive(client, w, po, steel="100", bolt="400")
+    steps.append(state(client, w))
+    mo, r = make_widgets(client, w)
+    assert r.status_code == 200
+    steps.append(state(client, w))
+    so = shipped(client, w)
+    steps.append(state(client, w))
+    pay(client, w["h"], f"/purchase-orders/{po['id']}/payments", "500")
+    [payment] = client.get(f"/purchase-orders/{po['id']}/payments", headers=w["h"]).json()
+    for undo in (lambda: client.post(f"/purchase-orders/{po['id']}/payments/{payment['id']}/reverse", headers=acct, json=REASON),
+                 lambda: client.post(f"/sales-orders/{so}/shipment/reverse", headers=acct, json=REASON),
+                 lambda: reverse_completion(client, acct, mo["id"]),
+                 lambda: reverse_receipt(client, acct, po, receipt)):
+        assert undo().status_code == 200
+        assert state(client, w) == steps.pop()
+    assert not steps

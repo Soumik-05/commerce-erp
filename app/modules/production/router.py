@@ -6,7 +6,7 @@ from app.core.db import get_db
 from app.core.deps import AuthFirstRoute, require
 from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
-from app.core.schemas import PostingIn, posting_body
+from app.core.schemas import PostingIn, ReverseIn, posting_body
 
 from . import service as production
 from .schemas import BOMIn, MOIn, mo_dict
@@ -63,3 +63,11 @@ def complete_mo(order_id: int, b: PostingIn | None = None, ctx: Ctx = Depends(re
                 db: Session = Depends(get_db), key: str | None = Idem):
     return _run(db, ctx, key, f"mo.complete.{order_id}",
                 lambda: production.complete(db, ctx, order_id, b and b.posting_date), mo_dict, posting_body(b))
+
+
+@operations.post("/production-orders/{order_id}/completion/reverse")
+def reverse_mo_completion(order_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posting.reverse")),
+                          db: Session = Depends(get_db), key: str | None = Idem):
+    return _run(db, ctx, key, f"mo.complete.reverse.{order_id}",
+                lambda: production.reverse_completion(db, ctx, order_id, b.reason, b.posting_date), mo_dict,
+                b.model_dump_json(exclude_none=True))

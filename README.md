@@ -69,6 +69,9 @@ books end where they were before it.
 - `POST /sales-orders/{id}/shipment/reverse`: the stock comes back at the cost it left with and the COGS entry is
   reversed; the order is `confirmed` again and can ship again. Only a `shipped` order: once invoiced it needs a
   credit note (roadmap 1.7); 409 "Order is invoiced, expected shipped".
+- `POST /production-orders/{id}/completion/reverse`: the components come back at the cost they left with, the finished
+  goods go back out at the cost they came in with (same rule as a receipt: none of them may have left that warehouse
+  since, else 409), and the order is `released` again and can be completed again.
 - `POST /sales-orders/{id}/payments/{payment_id}/reverse` and `POST /purchase-orders/{id}/payments/{payment_id}/reverse`:
   one customer or supplier payment (`Dr Receivables / Cr Cash`, or `Dr Cash / Cr Payables`); the amount is owed again
   and a paid order is invoiced again. `GET /sales-orders/{id}/payments` and `GET /purchase-orders/{id}/payments` list
@@ -379,7 +382,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   proxy yet (roadmap 0.2.9). Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
 - No point-in-time recovery / WAL archiving, connection pooler, or replica. Backups are logical dumps.
 - No SSO.
-- Reversals cover receipts, shipments and payments so far (production completions are next, in roadmap 0.2.6); no
-  return documents, partial shipments, reservations, multi-currency;
+- No return documents (stock that may already have been used is not reversed: a return to vendor, roadmap 1.9; an
+  invoiced order needs a credit note, 1.7), partial shipments, reservations, multi-currency;
   GST is a flat rate (no CGST/SGST/IGST split, no e-invoicing).
 - No frontend and no AI layer yet. No monitoring beyond health check and logs. No load testing.

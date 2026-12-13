@@ -222,10 +222,16 @@ rows are never changed.
   - Only an admin or an accountant reverses (`posting.reverse`), with a reason; dated like a posting.
   - Segregation of duties: nobody but an admin reverses a posting they made themselves (403 "You cannot reverse your
     own posting"); a journal entry records who posted it from now on, and one from before that only an admin reverses.
-- Status: in progress. Done: reversal links, their database checks and shipment reversal (commit "Reverse a
-  shipment: exact opposite rows linked to the posting"); customer and supplier payment reversals (commit "Reverse
-  a customer or supplier payment"); goods receipt records and receipt reversal (commit "Record goods receipts and
-  reverse one"). Next: production completions.
+- Status: done 2026-12-14 (commits "Reverse a shipment: exact opposite rows linked to the posting", "Reverse a
+  customer or supplier payment", "Record goods receipts and reverse one", "Reverse a production completion").
+  Every reversal restores stock, value and the books exactly (each kind alone, and all four undone in turn back to
+  where the company started), with the ledger reconciled and GL inventory equal to the stock value after every step;
+  nothing is reversed twice (409, and a unique key in the database; eight reversals of one receipt at once reverse it
+  once); a receipt or production output whose stock may have been used is refused with nothing written; database
+  triggers refuse a reversal row or entry that is not the exact opposite, is dated before the original or reverses a
+  reversal, and the append-only triggers are untouched; only admin and accountant reverse, never their own posting
+  unless admin. Tests: `tests/flows/test_reversals.py`, `tests/db/test_test_database.py`; `redteam_probe.py` attacks
+  26-28.
 
 **0.2.7 Supplier bill with three-way match.** A supplier bill document with lines against PO lines. Accounts
 payable moves from the receipt to the bill:

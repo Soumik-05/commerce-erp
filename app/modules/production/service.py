@@ -10,6 +10,7 @@ from app.core.errors import DomainError
 from app.core.numbering import next_number
 from app.modules.catalog import service as catalog
 from app.modules.finance import service as finance
+from app.modules.identity import service as identity
 from app.modules.inventory import service as inventory
 
 from .models import BOM, BOMLine, ProductionOrder
@@ -136,4 +137,21 @@ def complete(db: Session, ctx: Ctx, order_id: int, posting_date: date | None = N
                       total_value=cost, entry_date=day)  # exact: no value created or lost by rounding
     o.status, o.cost = "completed", cost
     audit(db, ctx, "production_order", o.id, "complete", {"cost": str(cost), "posting_date": day.isoformat()})
+    return o
+
+
+def reverse_completion(db: Session, ctx: Ctx, order_id: int, reason: str, posting_date: date | None = None):
+    """Undoes the order's completion: the components come back at the cost they left with, the finished goods go back
+    out at the cost they came in with, and the order is released again (it can be completed again). Only if none of
+    the finished goods have left that warehouse since, except by movements since reversed; otherwise 409."""
+    o = get_order(db, ctx, order_id)
+    if o.status != "completed":
+        raise DomainError(409, f"Cannot reverse the completion of an order in status {o.status}")
+    moves = inventory.open_movements(db, ctx.tenant_id, ["MO_CONSUME", "MO_OUTPUT"], o.id)
+    identity.ensure_may_reverse(ctx, {m.user_id for m in moves})
+    day = finance.posting_date(db, ctx.tenant_id, posting_date)   # no journal entry; stock keeps the date order
+    inventory.reverse(db, ctx, [m.id for m in moves], entry_date=day)
+    cost, o.status, o.cost = o.cost, "released", Decimal("0")
+    audit(db, ctx, "production_order", o.id, "reverse_completion",
+          {"reason": reason, "cost": str(cost), "posting_date": day.isoformat()})
     return o
