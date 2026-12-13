@@ -281,7 +281,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
         raise DomainError(409, "Stock moved while the import ran; opening stock must come first. Nothing was saved", late)
     for sku, wc, q, c, value in stock:
         loaded += inventory.receive(db, ctx, items[sku].id, whs[wc].id, q, c, "OPENING", items[sku].id, total_value=value,
-                                    entry_date=day)
+                                    entry_date=day).value
     if loaded:
         finance.ensure_account(db, t, "3000", "Opening Balance Equity", "equity")
         finance.post_journal(db, t, "OPENING", 0, "Opening stock", [("1200", loaded, 0), ("3000", 0, loaded)],

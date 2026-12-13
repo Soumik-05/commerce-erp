@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 import sqlalchemy as sa
 
-from tests.conftest import make_widgets, posting_counts, signup, stock_up, user
+from tests.conftest import ON_PG, make_widgets, posting_counts, signup, stock_up, user
 
 REASON = {"reason": "posted by mistake"}
 
@@ -339,3 +339,172 @@ def test_a_payment_posted_before_reversals_only_an_admin_reverses(client, shop):
             "Only an admin can reverse a posting whose author is not recorded")
     r = client.post(f"/sales-orders/{so}/payments/{entry}/reverse", headers=w["h"], json=REASON)
     assert (r.status_code, Decimal(r.json()["paid"])) == (200, 0)
+
+
+# ---- receipts
+def ordered(client, w, steel="100", bolt="400", price="10") -> dict:
+    """An approved PO for steel at price and bolts at 1."""
+    po = client.post("/purchase-orders", headers=w["h"], json={"vendor_id": w["vendor"], "lines": [
+        {"item_id": w["steel"], "qty": steel, "unit_price": price}, {"item_id": w["bolt"], "qty": bolt, "unit_price": "1"}]})
+    assert po.status_code == 201, po.text
+    assert client.post(f"/purchase-orders/{po.json()['id']}/approve", headers=w["h"]).status_code == 200
+    return po.json()
+
+
+def receive(client, w, po, wh=None, h=None, **qty) -> dict:
+    """Receives qty per item (steel=..., bolt=...) against po at wh (default the main warehouse): the receipt made."""
+    lines = {l["item_id"]: l["id"] for l in po["lines"]}
+    r = client.post(f"/purchase-orders/{po['id']}/receive", headers=h or w["h"], json={
+        "warehouse_id": wh or w["wh"], "lines": [{"line_id": lines[w[k]], "qty": v} for k, v in qty.items()]})
+    assert r.status_code == 200, r.text
+    return client.get(f"/purchase-orders/{po['id']}/receipts", headers=w["h"]).json()[-1]
+
+
+def reverse_receipt(client, h, po, receipt, **body):
+    return client.post(f"/purchase-orders/{po['id']}/receipts/{receipt['id']}/reverse", headers=h, json={**REASON, **body})
+
+
+def test_every_receipt_is_recorded(client, world):
+    w = world
+    po = ordered(client, w)
+    first = receive(client, w, po, steel="30", bolt="400")
+    second = receive(client, w, po, steel="70")
+    lines = {l["item_id"]: l["id"] for l in po["lines"]}
+    today = first["posting_date"]
+    assert client.get(f"/purchase-orders/{po['id']}/receipts", headers=w["h"]).json() == [
+        {"id": first["id"], "number": "GRN-00001", "warehouse_id": w["wh"], "posting_date": today, "value": "700.00",
+         "status": "posted", "created_by": me(client, w["h"]), "lines": [
+             {"po_line_id": lines[w["steel"]], "item_id": w["steel"], "qty": "30.0000", "value": "300.00"},
+             {"po_line_id": lines[w["bolt"]], "item_id": w["bolt"], "qty": "400.0000", "value": "400.00"}]},
+        {"id": second["id"], "number": "GRN-00002", "warehouse_id": w["wh"], "posting_date": today, "value": "700.00",
+         "status": "posted", "created_by": me(client, w["h"]), "lines": [
+             {"po_line_id": lines[w["steel"]], "item_id": w["steel"], "qty": "70.0000", "value": "700.00"}]}]
+    stock, entries = rows("PO_RECEIPT", po["id"])      # the stock and the books say the same
+    assert sum(Decimal(r.value_delta) for r in stock) == sum(Decimal(e.debit) for e in entries) == 1400
+    assert client.get(f"/purchase-orders/{po['id']}/receipts", headers=signup(client, "Other Co", "boss@other.com")
+                      ).status_code == 404
+
+
+def test_reversing_receipts_puts_stock_and_books_back_exactly(client, world):
+    w = world
+    acct = user(client, w, "acct@acme.com", "accountant")
+    po = ordered(client, w)
+    before = state(client, w)
+    first = receive(client, w, po, steel="30", bolt="400")
+    after_first = state(client, w)
+    second = receive(client, w, po, steel="70")
+    r = reverse_receipt(client, acct, po, second)
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], [l["received_qty"] for l in r.json()["lines"]]) == \
+           ("partially_received", ["30.0000", "400.0000"])
+    assert state(client, w) == after_first                  # one receipt reversed, the other kept
+    r = reverse_receipt(client, acct, po, first)
+    assert (r.json()["status"], [l["received_qty"] for l in r.json()["lines"]]) == ("approved", ["0.0000", "0.0000"])
+    assert state(client, w) == before
+    assert [g["status"] for g in client.get(f"/purchase-orders/{po['id']}/receipts", headers=w["h"]).json()] == \
+           ["reversed", "reversed"]
+    [a, _] = audited(client, w["h"], "reverse_receipt")
+    assert (a["entity_id"], a["detail"]["receipt_id"], a["detail"]["number"], Decimal(a["detail"]["value"])) == \
+           (po["id"], first["id"], "GRN-00001", 700)
+    receive(client, w, po, steel="100", bolt="400")         # and the PO is received again
+    assert client.get(f"/purchase-orders/{po['id']}", headers=w["h"]).json()["status"] == "received"
+
+
+def test_a_receipt_is_reversed_once_and_only_from_its_own_po(client, world):
+    w = world
+    acct = user(client, w, "acct@acme.com", "accountant")
+    po, other = ordered(client, w), ordered(client, w)
+    receipt = receive(client, w, po, steel="10")
+    elsewhere = receive(client, w, other, steel="10")
+    counts = posting_counts()
+    for wrong in (elsewhere, {"id": 10 ** 9}):
+        refused(reverse_receipt(client, acct, po, wrong), 404, "Receipt not found")
+    assert posting_counts() == counts
+    assert reverse_receipt(client, acct, po, receipt).status_code == 200
+    counts = posting_counts()
+    refused(reverse_receipt(client, acct, po, receipt), 409, "Already reversed")
+    assert posting_counts() == counts
+    outsider = signup(client, "Other Co", "boss@other.com")
+    assert reverse_receipt(client, outsider, other, elsewhere).status_code == 404
+
+
+def test_a_receipt_whose_stock_may_have_been_used_is_not_reversed(client, world):
+    w = world
+    acct = user(client, w, "acct@acme.com", "accountant")
+    po = ordered(client, w)
+    receipt = receive(client, w, po, steel="100", bolt="400")
+    assert make_widgets(client, w)[1].status_code == 200   # production consumed steel and bolts since
+    counts, before = posting_counts(), state(client, w)
+    detail = refused(reverse_receipt(client, acct, po, receipt), 409, "Stock from this posting may already have been used")
+    assert detail == {"item_id": w["steel"], "warehouse_id": w["wh"]}     # the first item checked, by id
+    assert posting_counts() == counts and state(client, w) == before
+
+
+def test_a_receipt_is_reversed_after_later_receipts_and_after_movements_that_were_reversed(client, world):
+    w = world
+    acct = user(client, w, "acct@acme.com", "accountant")
+    other_wh = client.post("/warehouses", headers=w["h"], json={"code": "WEST", "name": "West"}).json()["id"]
+    po = ordered(client, w)
+    receipt = receive(client, w, po, steel="100", bolt="400")
+    later = ordered(client, w, steel="50", bolt="1", price="12")
+    receive(client, w, later, steel="50")                   # more steel in, at another price: no use of the first
+    receive(client, w, later, wh=other_wh, bolt="1")
+    so = client.post("/sales-orders", headers=w["h"], json={"customer_id": w["cust"], "warehouse_id": w["wh"],
+                     "lines": [{"item_id": w["steel"], "qty": "5", "unit_price": "20"}]}).json()["id"]
+    assert client.post(f"/sales-orders/{so}/confirm", headers=w["h"]).status_code == 200
+    assert client.post(f"/sales-orders/{so}/ship", headers=w["h"]).status_code == 200      # steel left the warehouse
+    refused(reverse_receipt(client, acct, po, receipt), 409, "Stock from this posting may already have been used")
+    assert client.post(f"/sales-orders/{so}/shipment/reverse", headers=acct, json=REASON).status_code == 200
+    west = client.post("/sales-orders", headers=w["h"], json={"customer_id": w["cust"], "warehouse_id": other_wh,
+                       "lines": [{"item_id": w["bolt"], "qty": "1", "unit_price": "2"}]}).json()["id"]
+    assert client.post(f"/sales-orders/{west}/confirm", headers=w["h"]).status_code == 200
+    assert client.post(f"/sales-orders/{west}/ship", headers=w["h"]).status_code == 200   # another warehouse's bolts
+    assert reverse_receipt(client, acct, po, receipt).status_code == 200
+    # exactly as if it had never been received: only the later steel, at its own price, is left at the main warehouse
+    s = state(client, w)
+    assert s["stock"] == {(w["steel"], w["wh"]): (Decimal("50"), Decimal("600"))}
+    assert (s["books"]["1200"], s["books"]["2000"]) == (600, -601)       # owed: 50 steel at 12 and the west bolt
+
+
+def test_a_paid_receipt_is_reversed_only_after_its_payments(client, world):
+    w = world
+    acct = user(client, w, "acct@acme.com", "accountant")
+    po = ordered(client, w)
+    first = receive(client, w, po, steel="30", bolt="400")  # 700
+    second = receive(client, w, po, steel="70")             # 700
+    pay(client, w["h"], f"/purchase-orders/{po['id']}/payments", "800")
+    assert refused(reverse_receipt(client, acct, po, second), 409, "Reverse the supplier payments first") == \
+           {"paid": "800.00", "received_after": "700.00"}
+    [p] = client.get(f"/purchase-orders/{po['id']}/payments", headers=w["h"]).json()
+    assert client.post(f"/purchase-orders/{po['id']}/payments/{p['id']}/reverse", headers=acct, json=REASON).status_code == 200
+    pay(client, w["h"], f"/purchase-orders/{po['id']}/payments", "700")
+    assert reverse_receipt(client, acct, po, second).status_code == 200   # paid 700, still received 700
+    refused(reverse_receipt(client, acct, po, first), 409, "Reverse the supplier payments first")
+
+
+def test_the_receiver_cannot_reverse_their_own_receipt(client, world):
+    w = world
+    clerk = user(client, w, "wh@acme.com", "warehouse")
+    po = ordered(client, w)
+    receipt = receive(client, w, po, h=clerk, steel="10")
+    assert reverse_receipt(client, clerk, po, receipt).status_code == 403       # no posting.reverse
+    become("wh@acme.com", "accountant")
+    refused(reverse_receipt(client, clerk, po, receipt), 403, "You cannot reverse your own posting")
+    acct = user(client, w, "acct@acme.com", "accountant")
+    assert reverse_receipt(client, acct, po, receipt).status_code == 200
+
+
+@pytest.mark.skipif(not ON_PG, reason="needs PostgreSQL: row locks")
+def test_a_receipt_reversed_at_once_by_many_is_reversed_once(client, world):
+    from concurrent.futures import ThreadPoolExecutor
+    w = world
+    acct = user(client, w, "acct@acme.com", "accountant")
+    po = ordered(client, w)
+    receipt = receive(client, w, po, steel="100", bolt="400")
+    with ThreadPoolExecutor(8) as ex:
+        codes = sorted(f.result().status_code for f in [ex.submit(reverse_receipt, client, acct, po, receipt)
+                                                        for _ in range(8)])
+    assert codes == [200] + [409] * 7
+    stock, _ = rows("PO_RECEIPT", po["id"])
+    assert len([r for r in stock if r.reverses_id]) == 2
+    assert state(client, w)["stock"] == {}

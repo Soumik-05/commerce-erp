@@ -9,7 +9,7 @@ from app.core.idempotency import _run
 from app.core.schemas import PaymentIn, ReverseIn
 
 from . import service as procurement
-from .schemas import POIn, ReasonIn, ReceiveIn, po_dict
+from .schemas import POIn, ReasonIn, ReceiveIn, po_dict, receipt_dict
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 
@@ -31,6 +31,21 @@ def pay_po(po_id: int, b: PaymentIn, ctx: Ctx = Depends(require("finance.write")
            db: Session = Depends(get_db), key: str | None = Idem):
     return _run(db, ctx, key, f"po.pay.{po_id}", lambda: procurement.pay_vendor(db, ctx, po_id, b.amount, b.posting_date),
                 po_dict, b.model_dump_json(exclude_none=True))
+
+
+@router.get("/purchase-orders/{po_id}/receipts")
+def po_receipts(po_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
+    """The PO's goods receipts, oldest first: id (to reverse one), number, warehouse, posting_date, value, status
+    (posted or reversed), who received it, and its lines."""
+    return out([receipt_dict(g) for g in procurement.receipts(db, ctx.tenant_id, po_id)])
+
+
+@router.post("/purchase-orders/{po_id}/receipts/{receipt_id}/reverse")
+def reverse_po_receipt(po_id: int, receipt_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posting.reverse")),
+                       db: Session = Depends(get_db), key: str | None = Idem):
+    return _run(db, ctx, key, f"po.receipt.reverse.{po_id}.{receipt_id}",
+                lambda: procurement.reverse_receipt(db, ctx, po_id, receipt_id, b.reason, b.posting_date), po_dict,
+                b.model_dump_json(exclude_none=True))
 
 
 @router.get("/purchase-orders/{po_id}/payments")

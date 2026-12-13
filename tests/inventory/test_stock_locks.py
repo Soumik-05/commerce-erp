@@ -27,7 +27,7 @@ def test_stock_moves_only_on_rows_locked_by_lock_balances_in_one_sorted_pass(cli
         inventory.lock_balances(db, ctx.tenant_id, issues=[(w["widget"], w["wh"])])   # no row yet, not created
         with pytest.raises(RuntimeError, match="in receipts"):
             inventory.receive(db, ctx, w["widget"], w["wh"], one, one, "TEST", 1, entry_date=today)
-        assert inventory.issue(db, ctx, w["bolt"], w["wh"], one, "TEST", 1, entry_date=today) == Decimal("1.00")
+        assert inventory.issue(db, ctx, w["bolt"], w["wh"], one, "TEST", 1, entry_date=today).value == Decimal("1.00")
         db.rollback()                                                          # locks end with the transaction
         with pytest.raises(RuntimeError, match="lock_balances"):
             inventory.issue(db, ctx, w["bolt"], w["wh"], one, "TEST", 1, entry_date=today)

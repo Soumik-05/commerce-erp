@@ -145,11 +145,17 @@ def test_append_only_tables_cannot_be_changed_even_by_the_owner(migrated):
         c.execute(sa.text("INSERT INTO stock_ledger(tenant_id,item_id,warehouse_id,qty_delta,value_delta,ref_type,ref_id,user_id,created_at,entry_date) VALUES (1,10,10,1,1,'X',1,1,now(),CURRENT_DATE)"))
         c.execute(sa.text("INSERT INTO audit_log(tenant_id,user_id,entity,entity_id,action,detail,created_at) VALUES (1,1,'e',1,'a','{}',now())"))
         c.commit()
+    # goods_receipt_lines (0.2.6) references stock_ledger, so a plain TRUNCATE is refused by that foreign key first;
+    # with CASCADE it would pass the key, and the append-only trigger refuses it
     for stmt in ("UPDATE stock_ledger SET qty_delta=99", "DELETE FROM stock_ledger",
-                 "TRUNCATE stock_ledger", "UPDATE audit_log SET action='x'", "DELETE FROM audit_log"):
+                 "TRUNCATE stock_ledger CASCADE", "UPDATE audit_log SET action='x'", "DELETE FROM audit_log"):
         with conn(migrated) as c:
             with pytest.raises(sa.exc.DBAPIError, match="append-only"):
                 c.execute(sa.text(stmt))
+    with conn(migrated) as c, pytest.raises(sa.exc.DBAPIError, match="referenced in a foreign key constraint"):
+        c.execute(sa.text("TRUNCATE stock_ledger"))
+    with conn(migrated) as c:
+        assert c.execute(sa.text("SELECT count(*) FROM stock_ledger")).scalar() == 1
 
 
 def test_unbalanced_journal_cannot_be_committed(migrated):

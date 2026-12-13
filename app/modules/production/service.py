@@ -131,7 +131,7 @@ def complete(db: Session, ctx: Ctx, order_id: int, posting_date: date | None = N
     cost = Decimal("0")
     for r in reqs:
         cost += inventory.issue(db, ctx, r["item_id"], o.warehouse_id, r["required"], "MO_CONSUME", o.id,
-                                entry_date=day)
+                                entry_date=day).value
     inventory.receive(db, ctx, o.item_id, o.warehouse_id, o.qty, cost / o.qty, "MO_OUTPUT", o.id,
                       total_value=cost, entry_date=day)  # exact: no value created or lost by rounding
     o.status, o.cost = "completed", cost

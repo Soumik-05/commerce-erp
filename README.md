@@ -57,6 +57,15 @@ waits for the postings in progress, and postings wait for a close in progress (t
 A posting made by mistake is undone by a reversal: new stock movements and a new journal entry, each the exact
 opposite of one it reverses and linked to it (`reverses_id`), never a change to the posting. Stock, its value and the
 books end where they were before it.
+- `POST /purchase-orders/{id}/receipts/{receipt_id}/reverse`: one goods receipt. Every `POST .../receive` records one
+  (`GET /purchase-orders/{id}/receipts`: number `GRN-00001`, warehouse, posting_date, value, status `posted` or
+  `reversed`, who received it, and per line the PO line, item, qty and value). Its stock goes back out at the value it
+  came in with, its entry is reversed (`Dr Payables / Cr Inventory`), its quantities count as not received and the PO
+  is approved or partially received again. Only if none of a received item has left that warehouse since, except by
+  movements since reversed: then stock, its value and the average cost end exactly as if the receipt had never been
+  posted. Otherwise 409 "Stock from this posting may already have been used" (`detail`: item and warehouse); a return
+  to the vendor (roadmap 1.9) will correct that. 409 "Reverse the supplier payments first" if the PO would be paid
+  for more than it then has received. Receipts made before these records existed are not listed and not reversed.
 - `POST /sales-orders/{id}/shipment/reverse`: the stock comes back at the cost it left with and the COGS entry is
   reversed; the order is `confirmed` again and can ship again. Only a `shipped` order: once invoiced it needs a
   credit note (roadmap 1.7); 409 "Order is invoiced, expected shipped".
@@ -370,7 +379,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   proxy yet (roadmap 0.2.9). Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
 - No point-in-time recovery / WAL archiving, connection pooler, or replica. Backups are logical dumps.
 - No SSO.
-- Reversals cover shipments and payments so far (receipts and production completions are next, in roadmap 0.2.6); no
+- Reversals cover receipts, shipments and payments so far (production completions are next, in roadmap 0.2.6); no
   return documents, partial shipments, reservations, multi-currency;
   GST is a flat rate (no CGST/SGST/IGST split, no e-invoicing).
 - No frontend and no AI layer yet. No monitoring beyond health check and logs. No load testing.

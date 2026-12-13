@@ -99,7 +99,7 @@ def ship(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None):
     inventory.lock_balances(db, ctx.tenant_id, issues=[(ln.item_id, so.warehouse_id) for ln in so.lines])
     cogs = Decimal("0")
     for ln in sorted(so.lines, key=lambda l: l.item_id):  # rows locked above; ledger in item order
-        cogs += inventory.issue(db, ctx, ln.item_id, so.warehouse_id, ln.qty, "SO_SHIP", so.id, entry_date=day)
+        cogs += inventory.issue(db, ctx, ln.item_id, so.warehouse_id, ln.qty, "SO_SHIP", so.id, entry_date=day).value
     finance.post_journal(db, ctx.tenant_id, "SO_SHIP", so.id, f"Shipped {so.number}",
                          [("5000", cogs, 0), ("1200", 0, cogs)], entry_date=day, user_id=ctx.user_id)
     audit(db, ctx, "sales_order", so.id, "ship", {"cogs": str(cogs), "posting_date": day.isoformat()})

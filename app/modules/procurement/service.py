@@ -15,7 +15,7 @@ from app.modules.identity import service as identity
 from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
 
-from .models import POLine, PurchaseOrder
+from .models import GoodsReceipt, GoodsReceiptLine, POLine, PurchaseOrder
 
 CENT = Decimal("0.01")
 
@@ -113,18 +113,27 @@ def receive_po(db: Session, ctx: Ctx, po_id: int, warehouse_id: int,
     if unknown:
         raise DomainError(422, f"Line {unknown[0]} is not on this PO")
     inventory.lock_balances(db, ctx.tenant_id, receipts=[(by_id[r["line_id"]].item_id, warehouse_id) for r in receipts])
-    total = Decimal("0")
+    total, lines = Decimal("0"), []
     for r in sorted(receipts, key=lambda r: by_id[r["line_id"]].item_id):  # rows locked above; ledger in item order
         ln = by_id[r["line_id"]]
         if r["qty"] <= 0 or ln.received_qty + r["qty"] > ln.qty:
             raise DomainError(409, "Receipt exceeds ordered quantity", {"line_id": ln.id})
-        total += inventory.receive(db, ctx, ln.item_id, warehouse_id, r["qty"], ln.unit_price,
-                                   "PO_RECEIPT", po.id, entry_date=day)
+        moved = inventory.receive(db, ctx, ln.item_id, warehouse_id, r["qty"], ln.unit_price,
+                                  "PO_RECEIPT", po.id, entry_date=day)
+        total += moved.value
+        lines.append(GoodsReceiptLine(po_line_id=ln.id, item_id=ln.item_id, qty=r["qty"], value=moved.value,
+                                      ledger_id=moved.ledger_id))
         ln.received_qty += r["qty"]
-    finance.post_journal(db, ctx.tenant_id, "PO_RECEIPT", po.id, f"Goods received {po.number}",
-                         [("1200", total, 0), ("2000", 0, total)], entry_date=day, user_id=ctx.user_id)
+    entry = finance.post_journal(db, ctx.tenant_id, "PO_RECEIPT", po.id, f"Goods received {po.number}",
+                                 [("1200", total, 0), ("2000", 0, total)], entry_date=day, user_id=ctx.user_id)
+    receipt = GoodsReceipt(tenant_id=ctx.tenant_id, number=next_number(db, ctx.tenant_id, "GRN"), po_id=po.id,
+                           warehouse_id=warehouse_id, entry_date=day, value=total, entry_id=entry.id,
+                           created_by=ctx.user_id, lines=lines)
+    db.add(receipt)
+    db.flush()
     po.status = "received" if all(l.received_qty == l.qty for l in po.lines) else "partially_received"
-    audit(db, ctx, "purchase_order", po.id, "receive", {"value": str(total), "posting_date": day.isoformat()})
+    audit(db, ctx, "purchase_order", po.id, "receive", {"receipt_id": receipt.id, "number": receipt.number,
+          "value": str(total), "posting_date": day.isoformat()})
     return po
 
 
@@ -197,4 +206,43 @@ def reverse_payment(db: Session, ctx: Ctx, po_id: int, payment_id: int, reason: 
     po.paid -= payment["amount"]
     audit(db, ctx, "purchase_order", po.id, "reverse_payment", {"payment_id": payment_id, "reason": reason,
           "amount": str(payment["amount"]), "posting_date": day.isoformat()})
+    return po
+
+
+def receipts(db: Session, tenant_id: int, po_id: int) -> list[GoodsReceipt]:
+    """The PO's goods receipts, oldest first, lines loaded (none for receipts made before these records existed)."""
+    po = find_po(db, tenant_id, po_id)
+    return list(db.scalars(select(GoodsReceipt).where(GoodsReceipt.tenant_id == tenant_id, GoodsReceipt.po_id == po.id)
+                           .options(selectinload(GoodsReceipt.lines)).order_by(GoodsReceipt.id)))
+
+
+def reverse_receipt(db: Session, ctx: Ctx, po_id: int, receipt_id: int, reason: str,
+                    posting_date: date | None = None) -> PurchaseOrder:
+    """Undoes one receipt: its stock goes back out at the value it came in with, its entry is reversed (Dr Payables /
+    Cr Inventory) and its quantities count as not received; the PO is approved or partially received again. 409 if some
+    of a received item has left that warehouse since (the stock may have been used: a return to the vendor corrects
+    that, roadmap 1.9), or if the PO would then be paid for more than it has received."""
+    po = get_po(db, ctx, po_id)
+    receipt = db.scalar(select(GoodsReceipt).where(GoodsReceipt.tenant_id == ctx.tenant_id, GoodsReceipt.id == receipt_id,
+                                                   GoodsReceipt.po_id == po.id)
+                        .with_for_update().execution_options(populate_existing=True))
+    if receipt is None:
+        raise DomainError(404, "Receipt not found")
+    if receipt.status == "reversed":
+        raise DomainError(409, "Already reversed")
+    identity.ensure_may_reverse(ctx, {receipt.created_by})
+    received_after = received_value(db, ctx, po.id) - receipt.value
+    if received_after < po.paid:
+        raise DomainError(409, "Reverse the supplier payments first",
+                          {"paid": str(po.paid.quantize(CENT)), "received_after": str(received_after.quantize(CENT))})
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
+    inventory.reverse(db, ctx, [ln.ledger_id for ln in receipt.lines], entry_date=day)
+    finance.reverse_entry(db, ctx, receipt.entry_id, f"Reversal of receipt {receipt.number}", entry_date=day)
+    by_id = {ln.id: ln for ln in po.lines}
+    for ln in receipt.lines:
+        by_id[ln.po_line_id].received_qty -= ln.qty
+    po.status = "approved" if all(ln.received_qty == 0 for ln in po.lines) else "partially_received"
+    receipt.status = "reversed"
+    audit(db, ctx, "purchase_order", po.id, "reverse_receipt", {"receipt_id": receipt.id, "number": receipt.number,
+          "reason": reason, "value": str(receipt.value), "posting_date": day.isoformat()})
     return po

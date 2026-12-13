@@ -4,6 +4,7 @@ each the exact opposite of one movement, never a change to it."""
 from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal
+from typing import NamedTuple
 
 from sqlalchemy import event, exists, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -18,6 +19,12 @@ from app.modules.catalog import service as catalog
 from .models import StockBalance, StockLedger, Warehouse
 
 Q2 = Decimal("0.01")
+
+
+class Movement(NamedTuple):
+    """What receive() and issue() wrote: the value moved (a positive amount either way) and its stock_ledger row."""
+    value: Decimal
+    ledger_id: int
 
 
 # ---- warehouses
@@ -113,7 +120,7 @@ def _in_date_order(db: Session, tenant_id: int, item_id: int, wh_id: int, day: d
 
 def receive(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
             unit_cost: Decimal, ref_type: str, ref_id: int, total_value: Decimal | None = None, *,
-            entry_date: date) -> Decimal:
+            entry_date: date) -> Movement:
     if qty <= 0:
         raise DomainError(422, "Quantity must be positive")
     bal = _balance(db, ctx.tenant_id, item_id, wh_id)
@@ -123,15 +130,16 @@ def receive(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
     value = total_value if total_value is not None else (qty * unit_cost).quantize(Q2)
     bal.qty += qty
     bal.value += value
-    db.add(StockLedger(tenant_id=ctx.tenant_id, item_id=item_id, warehouse_id=wh_id,
-                       qty_delta=qty, value_delta=value, ref_type=ref_type, ref_id=ref_id,
-                       user_id=ctx.user_id, entry_date=entry_date))
-    return value
+    row = StockLedger(tenant_id=ctx.tenant_id, item_id=item_id, warehouse_id=wh_id, qty_delta=qty, value_delta=value,
+                      ref_type=ref_type, ref_id=ref_id, user_id=ctx.user_id, entry_date=entry_date)
+    db.add(row)
+    db.flush()
+    return Movement(value, row.id)
 
 
 def issue(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
-          ref_type: str, ref_id: int, *, entry_date: date) -> Decimal:
-    """Returns the cost value issued. Raises 409 rather than going negative."""
+          ref_type: str, ref_id: int, *, entry_date: date) -> Movement:
+    """Returns the cost value issued (positive) and the ledger row. Raises 409 rather than going negative."""
     if qty <= 0:
         raise DomainError(422, "Quantity must be positive")
     bal = _balance(db, ctx.tenant_id, item_id, wh_id)
@@ -143,10 +151,11 @@ def issue(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
     cost = bal.value if qty == bal.qty else (bal.value / bal.qty * qty).quantize(Q2)
     bal.qty -= qty
     bal.value -= cost
-    db.add(StockLedger(tenant_id=ctx.tenant_id, item_id=item_id, warehouse_id=wh_id,
-                       qty_delta=-qty, value_delta=-cost, ref_type=ref_type, ref_id=ref_id,
-                       user_id=ctx.user_id, entry_date=entry_date))
-    return cost
+    row = StockLedger(tenant_id=ctx.tenant_id, item_id=item_id, warehouse_id=wh_id, qty_delta=-qty, value_delta=-cost,
+                      ref_type=ref_type, ref_id=ref_id, user_id=ctx.user_id, entry_date=entry_date)
+    db.add(row)
+    db.flush()
+    return Movement(cost, row.id)
 
 
 def _reversed():
