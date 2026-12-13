@@ -1,4 +1,8 @@
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from decimal import Decimal
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+
+from app.core.types import Price
 
 
 def _pw(v: str) -> str:
@@ -47,3 +51,19 @@ class MfaToken(BaseModel):
 class MfaLoginCode(MfaCode):
     """The second step of a login: the mfa_token the password step answered with, and a code."""
     mfa_token: str = Field(min_length=1, max_length=2000)
+
+
+class CompanySettingsIn(BaseModel):
+    """PATCH /company/settings: the settings to change, at least one; others are left as they are."""
+    model_config = ConfigDict(extra="forbid")
+    po_approval_threshold: Price | None = None
+    bill_price_tolerance_pct: Decimal | None = Field(default=None, ge=0, le=100, decimal_places=2)
+    bill_price_tolerance_amount: Price | None = None
+
+    @model_validator(mode="after")
+    def _some(self):
+        if not self.model_fields_set:
+            raise ValueError("Give at least one setting to change")
+        if any(getattr(self, k) is None for k in self.model_fields_set):
+            raise ValueError("A setting cannot be empty")
+        return self

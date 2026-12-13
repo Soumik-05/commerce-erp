@@ -11,13 +11,17 @@ from app.core.config import settings
 from app.core.context import Ctx
 from app.core.db import get_db
 from app.core.deps import AuthFirstRoute, current, require
+from app.core.http import Idem, out
+from app.core.idempotency import _run
 from app.core.security import (MFA_TICKET_MINUTES, create_mfa_ticket, create_token, decode_mfa_ticket, hash_password,
                                verify_password)
 
 from . import service
-from .schemas import MfaCode, MfaLoginCode, MfaToken, NewUser, RegisterTenant, ResetConfirm, ResetRequest
+from .schemas import (CompanySettingsIn, MfaCode, MfaLoginCode, MfaToken, NewUser, RegisterTenant, ResetConfirm,
+                      ResetRequest)
 
 router = APIRouter(tags=["auth"], route_class=AuthFirstRoute)
+company = APIRouter(tags=["settings"], route_class=AuthFirstRoute)
 LOGIN_WINDOW, REGISTER_WINDOW, RESET_WINDOW = 900, 3600, 3600
 DUMMY_HASH = hash_password("dummy-password-for-timing")  # equalises login time for unknown emails
 RESET_LIMITED = "Too many reset requests; try again later"
@@ -313,3 +317,18 @@ def me(ctx: Ctx = Depends(current), db: Session = Depends(get_db)):
     user, tenant = service.get_user(db, ctx.user_id), service.get_tenant(db, ctx.tenant_id)
     return {"id": user.id, "email": user.email, "role": ctx.role, "company": tenant.name,
             "permissions": service.permissions_for(ctx.role)}
+
+
+@company.get("/company/settings")
+def company_settings(ctx: Ctx = Depends(require("company.settings")), db: Session = Depends(get_db)):
+    """The company's PO approval limit and supplier bill price limits (admin only)."""
+    return out(service.company_settings(db, ctx.tenant_id))
+
+
+@company.patch("/company/settings")
+def change_company_settings(b: CompanySettingsIn, ctx: Ctx = Depends(require("company.settings")),
+                            db: Session = Depends(get_db), key: str | None = Idem):
+    """Changes the settings given (admin only); each change is audited with its old and new values."""
+    return _run(db, ctx, key, "company.settings",
+                lambda: service.change_company_settings(db, ctx, b.model_dump(exclude_unset=True)), lambda d: d,
+                b.model_dump_json(exclude_unset=True))

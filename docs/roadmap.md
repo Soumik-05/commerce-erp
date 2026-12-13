@@ -268,12 +268,35 @@ payable moves from the receipt to the bill:
   default limits; payments never exceed the billed, unpaid amount; receipts from before the migration keep their
   postings and stay payable as before; the GRNI report equals the GRNI account; books balance; bill posting is
   idempotent.
+- Decided 2026-12-14, before coding:
+  - Postings as above: a receipt Dr Inventory / Cr GRNI at the PO price; a matched bill Dr GRNI at the received value
+    being billed, Dr or Cr Purchase Price Variance for the difference, Cr AP for the bill amount; a supplier payment
+    Dr AP / Cr Cash. The bill that bills a line's last received quantity clears exactly what is left of it in GRNI.
+    The GRNI report total equals the GRNI account balance (tested).
+  - Company settings endpoint: yes. `GET` and `PATCH /company/settings`, admin only, audited with old and new values,
+    idempotent: the PO approval limit and the two bill price limits. `gst_rate` stays out (1.4 replaces it).
+  - GST on supplier bills (input tax credit) goes to 1.4, not here.
+  - Bill reversal is in this step (`posting.reverse`, as in 0.2.6), so a wrong posted bill can be corrected.
+  - No frontend in this step: the supplier bill screen (enter bills, approve held ones) joins 0.2.8 item 2.
+  - Duplicate bills: the supplier's invoice number is kept as entered and normalised (upper case, without spaces,
+    dashes, dots and slashes); (company, supplier, normalised number) is unique among held and posted bills, so
+    "INV-001", "inv 001" and "INV001" are the same bill; a rejected or reversed bill frees its number.
+  - Every bill has `bill_date` (the supplier's invoice date, not in the future) and `due_date` (on or after it; default
+    `bill_date` plus the supplier's payment terms in days, default 30, a new supplier field).
+  - Bills are entered by `finance.write` (admin, accountant); held bills are approved or rejected by
+    `purchase.approve` (admin, approver), never one's own unless admin. Quantities on held bills count as billed, so
+    two bills cannot take the same received quantity.
+  - Cut-over: receipts posted before the migration count as already billed at their received value (they credited
+    AP), so they stay payable as before and cannot be billed again.
+- Status: in progress. Done: company settings and the bill price limits (commit "Company settings: the PO approval
+  limit and the supplier bill price limits").
 
 **0.2.8 Missing frontend screens**, in this order, each with the backend endpoints it needs first:
 1. Sales orders, invoices and payments (order list, create, confirm, ship, invoice, receive payment).
 2. Finance reports: trial balance, P&L, journals, stock valuation, AR and AP lists, and the GRNI report (0.2.7).
-   Journals need an endpoint that lists journal entries; after 0.2.7 the AP list shows unpaid supplier bills and,
-   from before 0.2.7, unpaid receipts.
+   Journals need an endpoint that lists journal entries; after 0.2.7 the AP list shows unpaid supplier bills, with
+   their bill date and due date, and, from before 0.2.7, unpaid receipts. The supplier bill screen (decided with
+   0.2.7): enter a bill against a PO's received lines, and approve or reject held bills.
 3. User admin: invite users, set roles (approver included), reset MFA, deactivate users. Needs `GET /users` and
    endpoints to invite (by email, through the `EmailSender` of 0.2.1) and change a role; deactivation
    (`POST /users/{user_id}/deactivate`) and the MFA reset (`POST /users/{user_id}/mfa/reset`, 0.2.3) exist. Also a
@@ -313,7 +336,7 @@ order). Order line ids are exposed in the API (today `so_dict` omits them). Fixe
 **1.4 Per-item GST, CGST+SGST or IGST.** Items get an HSN code and GST rate; the tenant gets its GSTIN state; a
 customer gets a place of supply. Same state gives CGST plus SGST (half each); a different state gives IGST. Tax is
 computed and rounded per line and stored on the line. Accounts 2101 CGST, 2102 SGST and 2103 IGST payable.
-Fixes R12 (d).
+Fixes R12 (d). Also GST on supplier bills, the input tax credit (decided with 0.2.7, whose bills carry no GST).
 - Acceptance: intra-state and inter-state orders with mixed rates (0, 5, 12, 18 %) give the expected tax per
   line and in total; CGST equals SGST to the paisa; tax postings go to the right accounts; the existing
   flat-rate tests are updated explicitly in the same commit.

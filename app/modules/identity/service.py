@@ -74,11 +74,41 @@ def permissions_for(role: str) -> list[str]:
 class TenantSettings:
     po_approval_threshold: Decimal
     gst_rate: Decimal
+    bill_price_tolerance_pct: Decimal
+    bill_price_tolerance_amount: Decimal
 
 
 def tenant_settings(db: Session, tenant_id: int) -> TenantSettings:
     t = db.get(Tenant, tenant_id)
-    return TenantSettings(t.po_approval_threshold, t.gst_rate)
+    return TenantSettings(t.po_approval_threshold, t.gst_rate, t.bill_price_tolerance_pct, t.bill_price_tolerance_amount)
+
+
+COMPANY_SETTINGS = ("po_approval_threshold", "bill_price_tolerance_pct", "bill_price_tolerance_amount")
+CENT = Decimal("0.01")
+
+
+def company_settings(db: Session, tenant_id: int) -> dict:
+    """The settings an admin may change (GET/PATCH /company/settings), each at 2 dp. gst_rate is not one: 1.4 replaces
+    it with per-item rates."""
+    t = db.get(Tenant, tenant_id)
+    return {k: Decimal(getattr(t, k)).quantize(CENT) for k in COMPANY_SETTINGS}
+
+
+def change_company_settings(db: Session, ctx: Ctx, changes: dict) -> dict:
+    """Admin only (the router checks). Locks the company row, applies the changes and audits those that change a value,
+    with the old and new values."""
+    t = db.scalar(select(Tenant).where(Tenant.id == ctx.tenant_id).with_for_update()
+                  .execution_options(populate_existing=True))
+    done = {}
+    for k, v in changes.items():
+        old = Decimal(getattr(t, k)).quantize(CENT)
+        if v.quantize(CENT) != old:
+            setattr(t, k, v)
+            done[k] = {"from": str(old), "to": str(v.quantize(CENT))}
+    if done:
+        db.flush()
+        audit(db, ctx, "company", t.id, "settings", {"changes": done})
+    return company_settings(db, ctx.tenant_id)
 
 
 def get_tenant(db: Session, tenant_id: int) -> Tenant | None:

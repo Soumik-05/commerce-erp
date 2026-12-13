@@ -311,6 +311,10 @@ fails the suite if code crosses these lines.
   `warehouse`, `sales`, `accountant`. Approve and reject need `purchase.approve` (admin and approver only); nobody approves
   their own PO, and non-admin approvals are capped per vendor over 24h (above it: admin). Reversals need
   `posting.reverse` (admin and accountant only); nobody but an admin reverses their own posting.
+- `GET` and `PATCH /company/settings` (admin only): the PO approval limit and the supplier bill price limits
+  (`bill_price_tolerance_pct`, default 2.00, 0-100; `bill_price_tolerance_amount`, default 500.00). A PATCH changes the
+  settings it names (unknown or empty ones are a 422), takes an `Idempotency-Key`, and every change is audited with
+  its old and new values.
 - Numbers are bounded (qty 4 dp, money 2 dp, document total) so bad input is a 422, never a 500.
 - Set `FORWARDED_ALLOW_IPS` to your proxy's address, otherwise every user shares one IP for login limits. `CORS_ORIGINS` only if the UI is on another origin.
 
