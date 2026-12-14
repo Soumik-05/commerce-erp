@@ -567,11 +567,13 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
 - Supplier bills carry no GST (input tax credit: roadmap 1.4). Payments are recorded per order, applied to its
   oldest-due bills or invoices (allocation to chosen ones: roadmap 1.6, 1.10). Reversals have no buttons in the screens
   (1.11).
-- Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version. The image and the compose
-  stack were built and run on the dev machine once (2026-12-13: db -> migrate -> roles -> api as `erp_app`, the HTTP
-  smoke test passed) and CI runs them on every push. Base images are pinned by exact version and digest, and
-  Dependabot proposes updates weekly (`.github/dependabot.yml`; minor and patch grouped per ecosystem); there is no
-  reverse proxy yet (roadmap 0.2.9). Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
+- Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version. Base images are pinned
+  by exact version and digest, and Dependabot proposes updates weekly (`.github/dependabot.yml`; minor and patch
+  grouped per ecosystem). The compose stack behind its proxy is checked end to end by `scripts/ci_docker.sh` in CI on
+  every push (passed from a clean clone on the dev machine, 2026-12-14), with a self-signed certificate: getting and
+  renewing a real one (and the key's permissions for uid 101) is the operator's job. CI's own test databases
+  (`postgres:16` in the `test`, `pitr` and `ui` jobs) are not pinned. No Content-Security-Policy yet (R14). Use
+  `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
 - No point-in-time recovery / WAL archiving, connection pooler, or replica. Backups are logical dumps.
 - No SSO.
 - No return documents (stock that may already have been used is not reversed: a return to vendor, roadmap 1.9; an
