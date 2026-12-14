@@ -2,22 +2,24 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
-import { isPositive, isZero } from "../decimal";
+import { compare, isPositive, isZero } from "../decimal";
 import { toId } from "../ids";
 import { Badge, ErrorBox, Page, useAction, useLoad } from "../ui";
+import { BillBadge, BillDecision, HeldReasons } from "./Bills";
 
 export default function PODetail() {
   const id = toId(useParams().id);
   const { me, can } = useAuth();
-  const po = useLoad(() => api.getPO(id), [id]);
+  const po = useLoad(() => api.getPO(id), [id]), bills = useLoad(() => api.poBills(id), [id]);
   const items = useLoad(api.items, []), vendors = useLoad(api.vendors, []);
   const act = useAction();
   const [reason, setReason] = useState(""), [mode, setMode] = useState<"reject" | "cancel" | null>(null), [amount, setAmount] = useState("");
   const p = po.data;
   const itemName = (i: number) => items.data?.find((x) => x.id === i)?.name ?? `Item #${i}`;
-  const refresh = () => { setMode(null); setReason(""); setAmount(""); po.reload(); };
+  const refresh = () => { setMode(null); setReason(""); setAmount(""); po.reload(); bills.reload(); };
   const isOwn = p?.created_by === me?.id, admin = can("*");
   const nothingReceived = p?.lines.every((l) => isZero(l.received_qty));
+  const toBill = p?.lines.some((l) => compare(l.received_qty, l.billed_qty) === 1);
 
   if (!p) return <Page title="Purchase order" back="/purchase"><ErrorBox error={po.error} />{po.loading && <p>Loading…</p>}</Page>;
   return (
@@ -69,6 +71,26 @@ export default function PODetail() {
           <p className="muted">You can pay up to what the supplier has billed and is not paid yet.</p>
         </form>
       )}
+
+      {can("finance.write") && toBill && <p><Link className="button" to={`/purchase/${p.id}/bill`}>Enter supplier bill</Link></p>}
+      <ErrorBox error={bills.error} />
+      {bills.data && bills.data.length > 0 && <>
+        <h2>Supplier bills</h2>
+        <table aria-label="Supplier bills">
+          <thead><tr><th>Bill</th><th>Supplier's invoice</th><th>Dated</th><th>Due</th><th>Amount</th><th>Status</th></tr></thead>
+          <tbody>{bills.data.map((b) => (
+            <tr key={b.id}><td>{b.number}</td><td>{b.vendor_ref}</td><td>{b.bill_date}</td><td>{b.due_date}</td><td>₹ {b.value}</td>
+              <td><BillBadge status={b.status} /></td></tr>
+          ))}</tbody>
+        </table>
+        {bills.data.filter((b) => b.status === "held").map((b) => (
+          <div className="inline" key={b.id}>
+            <p><b>{b.number}</b> is held for approval because:</p>
+            <HeldReasons bill={b} po={p} itemName={itemName} />
+            <BillDecision bill={b} onDone={refresh} />
+          </div>
+        ))}
+      </>}
     </Page>
   );
 }

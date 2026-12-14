@@ -41,6 +41,17 @@ const KNOWN: Record<string, string> = {
   "Warehouse not found": "That warehouse wasn't found. It may have been removed.",
   "Sales order not found": "That sales order wasn't found.",
   "Zero-price lines need an admin": "A line with a zero price needs an admin to create the order.",
+  "Bill exceeds received, unbilled quantity":
+    "A line asks for more than has been received and not yet billed. Reload the order to see what can still be billed.",
+  "This supplier bill is already recorded":
+    "This supplier's invoice number is already recorded for this supplier. Check the bills on the order.",
+  "The bill date cannot be in the future": "The bill date can't be after today.",
+  "The due date cannot be before the bill date": "The due date can't be before the bill date.",
+  "A supplier invoice number needs a letter or a digit": "The supplier's invoice number needs at least one letter or digit.",
+  "A PO line can be billed only once per bill": "Each order line can appear only once on a bill.",
+  "Bill total is too large": "The bill total is too large. Please check the quantities and prices.",
+  "You cannot approve your own bill": "You can't approve a bill you entered. Ask another approver.",
+  "Bill not found": "That supplier bill wasn't found.",
 };
 
 /** A 409 "Insufficient stock" as a sentence naming the item and how much is short; null for any other error. */
@@ -54,6 +65,8 @@ export function stockShortage(e: unknown, itemName: (id: number) => string): str
 /** Messages with values in them: matched whole, rewritten with what they carry. */
 const PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^Order is (\w+), expected (\w+)$/, (m) => `This order has already moved on: it is ${m[1]} now. Reload the page to see where it is.`],
+  [/^Only a held bill can be (?:approved|rejected) \(this one is (\w+)\)$/,
+   (m) => `This bill has already been dealt with: it is ${m[1]} now. Reload the page to see it.`],
 ];
 
 export class ApiError extends Error {

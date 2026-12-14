@@ -32,6 +32,9 @@ table { width: 100%; border-collapse: collapse; background: #fff; border-radius:
 th, td { text-align: left; padding: .6rem .75rem; border-bottom: 1px solid var(--line); }
 .total { font-size: 1.1rem; }
 .overdue { color: var(--bad); font-weight: 600; }
+.badge-bill-posted { background: #def3e6; color: var(--ok); } .badge-bill-held { background: #fff1d6; color: #7a4a00; }
+.badge-bill-rejected, .badge-bill-reversed { background: #fbe4e2; color: var(--bad); }
+.reasons { margin: .3rem 0; padding-left: 1.2rem; }
 .filters { display: flex; flex-wrap: wrap; gap: .75rem; }
 .entry { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: .75rem 1rem; margin: .75rem 0; }
 .entry p { margin: .2rem 0; }

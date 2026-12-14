@@ -1,6 +1,6 @@
 import { ApiError, friendlyMessage } from "./errors";
-import type { GrniRow, ImportReport, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, ProfitAndLoss, Receivable,
-  SO, StockRow, TrialBalance, Warehouse } from "./types";
+import type { Bill, BillIn, GrniRow, ImportReport, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss,
+  Receivable, SO, StockRow, TrialBalance, Warehouse } from "./types";
 
 /** The access token lives in memory only (R14): no script can read it from storage, and it is gone with the page.
  *  The refresh token is an httpOnly cookie the browser sends to /auth/refresh, which brings a session back. */
@@ -148,6 +148,14 @@ export const api = {
   receivePO: (id: number, warehouse_id: number, lines: { line_id: number; qty: string }[], key: string) =>
     request<PO>("POST", `/purchase-orders/${id}/receive`, { warehouse_id, lines }, key),
   payPO: (id: number, amount: string, key: string) => request<PO>("POST", `/purchase-orders/${id}/payments`, { amount }, key),
+  periods: () => request<Periods>("GET", "/periods"),
+  poBills: (id: number) => request<Bill[]>("GET", `/purchase-orders/${id}/bills`),
+  heldBills: () => request<Bill[]>("GET", `/supplier-bills?${query({ status: "held", limit: 200 })}`),
+  createBill: (po: number, body: BillIn, key: string) => request<Bill>("POST", `/purchase-orders/${po}/bills`, body, key),
+  approveBill: (po: number, bill: number, key: string) =>
+    request<Bill>("POST", `/purchase-orders/${po}/bills/${bill}/approve`, undefined, key),
+  rejectBill: (po: number, bill: number, reason: string, key: string) =>
+    request<Bill>("POST", `/purchase-orders/${po}/bills/${bill}/reject`, { reason }, key),
   listSOs: (status?: string) => request<SO[]>("GET", `/sales-orders${status ? `?status=${status}` : ""}`),
   getSO: (id: number) => request<SO>("GET", `/sales-orders/${id}`),
   createSO: (customer_id: number, warehouse_id: number, lines: { item_id: number; qty: string; unit_price: string }[], key: string) =>

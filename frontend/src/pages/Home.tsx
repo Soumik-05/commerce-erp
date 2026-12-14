@@ -10,6 +10,8 @@ export default function Home() {
   const approvals = useLoad(() => (can("purchase.approve") ? api.listPOs("draft") : Promise.resolve([])), []);
   const toReceive = useLoad(() => (can("purchase.receive") ? api.listPOs("approved") : Promise.resolve([])), []);
   const waiting = approvals.data?.filter((p) => p.created_by !== me?.id || can("*")).length ?? 0;
+  const held = useLoad(() => (can("purchase.approve") ? api.heldBills() : Promise.resolve([])), []);
+  const billsWaiting = held.data?.filter((b) => b.created_by !== me?.id || can("*")).length ?? 0;
   return (
     <Page title={`Hello — ${ROLE[me!.role] ?? me!.role}`}>
       <div className="tiles">
@@ -18,6 +20,12 @@ export default function Home() {
         )}
         {can("purchase.approve") && (
           <Link className="tile" to="/purchase?status=draft"><b>Approvals</b><span>{approvals.data ? `${waiting} waiting for a decision` : "…"}</span></Link>
+        )}
+        {can("purchase.approve") && (
+          <Link className="tile" to="/bills/held"><b>Bills to approve</b><span>{held.data ? `${billsWaiting} waiting for a decision` : "…"}</span></Link>
+        )}
+        {can("finance.write") && can("reports.read") && (
+          <Link className="tile" to="/reports/grni"><b>Goods to bill</b><span>Received from suppliers, their bill awaited</span></Link>
         )}
         {can("purchase.read") && <Link className="tile" to="/purchase"><b>Purchase orders</b><span>View and track</span></Link>}
         {can("purchase.write") && <Link className="tile" to="/purchase/new"><b>New purchase order</b><span>Order from a vendor</span></Link>}

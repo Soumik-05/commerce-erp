@@ -13,6 +13,7 @@ import ResetPassword from "./pages/ResetPassword";
 import NewSO from "./pages/NewSO";
 import SODetail from "./pages/SODetail";
 import SOList from "./pages/SOList";
+import { HeldBills, NewBill } from "./pages/Bills";
 import { Grni, Journals, Payables, Receivables } from "./pages/Ledgers";
 import Reports, { ProfitAndLoss, StockValuation, TrialBalance } from "./pages/Reports";
 
@@ -40,6 +41,8 @@ function Shell() {
           <Route path="/purchase" element={<POList />} />
           <Route path="/purchase/new" element={<NewPO />} />
           <Route path="/purchase/:id" element={<PODetail />} />
+          <Route path="/purchase/:id/bill" element={<NewBill />} />
+          <Route path="/bills/held" element={<HeldBills />} />
           <Route path="/sales" element={<SOList />} />
           <Route path="/sales/new" element={<NewSO />} />
           <Route path="/sales/:id" element={<SODetail />} />

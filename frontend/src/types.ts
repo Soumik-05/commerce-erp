@@ -46,3 +46,16 @@ export interface Payable {
   days_overdue: number; amount: string; paid: string; open: string;
 }
 export interface GrniRow { vendor_id: number; vendor: string | null; po_id: number; po_number: string; po_line_id: number; item_id: number; qty: string; value: string }
+export type BillStatus = "held" | "posted" | "rejected" | "reversed";
+export interface BillLine {
+  po_line_id: number; item_id: number; qty: string; unit_price: string; value: string; grni_value: string | null;
+  held_for: string[];   // why a held bill's line is outside the limits: price_pct, price_amount
+}
+export interface Bill {
+  id: number; number: string; po_id: number; vendor_id: number; vendor_ref: string; bill_date: string; due_date: string;
+  status: BillStatus; value: string; variance: string | null; posting_date: string | null; created_by: number;
+  approved_by: number | null; lines: BillLine[];
+  po_number?: string; vendor?: string | null;   // in GET /supplier-bills
+}
+export interface BillIn { vendor_ref: string; bill_date: string; due_date?: string; lines: { line_id: number; qty: string; unit_price: string }[] }
+export interface Periods { timezone: string; today: string; closed_through: string | null }
