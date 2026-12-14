@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
@@ -13,6 +15,15 @@ from .schemas import BillIn, POIn, ReasonIn, ReceiveIn, bill_dict, po_dict, rece
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
+
+
+@router.get("/supplier-bills")
+def list_bills(status: Literal["held", "posted", "rejected", "reversed"] | None = None, limit: int = Page["limit"],
+               offset: int = Page["offset"], ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
+    """Supplier bills of every PO, newest first, with the PO's number and the vendor's name; ?status=held is the
+    approvers' queue."""
+    return out([{**bill_dict(r["bill"]), "po_number": r["po_number"], "vendor": r["vendor"]}
+                for r in procurement.list_bills(db, ctx.tenant_id, status, limit, offset)])
 
 
 @router.get("/purchase-orders")
@@ -143,3 +154,10 @@ def receive_po(po_id: int, b: ReceiveIn, ctx: Ctx = Depends(require("purchase.re
 def grni_report(ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
     """Goods received and not yet billed, per vendor, PO and line, with its total and the GRNI account's balance (equal)."""
     return out(procurement.grni_report(db, ctx.tenant_id))
+
+
+@reports.get("/payables")
+def payables(ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
+    """What is owed to suppliers per bill (and receipts from before bills), payments applied oldest due first, with
+    due dates and days overdue; total equals the 2000 balance."""
+    return out(procurement.payables(db, ctx.tenant_id))

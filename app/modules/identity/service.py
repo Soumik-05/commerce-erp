@@ -119,6 +119,14 @@ def get_user(db: Session, user_id: int) -> User | None:
     return db.get(User, user_id)
 
 
+def user_emails(db: Session, tenant_id: int, user_ids: Iterable[int]) -> dict[int, str]:
+    """{user id: email} of the company's users among user_ids (others are left out)."""
+    ids = sorted(set(user_ids))
+    if not ids:
+        return {}
+    return dict(db.execute(select(User.id, User.email).where(User.tenant_id == tenant_id, User.id.in_(ids))).all())
+
+
 def user_by_email(db: Session, email: str) -> User | None:
     return db.scalar(select(User).where(User.email == email))
 

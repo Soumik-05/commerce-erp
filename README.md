@@ -128,6 +128,13 @@ supplier bill against the PO's received lines moves it to payables, and only bil
 - `GET /reports/grni` (`reports.read`): goods received and not yet billed by a posted bill, per vendor, PO and line
   (open quantity and value), with `total` and `account_balance` (the 2200 balance, owed: credit minus debit); the two
   are equal.
+- `GET /reports/payables` (`reports.read`): what is owed to suppliers per document: posted bills, and per PO what its
+  receipts from before bills still owe (`kind` `received_before_bills`, dated by its first receipt, due that plus the
+  supplier's payment terms), with date, due date, days overdue (as of the company's today), amount, paid and open,
+  most overdue first. Payments are recorded per PO, so they are applied to its oldest-due documents first (choosing
+  the bill: roadmap 1.10). `total` equals `account_balance` (the 2000 balance, owed).
+- `GET /supplier-bills` (`purchase.read`; `status` held, posted, rejected or reversed; `limit`/`offset`): bills of every
+  PO, newest first, with the PO's number and vendor's name; `?status=held` is the approvers' queue.
 
 ## Guarantees (each has a test)
 - Append-only `stock_ledger`; `stock_balances` must reconcile to it (`/reports/stock-ledger/reconcile`).
@@ -363,6 +370,13 @@ fails the suite if code crosses these lines.
 - Partners have `payment_terms_days` (whole days, 0-365, default 30; `POST /partners`, listed by `GET /partners`):
   a supplier bill is due its bill date plus its supplier's terms unless the bill gives a due date. The Excel import
   leaves the default.
+- `GET /reports/journals` (`reports.read`; `from`, `to` as YYYY-MM-DD, both included; `ref_type`; `limit`/`offset`):
+  journal entries, newest first, each with its lines (account code and name, debit, credit), who posted it
+  (`posted_by`, an email; null before 0.2.6), and `reverses_id` / `reversed_by_id`.
+- `GET /reports/receivables` (`reports.read`): invoiced sales orders not fully paid, with the invoice date, due date
+  (that plus the customer's payment terms), days overdue, total, paid and open, most overdue first; `total` equals
+  `account_balance` (the 1100 balance).
+- A sales order also gives `warehouse_id`, `total` (net plus GST) and `due` (total less paid).
 - Numbers are bounded (qty 4 dp, money 2 dp, document total) so bad input is a 422, never a 500.
 - Set `FORWARDED_ALLOW_IPS` to your proxy's address, otherwise every user shares one IP for login limits. `CORS_ORIGINS` only if the UI is on another origin.
 

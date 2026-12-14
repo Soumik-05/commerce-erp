@@ -604,3 +604,83 @@ def test_the_grni_report_is_for_finance_of_its_own_company(client, w):
     assert grni(client, w["h"])["total"] == "1400.00"
     assert grni(client, signup(client, "Other Co", "boss@other.com")) == \
         {"lines": [], "total": "0.00", "account_balance": "0.00"}
+
+
+# ---- the payables list (roadmap 0.2.8): what is owed to suppliers, per bill, oldest due first
+def payables(client, h):
+    r = client.get("/reports/payables", headers=h)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_payables_list_open_bills_oldest_due_paid_first_and_equal_the_account(client, w, before_bills):
+    acct = user(client, w, "acct@acme.com", "accountant")
+    slow = client.post("/partners", headers=w["h"], json={"kind": "vendor", "name": "Slow Steel",
+                                                          "payment_terms_days": 45}).json()["id"]
+    a = received(client, w, got={})
+    before_bills(client, w, a, steel="60")                      # 600.00 payable from before bills, due 12 Jan
+    receive(client, w, a, steel="40")
+    a_bill = bill(client, w, a, ref="A-1", bill_date="2026-11-20", steel=("40", "10")).json()   # 400.00, due 20 Dec
+    assert pay(client, w, a, "500").status_code == 200          # the bill (due first) in full, then 100 of the rest
+    b = received(client, w, vendor=slow)
+    b1 = bill(client, w, b, ref="B-1", bill_date="2026-12-01", steel=("100", "10")).json()      # due 15 Jan (45 days)
+    b2 = client.post(f"/purchase-orders/{b['id']}/bills", headers=w["h"], json={
+        "vendor_ref": "B-2", "bill_date": "2026-12-05", "due_date": "2026-12-10",
+        "lines": [{"line_id": b["lines"][1]["id"], "qty": "400", "unit_price": "1"}]}).json()  # 400.00, 3 days late
+    c = received(client, w)
+    gone = bill(client, w, c, ref="C-1", steel=("100", "10")).json()
+    assert client.post(f"/purchase-orders/{c['id']}/bills/{gone['id']}/reverse", headers=acct,
+                       json={"reason": "wrong supplier"}).status_code == 200
+    held(client, w, po=c, ref="C-2")                            # held: not owed yet
+    d = received(client, w, got={"steel": "20"})
+    d_bill = bill(client, w, d, ref="D-1", steel=("20", "10")).json()
+    assert pay(client, w, d, "200").status_code == 200          # paid in full ...
+    [p] = client.get(f"/purchase-orders/{d['id']}/payments", headers=w["h"]).json()
+    assert client.post(f"/purchase-orders/{d['id']}/payments/{p['id']}/reverse", headers=acct,
+                       json={"reason": "bounced"}).status_code == 200   # ... and owed again
+    e = received(client, w, got={"steel": "10"})
+    bill(client, w, e, ref="E-1", steel=("10", "10"))
+    assert pay(client, w, e, "100").status_code == 200          # paid: not listed
+    row = lambda po, vendor, name, kind, b_, date, due, late, amount, paid, open_: {
+        "vendor_id": vendor, "vendor": name, "po_id": po["id"], "po_number": po["number"], "kind": kind,
+        "bill_id": b_ and b_["id"], "number": b_ and b_["number"], "vendor_ref": b_ and b_["vendor_ref"],
+        "date": date, "due_date": due, "days_overdue": late, "amount": amount, "paid": paid, "open": open_}
+    report = payables(client, acct)
+    assert report["lines"] == [
+        row(b, slow, "Slow Steel", "bill", b2, "2026-12-05", "2026-12-10", 3, "400.00", "0.00", "400.00"),
+        row(a, w["vendor"], "SteelCo", "received_before_bills", None, TODAY, "2027-01-12", 0, "600.00", "100.00", "500.00"),
+        row(d, w["vendor"], "SteelCo", "bill", d_bill, TODAY, "2027-01-12", 0, "200.00", "0.00", "200.00"),   # same due: by PO
+        row(b, slow, "Slow Steel", "bill", b1, "2026-12-01", "2027-01-15", 0, "1000.00", "0.00", "1000.00")]
+    assert a_bill["due_date"] == "2026-12-20"                   # paid first, so not listed
+    assert report["total"] == report["account_balance"] == "2100.00"
+    assert -balances(client, w["h"])["2000"] == D("2100.00")
+
+
+def test_payables_are_for_finance_of_their_own_company(client, w):
+    po = received(client, w)
+    bill(client, w, po, steel=("100", "10"), bolt=("400", "1"))
+    for role in ("purchaser", "approver", "warehouse", "sales"):
+        assert client.get("/reports/payables", headers=user(client, w, f"{role}@acme.com", role)).status_code == 403
+    assert payables(client, w["h"])["total"] == "1400.00"
+    assert payables(client, signup(client, "Other Co", "boss@other.com")) == \
+        {"lines": [], "total": "0.00", "account_balance": "0.00"}
+
+
+# ---- the approvers' queue: held bills of every PO (roadmap 0.2.8)
+def test_the_approvers_queue_lists_held_bills_of_every_po(client, w):
+    approver = user(client, w, "boss@acme.com", "approver")
+    first_po, first = held(client, w, ref="H-1")
+    second_po, second = held(client, w, ref="H-2")
+    bill(client, w, received(client, w), ref="P-1", steel=("100", "10"))      # posted
+    queue = client.get("/supplier-bills", headers=approver, params={"status": "held"})
+    assert queue.status_code == 200, queue.text
+    assert [(b["id"], b["status"], b["po_number"], b["vendor"], b["vendor_ref"]) for b in queue.json()] == [
+        (second["id"], "held", second_po["number"], "SteelCo", "H-2"), (first["id"], "held", first_po["number"], "SteelCo", "H-1")]
+    assert queue.json()[0]["lines"][0]["held_for"] == ["price_pct"]
+    assert [b["vendor_ref"] for b in client.get("/supplier-bills", headers=w["h"]).json()] == ["P-1", "H-2", "H-1"]
+    assert [b["vendor_ref"] for b in client.get("/supplier-bills", headers=w["h"], params={"limit": 1, "offset": 1}).json()] == ["H-2"]
+    for bad in ({"status": "paid"}, {"limit": 0}):
+        assert client.get("/supplier-bills", headers=approver, params=bad).status_code == 422, bad
+    assert client.get("/supplier-bills", headers=user(client, w, "sales@acme.com", "sales")).status_code == 403
+    assert client.get("/supplier-bills", headers=user(client, w, "buyer@acme.com", "purchaser")).status_code == 200
+    assert client.get("/supplier-bills", headers=signup(client, "Other Co", "boss@other.com")).json() == []

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.context import Ctx
 from app.core.db import get_db
 from app.core.deps import AuthFirstRoute, require
-from app.core.http import Idem, out
+from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
 
 from . import service as finance
@@ -31,6 +31,15 @@ def trial_balance(as_of: date | None = None, ctx: Ctx = Depends(require("reports
 def pnl(as_of: date | None = None, ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
     """as_of: only entries dated on or before it (YYYY-MM-DD)."""
     return out(finance.profit_and_loss(db, ctx.tenant_id, as_of))
+
+
+@router.get("/journals")
+def journals(start: Annotated[date | None, Query(alias="from")] = None, to: date | None = None,
+             ref_type: Annotated[str | None, Query(pattern=r"^[A-Z_]{1,20}$")] = None, limit: int = Page["limit"],
+             offset: int = Page["offset"], ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
+    """Journal entries dated from..to (YYYY-MM-DD, both included), of one kind (ref_type) or all, newest first, paged:
+    lines, who posted it, and reversal links."""
+    return out(finance.journals(db, ctx.tenant_id, start, to, ref_type, limit, offset))
 
 
 @periods.get("")

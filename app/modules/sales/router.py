@@ -12,6 +12,7 @@ from . import service as sales
 from .schemas import SOIn, so_dict
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
+reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
 
 
 @router.get("/sales-orders")
@@ -81,3 +82,9 @@ def reverse_so_payment(so_id: int, payment_id: int, b: ReverseIn, ctx: Ctx = Dep
     return _run(db, ctx, key, f"so.pay.reverse.{so_id}.{payment_id}",
                 lambda: sales.reverse_payment(db, ctx, so_id, payment_id, b.reason, b.posting_date), so_dict,
                 b.model_dump_json(exclude_none=True))
+
+
+@reports.get("/receivables")
+def receivables(ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
+    """Invoiced orders not fully paid, with invoice and due dates and days overdue; total equals the 1100 balance."""
+    return out(sales.receivables(db, ctx.tenant_id))

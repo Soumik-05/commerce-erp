@@ -480,3 +480,64 @@ def grni_report(db: Session, tenant_id: int) -> dict:
     balance = next((r["balance"] for r in finance.trial_balance(db, tenant_id) if r["code"] == GRNI), 0)
     return {"lines": rows, "total": sum((r["value"] for r in rows), Decimal("0")).quantize(CENT),
             "account_balance": (-Decimal(str(balance))).quantize(CENT) + 0}
+
+
+def payables(db: Session, tenant_id: int) -> dict:
+    """What is owed to suppliers, per document: posted bills, and on a PO with receipts from before bills, what they
+    still owe ("received_before_bills", dated by its first receipt, due that plus the supplier's payment terms). A
+    PO's payments are recorded against the PO, so they are applied to its documents oldest due first (choosing the
+    bill: roadmap 1.10). Each open document with its date, due date, days overdue as of the company's today, amount,
+    paid and open; most overdue first. Their total is the payables account's balance (credit less debit)."""
+    orders = db.scalars(select(PurchaseOrder).where(PurchaseOrder.tenant_id == tenant_id,
+                                                    PurchaseOrder.billed > PurchaseOrder.paid)
+                        .order_by(PurchaseOrder.id)).all()
+    by_po: dict[int, list[SupplierBill]] = {}
+    for b in db.scalars(select(SupplierBill).where(SupplierBill.tenant_id == tenant_id, SupplierBill.status == "posted",
+                                                   SupplierBill.po_id.in_([po.id for po in orders]))
+                        .order_by(SupplierBill.id)):
+        by_po.setdefault(b.po_id, []).append(b)
+    legacy = {po.id: po.billed - sum((b.value for b in by_po.get(po.id, [])), Decimal("0")) for po in orders}
+    received_on = finance.first_posting_dates(db, tenant_id, "PO_RECEIPT", [i for i, v in legacy.items() if v > 0])
+    vendors = {p.id: p for p in partners.list_partners(db, tenant_id, "vendor")}
+    today = finance.today(db, tenant_id)
+    rows = []
+    for po in orders:
+        vendor = vendors.get(po.vendor_id)
+        docs = [{"kind": "bill", "bill_id": b.id, "number": b.number, "vendor_ref": b.vendor_ref, "date": b.bill_date,
+                 "due_date": b.due_date, "amount": b.value} for b in by_po.get(po.id, [])]
+        if legacy[po.id] > 0:
+            day = received_on.get(po.id)
+            docs.append({"kind": "received_before_bills", "bill_id": None, "number": None, "vendor_ref": None,
+                         "date": day, "amount": legacy[po.id],
+                         "due_date": day + timedelta(days=vendor.payment_terms_days if vendor else 30) if day else None})
+        docs.sort(key=lambda d: (d["due_date"] or date.max, d["date"] or date.max, d["bill_id"] or 0))
+        left = po.paid
+        for d in docs:
+            applied = min(left, d["amount"])
+            left -= applied
+            if d["amount"] - applied > 0:
+                rows.append({"vendor_id": po.vendor_id, "vendor": vendor.name if vendor else None, "po_id": po.id,
+                             "po_number": po.number, **d,
+                             "days_overdue": max((today - d["due_date"]).days, 0) if d["due_date"] else 0,
+                             "amount": d["amount"].quantize(CENT), "paid": applied.quantize(CENT),
+                             "open": (d["amount"] - applied).quantize(CENT)})
+    rows.sort(key=lambda r: (r["due_date"] or date.max, r["po_number"], r["number"] or ""))
+    order = ["vendor_id", "vendor", "po_id", "po_number", "kind", "bill_id", "number", "vendor_ref", "date", "due_date",
+             "days_overdue", "amount", "paid", "open"]
+    return {"lines": [{k: r[k] for k in order} for r in rows],
+            "total": sum((r["open"] for r in rows), Decimal("0")).quantize(CENT),
+            "account_balance": -finance.account_balance(db, tenant_id, AP) + 0}
+
+
+def list_bills(db: Session, tenant_id: int, status: str | None, limit: int, offset: int) -> list[dict]:
+    """The company's supplier bills of every PO, newest first (one status or all), each with its PO's number and
+    vendor's name: the approvers' queue is status "held"."""
+    q = select(SupplierBill, PurchaseOrder.number).join(PurchaseOrder, and_(
+        PurchaseOrder.tenant_id == SupplierBill.tenant_id, PurchaseOrder.id == SupplierBill.po_id)).where(
+        SupplierBill.tenant_id == tenant_id)
+    if status:
+        q = q.where(SupplierBill.status == status)
+    rows = db.execute(q.options(selectinload(SupplierBill.lines)).order_by(SupplierBill.id.desc())
+                      .limit(limit).offset(offset)).all()
+    vendors = {p.id: p.name for p in partners.list_partners(db, tenant_id, "vendor")}
+    return [{"bill": b, "po_number": number, "vendor": vendors.get(b.vendor_id)} for b, number in rows]

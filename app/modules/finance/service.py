@@ -19,7 +19,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, exists, func, or_, select
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session, aliased, selectinload
 
 from app.core.audit import audit
 from app.core.context import Ctx
@@ -179,6 +179,56 @@ def trial_balance(db: Session, tenant_id: int, as_of: date | None = None):
         .group_by(Account.id).order_by(Account.code)).all()
     return [{"code": c, "name": n, "type": t, "debit": d, "credit": k, "balance": d - k}
             for c, n, t, d, k in rows]
+
+
+def account_balance(db: Session, tenant_id: int, code: str) -> Decimal:
+    """One account's balance, debits less credits, over every entry (0 for an account with none)."""
+    total = db.execute(select(func.coalesce(func.sum(JournalLine.debit), 0), func.coalesce(func.sum(JournalLine.credit), 0))
+                       .join(Account, and_(Account.tenant_id == JournalLine.tenant_id, Account.id == JournalLine.account_id))
+                       .where(JournalLine.tenant_id == tenant_id, Account.code == code)).one()
+    return (Decimal(str(total[0])) - Decimal(str(total[1]))).quantize(CENT) + 0
+
+
+def first_posting_dates(db: Session, tenant_id: int, ref_type: str, ref_ids: Iterable[int]) -> dict[int, date]:
+    """{document id: the date of its first posting of ref_type still standing} (not a reversal, not reversed)."""
+    ids = sorted(set(ref_ids))
+    if not ids:
+        return {}
+    return dict(db.execute(
+        select(JournalEntry.ref_id, func.min(JournalEntry.entry_date))
+        .where(JournalEntry.tenant_id == tenant_id, JournalEntry.ref_type == ref_type, JournalEntry.ref_id.in_(ids),
+               JournalEntry.reverses_id.is_(None), ~_reversed())
+        .group_by(JournalEntry.ref_id)).all())
+
+
+def journals(db: Session, tenant_id: int, start: date | None = None, end: date | None = None,
+             ref_type: str | None = None, limit: int = 50, offset: int = 0) -> list[dict]:
+    """The company's journal entries dated start to end (both included; either open), of one kind or all, newest first
+    (by date, then latest posted): each with its lines (account code and name, debit, credit, in posting order), the
+    email of who posted it (None before 0.2.6), the entry it reverses and the entry that reverses it."""
+    if start and end and start > end:
+        raise DomainError(422, "The start date is after the end date")
+    # identity imports finance (a new company's books), so finance looks it up when it runs, not when it loads
+    from app.modules.identity import service as identity
+    q = select(JournalEntry).where(JournalEntry.tenant_id == tenant_id)
+    if start:
+        q = q.where(JournalEntry.entry_date >= start)
+    if end:
+        q = q.where(JournalEntry.entry_date <= end)
+    if ref_type:
+        q = q.where(JournalEntry.ref_type == ref_type)
+    entries = db.scalars(q.options(selectinload(JournalEntry.lines))
+                         .order_by(JournalEntry.entry_date.desc(), JournalEntry.id.desc()).limit(limit).offset(offset)).all()
+    ids = [e.id for e in entries]
+    reversed_by = dict(db.execute(select(JournalEntry.reverses_id, JournalEntry.id).where(
+        JournalEntry.tenant_id == tenant_id, JournalEntry.reverses_id.in_(ids))).all()) if ids else {}
+    accounts = {a.id: a for a in db.scalars(select(Account).where(Account.tenant_id == tenant_id))}
+    emails = identity.user_emails(db, tenant_id, [e.user_id for e in entries if e.user_id is not None])
+    return [{"id": e.id, "posting_date": e.entry_date, "ref_type": e.ref_type, "ref_id": e.ref_id, "memo": e.memo,
+             "posted_by": emails.get(e.user_id), "reverses_id": e.reverses_id, "reversed_by_id": reversed_by.get(e.id),
+             "lines": [{"account": accounts[ln.account_id].code, "name": accounts[ln.account_id].name,
+                        "debit": ln.debit, "credit": ln.credit} for ln in sorted(e.lines, key=lambda ln: ln.id)]}
+            for e in entries]
 
 
 def profit_and_loss(db: Session, tenant_id: int, as_of: date | None = None):

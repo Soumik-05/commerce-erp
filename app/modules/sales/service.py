@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -180,3 +180,28 @@ def reverse_payment(db: Session, ctx: Ctx, so_id: int, payment_id: int, reason: 
     audit(db, ctx, "sales_order", so.id, "reverse_payment", {"payment_id": payment_id, "reason": reason,
           "amount": str(payment["amount"]), "posting_date": day.isoformat()})
     return so
+
+
+def receivables(db: Session, tenant_id: int) -> dict:
+    """Invoiced orders not fully paid: each with its invoice date (its invoice's posting date), due date (that plus the
+    customer's payment terms), days overdue as of the company's today, total, paid and open. Most overdue first. Their
+    total is the receivables account's balance, returned with it (account_balance)."""
+    orders = db.scalars(select(SalesOrder).where(SalesOrder.tenant_id == tenant_id, SalesOrder.status == "invoiced")
+                        .order_by(SalesOrder.id)).all()
+    invoiced = finance.first_posting_dates(db, tenant_id, "INVOICE", [so.id for so in orders])
+    customers = {p.id: p for p in partners.list_partners(db, tenant_id, "customer")}
+    today = finance.today(db, tenant_id)
+    rows = []
+    for so in orders:
+        total = (so.net_total + so.tax_total).quantize(CENT)
+        if total - so.paid <= 0:
+            continue
+        customer, day = customers.get(so.customer_id), invoiced.get(so.id)
+        due = day + timedelta(days=customer.payment_terms_days if customer else 30) if day else None
+        rows.append({"so_id": so.id, "so_number": so.number, "customer_id": so.customer_id,
+                     "customer": customer.name if customer else None, "invoice_date": day, "due_date": due,
+                     "days_overdue": max((today - due).days, 0) if due else 0, "total": total,
+                     "paid": so.paid.quantize(CENT), "open": (total - so.paid).quantize(CENT)})
+    rows.sort(key=lambda r: (r["due_date"] or date.max, r["so_number"]))
+    return {"lines": rows, "total": sum((r["open"] for r in rows), Decimal("0")).quantize(CENT),
+            "account_balance": finance.account_balance(db, tenant_id, "1100")}
