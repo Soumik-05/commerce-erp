@@ -26,5 +26,6 @@ HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=3 \
 # Migrations are NOT run here: the API runs as the least-privilege role erp_app (db/roles.sql) and in production
 # refuses to start as the owner or a superuser. Compose runs migrations (`migrate`) and db/roles.sql (`roles`) as
 # the owner before the API starts.
-# Set FORWARDED_ALLOW_IPS to your reverse proxy's address so client IPs (and rate limits) are per user.
+# FORWARDED_ALLOW_IPS: the reverse proxy's address, so client IPs (and rate limits) are per user; docker-compose.yml
+# sets it to its nginx proxy's fixed address.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

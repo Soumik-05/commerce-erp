@@ -398,7 +398,10 @@ same request-body size limit as the app (R2) in the reverse proxy in front of it
   TOTP secret generated in each CI run (no repository secret); Dependabot weekly for docker, docker-compose, pip, npm
   and GitHub Actions, minor and patch updates grouped.
 - Status: in progress. Done: every base image pinned by exact version and multi-arch digest, Dependabot (commit "Pin
-  base images by version and digest; Dependabot weekly").
+  base images by version and digest; Dependabot weekly"); the nginx proxy in compose (TLS, HTTP to HTTPS, HSTS, the
+  app's body limits, real client IPs, only the proxy published) and `scripts/ci_docker.sh` as CI's docker job, every
+  secret made per run (commit "Reverse proxy in front of the API; CI checks the real stack through it"). Left: the run
+  from a clean checkout and the status done.
 
 Also in 0.2, from `docs/risks_register.md`: the frontend fixes of R14 (decimal comparisons, CSP; the token
 storage part lands with 0.2.2) and the backlog items R8-R11, R13 and R15-R17.

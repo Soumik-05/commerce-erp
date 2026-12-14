@@ -7,6 +7,7 @@ services:
       POSTGRES_DB: erp
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck: {test: ["CMD-SHELL", "pg_isready -U erp"], interval: 5s, retries: 10}
+    networks: [backend]
   migrate:   # runs as the database OWNER, then exits; also the place for owner-only tasks (app.maintenance)
     build: .
     command: ["alembic", "upgrade", "head"]
@@ -18,6 +19,7 @@ services:
       MFA_ENCRYPTION_KEYS_OLD: ${MFA_ENCRYPTION_KEYS_OLD:-}
     depends_on: {db: {condition: service_healthy}}
     restart: "no"
+    networks: [backend]
   roles:     # then, as the OWNER, creates or updates the least-privilege erp_app role (db/roles.sql), then exits
     image: postgres:16.16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     command: ["sh", "-c", "psql -X -q -v ON_ERROR_STOP=1 -v app_password=\"$$APP_DB_PASSWORD\" -f /roles.sql"]
@@ -30,6 +32,7 @@ services:
     volumes: ["./db/roles.sql:/roles.sql:ro"]
     depends_on: {migrate: {condition: service_completed_successfully}}
     restart: "no"
+    networks: [backend]
   redis:     # rate limits shared by every API worker and instance (README "Rate limits"); Valkey: BSD-3, same protocol
     image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
     environment:
@@ -40,6 +43,7 @@ services:
         --save "" --appendonly no --maxmemory 128mb --maxmemory-policy allkeys-lru
       VALKEYCLI_AUTH: ${REDIS_PASSWORD}   # for the healthcheck's valkey-cli
     healthcheck: {test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"], interval: 5s, retries: 10}
+    networks: [backend]
   api:
     build: .
     environment:
@@ -50,7 +54,9 @@ services:
       MFA_ENCRYPTION_KEYS_OLD: ${MFA_ENCRYPTION_KEYS_OLD:-}   # previous keys, comma-separated: decrypt only
       ENV: production
       ALLOW_SIGNUP: "false"   # create the first admin with: python -m app.bootstrap
-      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}   # your reverse proxy's IP, so per-IP limits work
+      # Client IPs (per-IP rate limits): forwarded headers are trusted from the proxy only, at its fixed address.
+      FORWARDED_ALLOW_IPS: 172.31.250.2
+      MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}                # request bodies; the proxy refuses the same first
       CORS_ORIGINS: ${CORS_ORIGINS:-}                          # e.g. https://erp.example.com, only if the UI is on another origin
       # Email (README "Email"): smtp, or disabled to turn it off (password reset by email then answers 503). The API
       # refuses to start without it, with outbox, or with smtp and no SMTP_HOST, SMTP_FROM and https PUBLIC_URL.
@@ -71,5 +77,34 @@ services:
       db: {condition: service_healthy}
       roles: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
-    ports: ["8000:8000"]
+    # Not published: reached only through the proxy. On edge (the proxy; outbound mail) and backend (db, redis).
+    networks: [edge, backend]
+  proxy:     # the only published service (README "Run"): TLS, HTTP -> HTTPS, the app's body limits, real client IPs
+    image: nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+    environment:
+      MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}               # the same limit as the API's
+      HTTPS_PORT: ${HTTPS_PORT:-443}                           # for the redirect from HTTP
+      NGINX_ENVSUBST_FILTER: ^(MAX_BODY_BYTES|HTTPS_PORT)$     # nothing else is filled into the template
+    volumes:
+      - {type: bind, source: ./deploy/nginx.conf.template, target: /etc/nginx/templates/default.conf.template, read_only: true}
+      # The certificate (full chain) and its key, PEM; the key readable by the proxy's user (uid 101). Required.
+      - {type: bind, source: "${TLS_CERT_FILE:?set TLS_CERT_FILE (README: Run)}", target: /etc/nginx/tls/cert.pem, read_only: true}
+      - {type: bind, source: "${TLS_KEY_FILE:?set TLS_KEY_FILE (README: Run)}", target: /etc/nginx/tls/key.pem, read_only: true}
+    ports: ["${HTTPS_PORT:-443}:8443", "${HTTP_PORT:-80}:8080"]
+    read_only: true                     # writes only to these, owned by the image's user (101): the filled-in template;
+    tmpfs:                              # the pid file and request bodies larger than the buffer (client_temp)
+      - /etc/nginx/conf.d:uid=101,gid=101,mode=0700
+      - /tmp:uid=101,gid=101,mode=0700
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck: {test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/proxy-health"], interval: 10s, retries: 6}
+    depends_on: {api: {condition: service_healthy}}
+    networks:
+      edge: {ipv4_address: 172.31.250.2}                       # the address the API trusts (FORWARDED_ALLOW_IPS)
+networks:
+  edge:      # the proxy and the API: a fixed small subnet; other containers get addresses from ip_range only, so
+             # the proxy's fixed one (outside it) is always free
+    ipam: {config: [{subnet: 172.31.250.0/28, ip_range: 172.31.250.8/29}]}
+  backend:   # the API, PostgreSQL, Valkey, migrate and roles: no route out, nothing published
+    internal: true
 volumes: {pgdata: {}}

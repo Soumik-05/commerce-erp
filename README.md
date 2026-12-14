@@ -222,7 +222,9 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
     export MFA_ENCRYPTION_KEY=$(openssl rand -hex 32)            # back it up: see "Two-factor authentication"
     export EMAIL_BACKEND=disabled                                # or smtp with its settings: see "Email"
     export REDIS_PASSWORD=$(openssl rand -hex 32)                # the rate limits' Valkey: see "Rate limits"
-    docker compose up --build    # migrate: alembic as the owner; roles: db/roles.sql as the owner; then the API as erp_app
+    export TLS_CERT_FILE=/path/fullchain.pem TLS_KEY_FILE=/path/privkey.pem   # required: see "Behind the proxy" below
+    docker compose up --build    # migrate: alembic as the owner; roles: db/roles.sql as the owner; then the API as erp_app,
+                                 # reached only through the proxy on https://<host> (HTTPS_PORT, default 443)
     docker compose exec api python -m app.bootstrap "Company" admin@example.com 'long-password'   # first admin
     # (they set up two-factor at their first sign-in; see "Two-factor authentication")
     # Without compose: as the owner run `alembic upgrade head` and
@@ -233,6 +235,33 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
     # BOOTSTRAP_TOTP_SECRET: see "Two-factor authentication"); every run adds its own items and documents there
     API_URL=https://... SMOKE_EMAIL=... SMOKE_PASSWORD=... SMOKE_TOTP_SECRET=... python scripts/smoke_e2e.py
     PG_URL=... ./scripts/backup.sh && PG_ADMIN_URL=... ./scripts/restore_test.sh <dump>   # nightly + verify
+    ./scripts/ci_docker.sh       # the whole stack built and checked end to end, as CI's docker job (see below)
+
+### Behind the proxy (`deploy/nginx.conf.template`)
+Compose publishes only the proxy (nginx, unprivileged image); the API, PostgreSQL and Valkey have no published port.
+- TLS: the proxy serves `TLS_CERT_FILE` (the full chain) and `TLS_KEY_FILE`, PEM, mounted read-only; compose will not
+  start without them. The key must be readable by the proxy's user (uid 101), e.g. `chmod 640` with group 101 or a copy
+  made for it. TLS 1.2 and 1.3 only. `HTTPS_PORT` (default 443) and `HTTP_PORT` (default 80) are the host ports.
+- HTTP only redirects to HTTPS (301, same path and query). The proxy adds `Strict-Transport-Security: max-age=31536000`
+  (a year; not `includeSubDomains` or preload, which would bind other hosts of the domain) and passes the API's own
+  security headers through unchanged (nosniff, `X-Frame-Options: DENY`, `no-store`, `no-referrer`).
+- Request bodies: the same limits as the app (R2), refused by the proxy before the API sees the request, with the app's
+  answer `413 {"detail": "Request body is too large"}`: `MAX_BODY_BYTES` (default 1 MiB; compose gives the same value
+  to the proxy and the API) and 6 MiB under `/imports/` (the 5 MB Excel file plus form overhead). Bodies are read whole
+  by the proxy first, declared or chunked.
+- Client IPs (per-IP rate limits): the proxy sends the connecting address as `X-Forwarded-For`, replacing any value the
+  client sent, and the API trusts that header only from the proxy's fixed address (`FORWARDED_ALLOW_IPS`, set by
+  compose; the `edge` network gives other containers addresses from a range that excludes it). PostgreSQL and Valkey
+  are on an internal network the proxy cannot reach.
+- Each request gets the proxy's `X-Request-ID`, logged as `rid=` by the proxy and the API. While the API is down or
+  restarting, the proxy answers `503 {"detail": "Temporarily unavailable; try again shortly"}`.
+- `./scripts/ci_docker.sh` (CI's docker job; locally with Docker and bash, Git Bash on Windows) builds the image, starts
+  the stack as a throwaway compose project with secrets and a self-signed certificate made for that run, checks all of
+  the above (non-root API and proxy, `SELECT current_user` is `erp_app`, nothing but the proxy published, redirect,
+  HSTS, TLS 1.1 refused, oversized bodies never reaching the API, a client's `X-Forwarded-For` ignored), runs the smoke
+  test through the proxy and the rate-limit checks, and removes the project, its volumes and images. Not while another
+  stack from this compose file is up (the `edge` network's subnet is fixed); ports `HTTPS_PORT`/`HTTP_PORT`, default
+  18443/18080.
 
 ### Try it locally on Windows (PowerShell)
 A demo company on your own PostgreSQL, with the API serving the built UI (port 8001 here, as 8000 is often taken; the
@@ -363,8 +392,9 @@ the `admin` and `approver` roles; optional for the others.
   current key and prints how many; it exits 1 and names the users whose secret no configured key opens. Once it
   reports none, remove the old keys from `MFA_ENCRYPTION_KEYS_OLD`. Backup codes are plain hashes and need no key.
 - The smoke test's admin (`scripts/smoke_e2e.py`) signs in with codes it computes from `SMOKE_TOTP_SECRET`, its
-  base32 TOTP secret. The value is never committed: locally it is only in `.env` (git-ignored), in CI it is a GitHub
-  Actions secret (the CI's `MFA_ENCRYPTION_KEY` is generated in each run and is not a secret). A code works once, so
+  base32 TOTP secret. The value is never committed: locally it is only in `.env` (git-ignored); CI's docker job
+  (`scripts/ci_docker.sh`) generates it in each run, with every other secret of that run, so CI needs no repository
+  secret. A code works once, so
   a run within the same 30 seconds as the previous one waits for the next code. `SMOKE_TOTP_SECRET` and
   `BOOTSTRAP_TOTP_SECRET` are read the same way: whitespace anywhere (spaces between groups, a line break left by an
   editor), lowercase and missing `=` padding are fine; a value that is not base32 of at least 20 bytes is refused
@@ -376,9 +406,9 @@ the `admin` and `approver` roles; optional for the others.
     python -m app.bootstrap "Smoke Co" smoke@example.com '<password>'` (it prints the backup codes once; the secret
     is read from the environment, never from the command line). For an admin that already exists, set
     `SMOKE_TOTP_SECRET` to the secret its enrolment screen shows instead.
-  - CI: in GitHub, Settings > Secrets and variables > Actions > New repository secret named `SMOKE_TOTP_SECRET` (or
-    `gh secret set SMOKE_TOTP_SECRET`). The docker job creates its smoke admin with it and fails with a clear message
-    without it. GitHub does not give secrets to workflows run for pull requests from forks.
+  - CI: nothing to set. The docker job creates a smoke admin in its throwaway stack under a secret made for that run
+    (until 0.2.9 it read a `SMOKE_TOTP_SECRET` repository secret, no longer used), so it also runs for pull requests
+    from forks, which get no secrets.
 
 ## Code layout
 A modular monolith (`docs/refactor_plan.md`):
@@ -435,7 +465,9 @@ fails the suite if code crosses these lines.
 - A sales order also gives `warehouse_id`, `total` (net plus GST) and `due` (total less paid); a production order gives
   `warehouse_id`. Creating and releasing a production order take an `Idempotency-Key`, like the other order actions.
 - Numbers are bounded (qty 4 dp, money 2 dp, document total) so bad input is a 422, never a 500.
-- Set `FORWARDED_ALLOW_IPS` to your proxy's address, otherwise every user shares one IP for login limits. `CORS_ORIGINS` only if the UI is on another origin.
+- Compose sets `FORWARDED_ALLOW_IPS` to its proxy's fixed address ("Behind the proxy"). Without compose, set it to your
+  proxy's address (and have the proxy replace `X-Forwarded-For`), otherwise every user shares one IP for login limits.
+  `CORS_ORIGINS` only if the UI is on another origin.
 
 ## Excel import (admin only)
 `GET /imports/template` (blank workbook), `POST /imports/preview` (validate only), `POST /imports/commit`. Sheets: Items, Partners, Warehouses,

@@ -67,65 +67,15 @@ jobs:
             bash -c 'cp /w/scripts/pitr_drill.sh /tmp/d.sh && chmod +x /tmp/d.sh && PG_BIN=/usr/lib/postgresql/16/bin /tmp/d.sh'
   docker:
     runs-on: ubuntu-latest
-    env:
-      POSTGRES_PASSWORD: ci-postgres-password-1234
-      APP_DB_PASSWORD: ci-app-password-5678
-      SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key
-      EMAIL_BACKEND: disabled   # required in production; no mail server in CI
     steps:
       - uses: actions/checkout@v7
-      - name: A throwaway MFA_ENCRYPTION_KEY and REDIS_PASSWORD for this run (generated here, never repository secrets)
-        run: |
-          key=$(openssl rand -hex 32) redis_password=$(openssl rand -hex 32)
-          echo "::add-mask::$key"; echo "::add-mask::$redis_password"
-          echo "MFA_ENCRYPTION_KEY=$key" >> "$GITHUB_ENV"
-          echo "REDIS_PASSWORD=$redis_password" >> "$GITHUB_ENV"
-      - name: Build and start the real stack (db -> migrate -> roles, redis -> api)
-        run: docker compose up -d --build
-      - name: Wait for healthy API
-        run: timeout 120 sh -c 'until curl -fsS localhost:8000/health; do sleep 3; done'
-      - name: The API connects as erp_app, never as the owner
-        run: |
-          ROLE=$(docker compose exec -T api python -c 'from sqlalchemy import text; from app.core.db import engine; print(engine.connect().execute(text("SELECT current_user")).scalar())')
-          echo "API role: $ROLE"; test "$ROLE" = "erp_app"
-      - name: Bootstrap an admin, who must set up two-factor first; docs and reset by email are off
-        run: |
-          docker compose exec -T api python -m app.bootstrap "CI Co" ci@example.com 'long-password-123'
-          STEP=$(curl -fsS -d 'username=ci@example.com&password=long-password-123' localhost:8000/auth/login | python3 -c 'import sys,json;print(json.load(sys.stdin)["mfa"])')
-          test "$STEP" = "enrol"   # no session before two-factor is set up (the smoke test below signs in with a code)
-          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/docs)" = "404"   # docs are off in production
-          # EMAIL_BACKEND=disabled: password reset by email answers 503
-          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"email":"ci@example.com"}' localhost:8000/auth/password-reset/request)" = "503"
-      - name: End-to-end smoke test over HTTP, from inside the API container (standard library only)
-        env:
-          SMOKE_TOTP_SECRET: ${{ secrets.SMOKE_TOTP_SECRET }}   # the only repository secret (README); none for forks
-        run: |
-          test -n "$SMOKE_TOTP_SECRET" || { echo "::error::Set the SMOKE_TOTP_SECRET repository secret (README: Two-factor authentication)"; exit 1; }
-          # the smoke admin starts with two-factor on, under that secret; its backup codes are not needed here
-          docker compose exec -T -e BOOTSTRAP_TOTP_SECRET="$SMOKE_TOTP_SECRET" api python -m app.bootstrap "Smoke Co" smoke@example.com 'smoke-password-123' > /dev/null
-          docker compose exec -T -e SMOKE_EMAIL=smoke@example.com -e SMOKE_PASSWORD='smoke-password-123' -e SMOKE_TOTP_SECRET="$SMOKE_TOTP_SECRET" api python scripts/smoke_e2e.py
-      - name: Rate limits are kept in Redis, and with Redis down sign-in answers 503, never unlimited
-        run: |
-          login() { curl -s -o /tmp/answer -w '%{http_code}' -d "username=$1&password=$2" localhost:8000/auth/login; }
-          docker compose logs --no-color api > /tmp/api.log
-          grep -q "Rate limits are kept in Redis (maxmemory 134217728 bytes, policy allkeys-lru)" /tmp/api.log
-          for i in 1 2 3 4 5; do test "$(login nobody@example.com wrong-password-$i)" = "401"; done
-          test "$(login nobody@example.com wrong-password-6)" = "429"   # the lockout: 5 per address and IP
-          docker compose restart api                                    # the counts are in Redis, not in the API
-          timeout 120 sh -c 'until curl -fsS localhost:8000/health; do sleep 2; done'
-          test "$(login nobody@example.com wrong-password-7)" = "429"
-          docker compose stop redis
-          test "$(login ci@example.com long-password-123)" = "503"
-          grep -q "Temporarily unavailable; try again shortly" /tmp/answer
-          curl -fsS localhost:8000/health                               # the API itself stays up
-          docker compose start redis
-          for i in $(seq 60); do docker compose exec -T redis valkey-cli ping | grep -q PONG && break; sleep 2; done
-          test "$(login ci@example.com long-password-123)" = "200"      # back: the password step (two-factor next)
-          docker compose logs --no-color api > /tmp/api.log
-          grep -q "Rate limiter unavailable (Redis: " /tmp/api.log
-          if grep -qF "$REDIS_PASSWORD" /tmp/api.log; then echo "::error::REDIS_PASSWORD is in the API log"; exit 1; fi
-      - if: failure()
-        run: docker compose logs --no-color | tail -100
+      # Builds the image and starts the compose stack behind its nginx proxy (db -> migrate -> roles, redis -> api ->
+      # proxy), then checks it over HTTPS: non-root API and proxy, the API as erp_app, only the proxy published, TLS,
+      # redirect and HSTS, body limits before the API, real client IPs, the smoke test, rate limits in Redis. Every
+      # secret (database passwords, keys, the smoke admin's TOTP secret) and the certificate are made for this run and
+      # masked; no repository secret is needed. Prints every service's last log lines when a check fails.
+      - name: The real stack, built and checked end to end (scripts/ci_docker.sh)
+        run: ./scripts/ci_docker.sh
   ui:
     runs-on: ubuntu-latest
     services:

@@ -60,3 +60,128 @@ def test_dependabot_updates_every_ecosystem_weekly_with_minor_and_patch_grouped(
         assert u["schedule"]["interval"] == "weekly", key
         groups = list(u.get("groups", {}).values())
         assert any(sorted(g.get("update-types", [])) == ["minor", "patch"] for g in groups), key
+
+
+# --- the reverse proxy in front of the API (deploy/nginx.conf.template)
+TEMPLATE = ROOT / "deploy" / "nginx.conf.template"
+
+
+def block(text: str, header: str) -> str:
+    """The body of the first `header { ... }` block (header a regex), braces matched."""
+    m = re.search(header + r"\s*\{", text)
+    assert m, header
+    depth, i = 1, m.end()
+    while depth:
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        i += 1
+    return text[m.end():i - 1]
+
+
+def nginx() -> str:
+    return "\n".join(ln.split("#", 1)[0] for ln in TEMPLATE.read_text(encoding="utf-8").splitlines())
+
+
+def https_server() -> str:
+    servers = re.findall(r"server\s*\{", nginx())
+    assert len(servers) == 2                                 # HTTP (redirect) and HTTPS
+    text = nginx()
+    second = text.index("server", text.index("listen 8080") + 1)
+    return block(text[second:], r"server")
+
+
+def test_only_the_proxy_is_published_and_only_on_its_tls_and_redirect_ports():
+    services = compose()["services"]
+    assert {n for n, s in services.items() if s.get("ports")} == {"proxy"}
+    targets = sorted(p.rsplit(":", 1)[1] for p in services["proxy"]["ports"])
+    assert targets == ["8080", "8443"]
+    assert "${HTTPS_PORT:-443}:8443" in services["proxy"]["ports"]
+
+
+def test_the_api_trusts_forwarded_headers_only_from_the_proxys_fixed_address():
+    c = compose()
+    proxy_ip = c["services"]["proxy"]["networks"]["edge"]["ipv4_address"]
+    assert c["services"]["api"]["environment"]["FORWARDED_ALLOW_IPS"] == proxy_ip
+    import ipaddress
+    ipam = c["networks"]["edge"]["ipam"]["config"][0]
+    subnet, dynamic = ipaddress.ip_network(ipam["subnet"]), ipaddress.ip_network(ipam["ip_range"])
+    assert ipaddress.ip_address(proxy_ip) in subnet
+    assert dynamic.subnet_of(subnet)
+    assert ipaddress.ip_address(proxy_ip) not in dynamic     # never given to a container that starts first (the API)
+    assert list(c["services"]["proxy"]["networks"]) == ["edge"]      # the proxy reaches only the API
+    for name in ("db", "redis", "migrate", "roles"):                  # never on the published network
+        assert "edge" not in c["services"][name]["networks"], name
+    assert c["networks"]["backend"]["internal"] is True
+    assert "X-Forwarded-For $remote_addr;" in https_server()          # the connecting address; a client's own is dropped
+
+
+def test_tls_certificate_and_key_are_required_and_mounted_read_only():
+    mounts = {m["target"]: m for m in compose()["services"]["proxy"]["volumes"] if isinstance(m, dict)}
+    for target, var in (("/etc/nginx/tls/cert.pem", "TLS_CERT_FILE"), ("/etc/nginx/tls/key.pem", "TLS_KEY_FILE")):
+        assert mounts[target]["read_only"] is True
+        assert mounts[target]["source"].startswith("${" + var + ":?"), target   # compose refuses to start without it
+    s = https_server()
+    assert re.search(r"listen 8443 ssl;", s)
+    assert re.search(r"ssl_protocols TLSv1\.2 TLSv1\.3;", s)
+
+
+def test_http_only_redirects_to_https_and_https_adds_hsts():
+    text = nginx()
+    http = block(text, r"server")
+    assert "listen 8080;" in http and "proxy_pass" not in http
+    assert re.search(r"location / \{\s*return 301 https://\$host:\$\{HTTPS_PORT\}\$request_uri;\s*\}", http)
+    assert re.search(r'add_header Strict-Transport-Security "max-age=\d{8,}" always;', https_server())
+    assert "server_tokens off;" in text
+
+
+def test_the_proxy_refuses_bodies_over_the_apps_own_limits_with_the_apps_answer():
+    from app.core.bodylimit import TOO_LARGE
+    from app.core.config import settings
+    from app.modules.imports.router import BODY_LIMIT
+    services = compose()["services"]
+    default = f"${{MAX_BODY_BYTES:-{settings.max_body_bytes}}}"
+    assert services["api"]["environment"]["MAX_BODY_BYTES"] == default       # both read the same value
+    assert services["proxy"]["environment"]["MAX_BODY_BYTES"] == default
+    s = https_server()
+    assert "client_max_body_size ${MAX_BODY_BYTES};" in s
+    assert f"client_max_body_size {BODY_LIMIT};" in block(s, r"location /imports/")
+    assert "proxy_request_buffering off" not in s       # the whole body is checked before the API sees the request
+    too_large = block(s, r"location @too_large")
+    assert f"""return 413 '{{"detail":"{TOO_LARGE}"}}';""" in too_large
+    assert "error_page 413 = @too_large;" in s
+
+
+def test_the_proxy_answers_503_like_the_app_while_the_api_is_down():
+    from app.core.ratelimit import UNAVAILABLE
+    s = https_server()
+    assert "error_page 502 503 504 = @unavailable;" in s
+    assert "proxy_intercept_errors" not in s            # the API's own answers, 503s included, pass through unchanged
+    assert f"""return 503 '{{"detail":"{UNAVAILABLE}"}}';""" in block(s, r"location @unavailable")
+
+
+def test_answers_made_by_the_proxy_carry_the_apps_security_headers():
+    s = https_server()
+    for name in ("@too_large", "@unavailable"):
+        b = block(s, "location " + name)
+        for header in ('X-Content-Type-Options "nosniff"', 'X-Frame-Options "DENY"', 'Cache-Control "no-store"',
+                       'Referrer-Policy "no-referrer"', "Strict-Transport-Security", "X-Request-ID $request_id"):
+            assert f"add_header {header}" in b, (name, header)
+
+
+def test_only_the_proxys_own_settings_are_substituted_into_the_template():
+    env = compose()["services"]["proxy"]["environment"]
+    names = set(re.findall(r"\$\{(\w+)\}", nginx()))
+    assert names == {"MAX_BODY_BYTES", "HTTPS_PORT"}
+    flt = env["NGINX_ENVSUBST_FILTER"]
+    assert flt.startswith("^") and flt.endswith("$")                  # the image matches it unanchored (awk ~)
+    assert re.fullmatch(flt, "MAX_BODY_BYTES")
+    assert all(re.fullmatch(env["NGINX_ENVSUBST_FILTER"], n) for n in names)
+    assert not re.fullmatch(env["NGINX_ENVSUBST_FILTER"], "host")      # nginx's own $host stays nginx's
+
+
+def test_the_proxy_runs_unprivileged_with_a_read_only_filesystem():
+    p = compose()["services"]["proxy"]
+    assert p["image"].startswith("nginxinc/nginx-unprivileged:")
+    assert p["read_only"] is True and p["cap_drop"] == ["ALL"] and "no-new-privileges:true" in p["security_opt"]
+    # where it writes (the filled-in template, pid, request bodies over the buffer): tmpfs that the image's user owns
+    assert sorted(t.split(":")[0] for t in p["tmpfs"]) == ["/etc/nginx/conf.d", "/tmp"]
+    assert all("uid=101,gid=101" in t for t in p["tmpfs"])
