@@ -349,6 +349,37 @@ payable moves from the receipt to the bill:
   and security screens (commit "User admin and Security screens"); production screens (commit "Production order
   screens").
 
+**0.2.8b UI polish** (added 2026-12-14, before 0.2.9, after a person tried the screens in Chrome on Windows).
+1. App shell: a sidebar (collapsible; a menu under the header on a tablet or phone) grouped as Home, Purchasing
+   (purchase orders, receive goods, supplier bills, goods to bill, suppliers), Sales (sales orders, customers),
+   Production, Inventory (items, warehouses, stock), Finance (reports, periods), Admin (users, import, company
+   settings), showing only what the role may use; the current page marked (a detail page marks its list); breadcrumbs on
+   detail pages instead of "Back"; the company name in the header goes to Home.
+2. Formats, display only (the API keeps full precision and ISO dates): quantities without trailing zeros (10, 2.5);
+   money in rupees with 2 decimals and Indian grouping (₹ 1,700.00, ₹ 1,20,000.00), right-aligned in tables, never
+   0 next to 0.00; account balances as Dr/Cr, other negatives in red brackets; dates as dd-mm-yyyy everywhere. Date
+   fields are the app's own dd-mm-yyyy field (typed, or from a calendar; usable from the keyboard alone and labelled for
+   screen readers), as the browser's own follows the browser's language. Strings and BigInt only (no float maths);
+   calendar arithmetic uses whole numbers made by `toId`, in UTC, and never the machine's clock.
+3. PO cycle status in the API: a read-only field on PO responses, derived from the status, the line quantities and the
+   billed and paid amounts (no column, no migration): ordered, approved, partly received, received, partly billed,
+   billed, partly paid, paid, rejected, cancelled; the PO list filters on it. The UI only shows it. The PO page: the
+   supplier bill entry before the payment box; the payment box only while something billed is unpaid, otherwise
+   "Fully paid" (or why nothing is due yet).
+4. Goods to bill: "Enter bill" on each row. New screens: a supplier bills list (Purchasing), Periods (status for
+   `reports.read`; month checks, close and reopen for `period.close`), Company settings (PO approval limit, bill price
+   limits; `company.settings`). Items, warehouses, suppliers and customers become their own pages.
+5. Look: one spacing scale and heading sizes; status badges coloured by meaning (grey waiting, blue in progress, amber
+   needs someone, green done, red refused or overdue); empty states with the next action the person may take; tables
+   with row lines, zebra rows and a fixed header row; usable on a tablet.
+- Decided 2026-12-14, before coding: the rupee sign (₹), Dr/Cr for account balances and red brackets for other
+  negatives, the app's own date field, and the PO cycle computed in the API (not the UI) so lists can filter on it.
+- Acceptance: component tests for navigation per role, the formats, the date field (typing, impossible dates, the
+  calendar by mouse and keyboard) and the PO page order; backend tests for the cycle and its filter; existing tests
+  keep their behaviour; frontend checks and the full PostgreSQL suite pass.
+- Status: in progress. Done: formats and the date field (commit "UI formats: Indian money, trimmed quantities,
+  dd-mm-yyyy dates and field").
+
 **0.2.9 Real Docker build.** CI builds the image, runs the compose stack, applies `db/roles.sql`, runs the API as
 `erp_app` (compose has no owner default after R3 in 0.1b) and runs the smoke test. Pinned base images and the
 same request-body size limit as the app (R2) in the reverse proxy in front of it.

@@ -49,3 +49,21 @@ h2 { font-size: 1.2rem; margin-top: 1.5rem; } [role="tab"][aria-selected="true"]
 .check input { min-height: 0; width: 1.25rem; height: 1.25rem; }
 .backup-codes { columns: 2; font-size: 1.05rem; }
 .login code { font-size: 1.05rem; letter-spacing: .05em; overflow-wrap: anywhere; }
+/* dd-mm-yyyy date field and its calendar (0.2.8b) */
+.field { margin: .75rem 0; } .field > label { margin: 0 0 .25rem; }
+.date-input { position: relative; display: flex; gap: .4rem; align-items: stretch; max-width: 22rem; }
+.date-input input { margin-top: 0; }
+.calendar-button { margin: 0; min-width: 48px; }
+.hint { display: block; color: var(--muted); font-size: .85rem; margin-top: .2rem; }
+.field-error { display: block; }
+.calendar { position: absolute; top: calc(100% + .3rem); left: 0; z-index: 20; background: #fff; border: 1px solid var(--line);
+  border-radius: 12px; padding: .6rem; box-shadow: 0 8px 24px rgba(0,0,0,.15); }
+.calendar-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.calendar-head h2 { margin: 0; font-size: 1rem; }
+.calendar table { width: auto; border-radius: 0; }
+.calendar th, .calendar td { padding: 0; border: 0; text-align: center; font-size: .85rem; }
+.calendar td button { min-height: 40px; min-width: 40px; margin: 1px; padding: 0; border-color: transparent; }
+.calendar td[aria-selected="true"] button { background: var(--brand); color: #fff; }
+.calendar td button[aria-current="date"] { border-color: var(--brand); }
+.calendar td button[aria-disabled="true"] { opacity: .35; cursor: not-allowed; }
+.calendar button:focus-visible { outline: 3px solid #f0a500; outline-offset: 1px; }
