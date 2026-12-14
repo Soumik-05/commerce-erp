@@ -23,7 +23,7 @@ export function mockApi(routes: Record<string, Handler | unknown>) {
 }
 
 export const PO = {
-  id: 7, number: "PO-00007", vendor_id: 1, status: "approved", total: "100.00", billed: "0.00", paid: "0.00", created_by: 1,
+  id: 7, number: "PO-00007", vendor_id: 1, status: "approved", cycle: "approved", total: "100.00", billed: "0.00", paid: "0.00", created_by: 1,
   approved_by: 2, approved_at: null,
   lines: [{ id: 11, item_id: 5, qty: "10.0000", unit_price: "10.00", received_qty: "4.0000", billed_qty: "0.0000" },
           { id: 12, item_id: 6, qty: "3.0000", unit_price: "1.00", received_qty: "0.0000", billed_qty: "0.0000" }],

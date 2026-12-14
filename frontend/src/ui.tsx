@@ -4,13 +4,25 @@ import { newIdempotencyKey } from "./api";
 import { ApiError } from "./errors";
 import { inr, isNegative } from "./format";
 import { isEntryPage, placeOf } from "./nav";
-import type { MOStatus, POStatus, SOStatus } from "./types";
+import type { MOStatus, POCycle, POStatus, SOStatus } from "./types";
 
 export const STATUS_LABEL: Record<POStatus, string> = {
   draft: "Waiting for approval", approved: "Approved, goods awaited", partially_received: "Partly received",
   received: "Fully received", rejected: "Rejected", cancelled: "Cancelled",
 };
 export const Badge = ({ status }: { status: POStatus }) => <span className={`badge badge-${status}`}>{STATUS_LABEL[status]}</span>;
+/** A PO's cycle (from the API) in words, and its colour: waiting, in progress, a step due, done, refused. */
+export const CYCLE_LABEL: Record<POCycle, string> = {
+  ordered: "Waiting for approval", approved: "Approved, goods awaited", partly_received: "Partly received",
+  received: "Received, to bill", partly_billed: "Partly billed", billed: "Billed, to pay", partly_paid: "Partly paid",
+  paid: "Paid", rejected: "Rejected", cancelled: "Cancelled",
+};
+const CYCLE_TONE: Record<POCycle, string> = {
+  ordered: "waiting", approved: "progress", partly_received: "progress", received: "due", partly_billed: "progress",
+  billed: "due", partly_paid: "progress", paid: "done", rejected: "refused", cancelled: "refused",
+};
+export const CycleBadge = ({ cycle }: { cycle: POCycle }) =>
+  <span className={`badge tone-${CYCLE_TONE[cycle] ?? "waiting"}`}>{CYCLE_LABEL[cycle] ?? cycle}</span>;
 /** The roles, in the order a person picks one, and their plain names. */
 export const ROLES = ["admin", "approver", "purchaser", "warehouse", "sales", "accountant"];
 export const ROLE_LABEL: Record<string, string> = {

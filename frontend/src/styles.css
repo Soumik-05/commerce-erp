@@ -103,3 +103,10 @@ main { flex: 1; min-width: 0; max-width: 1140px; margin: 0 auto; padding: 1.25re
 .crumbs a { color: var(--brand); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 :focus-visible { outline: 3px solid #f0a500; outline-offset: 2px; }
+/* status colours by meaning (0.2.8b): waiting, in progress, a step due, done, refused */
+.badge.tone-waiting { background: #eceff3; color: #3d4752; }
+.badge.tone-progress { background: #e3edf9; color: #1d3b63; }
+.badge.tone-due { background: #fff1d6; color: #7a4a00; }
+.badge.tone-done { background: #def3e6; color: var(--ok); }
+.badge.tone-refused { background: #fbe4e2; color: var(--bad); }
+.button.small, button.small { min-height: 36px; padding: .2rem .7rem; font-size: .9rem; }

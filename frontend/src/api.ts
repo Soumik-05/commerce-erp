@@ -143,7 +143,10 @@ export const api = {
   vendors: () => request<Partner[]>("GET", "/partners?kind=vendor"),
   customers: () => request<Partner[]>("GET", "/partners?kind=customer"),
   warehouses: () => request<Warehouse[]>("GET", "/warehouses"),
-  listPOs: (status?: string) => request<PO[]>("GET", `/purchase-orders${status ? `?status=${status}` : ""}`),
+  listPOs: (status?: string, cycle?: string) => {
+    const q = query({ status, cycle });
+    return request<PO[]>("GET", `/purchase-orders${q ? `?${q}` : ""}`);
+  },
   getPO: (id: number) => request<PO>("GET", `/purchase-orders/${id}`),
   createPO: (vendor_id: number, lines: { item_id: number; qty: string; unit_price: string }[], key: string) =>
     request<PO>("POST", "/purchase-orders", { vendor_id, lines }, key),

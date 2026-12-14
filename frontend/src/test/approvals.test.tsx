@@ -9,7 +9,7 @@ import { ITEMS, mockApi, PO } from "./helpers";
 // Approval needs purchase.approve (admin and the approver role); purchasers create orders but do not approve them.
 const PURCHASER = { id: 2, email: "b@x.com", role: "purchaser", company: "Acme", permissions: ["inventory.read", "master.read", "purchase.read", "purchase.write"] };
 const APPROVER = { id: 3, email: "a@x.com", role: "approver", company: "Acme", permissions: ["master.read", "purchase.approve", "purchase.read"] };
-const DRAFT = { ...PO, status: "draft", created_by: 1, approved_by: null };
+const DRAFT = { ...PO, status: "draft", cycle: "ordered", created_by: 1, approved_by: null };
 
 const signedInAs = (me: object) => {
   mockApi({ "POST /auth/refresh": { access_token: "t", token_type: "bearer", expires_in: 900 }, "GET /me": me, "GET /purchase-orders/7": DRAFT, "GET /purchase-orders": [DRAFT],

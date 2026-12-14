@@ -2,11 +2,11 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
-import { compare, isPositive, isZero } from "../decimal";
+import { compare, isPositive, isZero, minus } from "../decimal";
 import { day } from "../dates";
 import { inr, qty } from "../format";
 import { toId } from "../ids";
-import { Badge, ErrorBox, Page, useAction, useLoad } from "../ui";
+import { CycleBadge, ErrorBox, Page, useAction, useLoad } from "../ui";
 import { BillBadge, BillDecision, HeldReasons } from "./Bills";
 
 export default function PODetail() {
@@ -22,17 +22,20 @@ export default function PODetail() {
   const isOwn = p?.created_by === me?.id, admin = can("*");
   const nothingReceived = p?.lines.every((l) => isZero(l.received_qty));
   const toBill = p?.lines.some((l) => compare(l.received_qty, l.billed_qty) === 1);
+  const due = p ? minus(p.billed, p.paid) ?? "0.00" : "0.00", owing = compare(due, "0", 2) === 1;
+  const receiving = p?.status === "partially_received" || p?.status === "received";
 
   if (!p) return <Page title="Purchase order"><ErrorBox error={po.error} />{po.loading && <p>Loading…</p>}</Page>;
   return (
     <Page title={p.number}>
-      <p><Badge status={p.status} /> {vendors.data?.find((v) => v.id === p.vendor_id)?.name}</p>
+      <p><CycleBadge cycle={p.cycle} /> {vendors.data?.find((v) => v.id === p.vendor_id)?.name}</p>
       <table>
         <thead><tr><th>Item</th><th className="num">Ordered</th><th className="num">Received</th><th className="num">Billed</th><th className="num">Price</th></tr></thead>
         <tbody>{p.lines.map((l) => <tr key={l.id}><td>{itemName(l.item_id)}</td><td className="num">{qty(l.qty)}</td><td className="num">{qty(l.received_qty)}</td>
           <td className="num">{qty(l.billed_qty)}</td><td className="num">{inr(l.unit_price)}</td></tr>)}</tbody>
       </table>
-      <p className="total">Total <b>{inr(p.total)}</b> · Billed <b>{inr(p.billed)}</b> · Paid <b>{inr(p.paid)}</b></p>
+      <p className="total">Total <b>{inr(p.total)}</b> · Billed <b>{inr(p.billed)}</b> · Paid <b>{inr(p.paid)}</b>
+        {owing && <> · Due <b>{inr(due)}</b></>}</p>
       <ErrorBox error={act.error} />
 
       {p.status === "draft" && can("purchase.approve") && (
@@ -64,18 +67,21 @@ export default function PODetail() {
         <Link className="primary button" to={`/receive/${p.id}`}>Receive goods</Link>
       )}
 
-      {(p.status === "partially_received" || p.status === "received") && can("finance.write") && (
-        <form className="inline" onSubmit={async (e) => {
+      {can("finance.write") && toBill && <p><Link className="button" to={`/purchase/${p.id}/bill`}>Enter supplier bill</Link></p>}
+
+      {receiving && (owing ? (can("finance.write") ? (
+        <form className="inline" aria-label="Pay the supplier" onSubmit={async (e) => {
           e.preventDefault();
           if (await act.run((k) => api.payPO(p.id, amount.trim(), k), `pay-${p.id}-${amount.trim()}`)) refresh();
         }}>
           <label>Pay supplier (₹)<input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
           <button className="primary" disabled={act.busy || !isPositive(amount, 2)}>Record payment</button>
-          <p className="muted">You can pay up to what the supplier has billed and is not paid yet.</p>
+          <p className="muted">{inr(due)} is billed and not paid yet: you can pay up to that.</p>
         </form>
-      )}
-
-      {can("finance.write") && toBill && <p><Link className="button" to={`/purchase/${p.id}/bill`}>Enter supplier bill</Link></p>}
+      ) : <p className="muted">{inr(due)} is billed and not paid yet. Accounts records the payment.</p>)
+        : p.cycle === "paid" ? <p className="success" role="status">Fully paid</p>
+        : isZero(p.billed, 2) ? <p className="muted">Nothing to pay yet: no supplier bill has been entered.</p>
+        : <p className="muted">Everything billed so far is paid.</p>)}
       <ErrorBox error={bills.error} />
       {bills.data && bills.data.length > 0 && <>
         <h2>Supplier bills</h2>

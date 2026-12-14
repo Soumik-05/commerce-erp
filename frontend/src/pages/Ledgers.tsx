@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
+import { useAuth } from "../auth";
 import { DateInput } from "../DateInput";
 import { day } from "../dates";
 import { isZero, sameMoney } from "../decimal";
@@ -115,6 +116,7 @@ export function Payables() {
 }
 
 export function Grni() {
+  const { can } = useAuth();
   const r = useLoad(api.grni, []), items = useLoad(api.items, []);
   const itemName = (i: number) => items.data?.find((x) => x.id === i)?.name ?? `Item #${i}`;
   return (
@@ -124,10 +126,11 @@ export function Grni() {
       {r.data && <>
         {r.data.lines.length === 0 && <p className="muted">Every receipt has its bill.</p>}
         <table aria-label="Goods received, not billed">
-          <thead><tr><th>Supplier</th><th>Order</th><th>Item</th><th className="num">Quantity</th><th className="num">Value</th></tr></thead>
+          <thead><tr><th>Supplier</th><th>Order</th><th>Item</th><th className="num">Quantity</th><th className="num">Value</th><th /></tr></thead>
           <tbody>{r.data.lines.map((l) => (
             <tr key={l.po_line_id}><td>{l.vendor}</td><td><Link to={`/purchase/${l.po_id}`}>{l.po_number}</Link></td>
-              <td>{itemName(l.item_id)}</td><td className="num">{qty(l.qty)}</td><td className="num">{inr(l.value)}</td></tr>
+              <td>{itemName(l.item_id)}</td><td className="num">{qty(l.qty)}</td><td className="num">{inr(l.value)}</td>
+              <td>{can("finance.write") && <Link className="button small" to={`/purchase/${l.po_id}/bill`}>Enter bill</Link>}</td></tr>
           ))}</tbody>
         </table>
         <AccountCheck ledger={r.data} account="GRNI account (2200)" />

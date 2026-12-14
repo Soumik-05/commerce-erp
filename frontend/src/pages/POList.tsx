@@ -2,22 +2,24 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { inr } from "../format";
-import { Badge, ErrorBox, Page, STATUS_LABEL, useLoad } from "../ui";
-import type { POStatus } from "../types";
+import type { POCycle } from "../types";
+import { CYCLE_LABEL, CycleBadge, ErrorBox, Page, useLoad } from "../ui";
 
+/** Purchase orders, filtered by where they are in the cycle (the API's, ?cycle=); ?status= links still work. */
 export default function POList() {
   const [params, setParams] = useSearchParams();
-  const status = params.get("status") ?? "";
+  const cycle = params.get("cycle") ?? "", status = params.get("status") ?? "";
   const { can } = useAuth();
-  const list = useLoad(() => api.listPOs(status || undefined), [status]);
+  const list = useLoad(() => api.listPOs(status || undefined, cycle || undefined), [status, cycle]);
   const vendors = useLoad(api.vendors, []);
   const vendorName = (id: number) => vendors.data?.find((v) => v.id === id)?.name ?? `Vendor #${id}`;
   return (
     <Page title="Purchase orders">
-      <div className="chips" role="group" aria-label="Filter by status">
-        {["", ...Object.keys(STATUS_LABEL)].map((s) => (
-          <button key={s} className={`chip ${s === status ? "on" : ""}`} onClick={() => setParams(s ? { status: s } : {})}>
-            {s ? STATUS_LABEL[s as POStatus] : "All"}
+      <div className="chips" role="group" aria-label="Filter by stage">
+        {["", ...Object.keys(CYCLE_LABEL)].map((c) => (
+          <button key={c} className={`chip ${c === cycle && !status ? "on" : ""}`} aria-pressed={c === cycle && !status}
+                  onClick={() => setParams(c ? { cycle: c } : {})}>
+            {c ? CYCLE_LABEL[c as POCycle] : "All"}
           </button>
         ))}
       </div>
@@ -28,7 +30,7 @@ export default function POList() {
       <ul className="cards">
         {list.data?.map((p) => (
           <li key={p.id}><Link to={`/purchase/${p.id}`} className="card">
-            <b>{p.number}</b> <Badge status={p.status} />
+            <b>{p.number}</b> <CycleBadge cycle={p.cycle} />
             <span>{vendorName(p.vendor_id)}</span><span className="amount">{inr(p.total)}</span>
           </Link></li>
         ))}

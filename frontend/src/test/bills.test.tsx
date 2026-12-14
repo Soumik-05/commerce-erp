@@ -6,7 +6,7 @@ import PODetail from "../pages/PODetail";
 import { ITEMS, ME, mockApi, partners, PO, renderAt, session } from "./helpers";
 
 // Line 11: 4 received, 1 billed, so 3 still to bill at the order price 10.00; line 12: nothing received yet.
-const RECEIVED = { ...PO, status: "partially_received", billed: "10.00", lines: [
+const RECEIVED = { ...PO, status: "partially_received", cycle: "partly_billed", billed: "10.00", lines: [
   { id: 11, item_id: 5, qty: "10.0000", unit_price: "10.00", received_qty: "4.0000", billed_qty: "1.0000" },
   { id: 12, item_id: 6, qty: "3.0000", unit_price: "1.00", received_qty: "0.0000", billed_qty: "0.0000" }] };
 const PERIODS = { timezone: "Asia/Kolkata", today: "2026-12-13", closed_through: null };
