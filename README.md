@@ -418,7 +418,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
 - Dev: `ENV=dev uvicorn app.main:app` and `cd frontend && npm ci && npm run dev` (proxies API calls to :8000; a test
   checks that every path the API client calls is proxied).
 - Build: `cd frontend && npm run build`; the backend then serves it at `/app` (same origin, no CORS). The Dockerfile builds it.
-- Tests: `npm run typecheck && npm test` (86 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
+- Tests: `npm run typecheck && npm test` (99 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
   API client against a real backend (CI does this on PostgreSQL), enrolling its admin with codes it computes.
 - Admin screens: items / vendors & customers / warehouses entry, and the Excel import wizard (check file, fix listed problems, import, reconciliation).
 - Password reset: "Forgot password?" on the sign-in screen asks for a link (same answer for any address); the link from the email opens
@@ -433,10 +433,14 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   pinned; the secret never goes to another service), the key to type in by hand, and an `otpauth:` link for a phone;
   then a code to confirm it, and the 10 backup codes, shown once, before the app opens ("I have saved these codes").
   The `mfa_token` between the steps is kept in the sign-in screen's memory only. A sign-in that took too long goes back
-  to the password. Turning two-factor on or off for the other roles, and an admin's reset, have no screens yet (the
-  API has them; the user admin screens are roadmap 0.2.8).
-- Not built yet: production screens, user admin (with the two-factor reset), a two-factor settings
-  page for the optional roles, editing existing records, Bengali/Hindi labels.
+  to the password.
+- Security page (everyone, from the header): two-factor on or off (set up with the same QR code, a code, then the
+  backup codes shown once; off with a code, only for roles that do not require it) and "Sign out on every device". A
+  wrong code there is answered as such, never taken for an expired session (which would send the code again).
+- Users (admins): invite by email with a role (the link opens "Choose your password"), send an invitation again,
+  change a role, deactivate, reset two-factor; each after saying what it does (a role change signs the person out).
+  Nothing is offered on one's own row.
+- Not built yet: production screens, editing existing records, Bengali/Hindi labels.
   The screens have been tested with a component test runner and a live API contract test, **not yet looked at by a person in a real browser or on a tablet**.
 
 ## Operations

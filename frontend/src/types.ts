@@ -59,3 +59,7 @@ export interface Bill {
 }
 export interface BillIn { vendor_ref: string; bill_date: string; due_date?: string; lines: { line_id: number; qty: string; unit_price: string }[] }
 export interface Periods { timezone: string; today: string; closed_through: string | null }
+export interface UserRow {
+  id: number; email: string; role: string; active: boolean; mfa: boolean; invite_pending: boolean; invited_at: string | null;
+}
+export interface MfaStatus { enabled: boolean; required: boolean; backup_codes_left: number }

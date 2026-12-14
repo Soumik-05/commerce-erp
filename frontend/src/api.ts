@@ -1,5 +1,5 @@
 import { ApiError, friendlyMessage } from "./errors";
-import type { Bill, BillIn, GrniRow, ImportReport, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss,
+import type { Bill, BillIn, GrniRow, ImportReport, MfaStatus, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss,
   Receivable, SO, StockRow, TrialBalance, Warehouse } from "./types";
 
 /** The access token lives in memory only (R14): no script can read it from storage, and it is gone with the page.
@@ -19,6 +19,11 @@ const XHR = { "X-Requested-With": "XMLHttpRequest" };
 // A 401 from these is their own answer (wrong password or code, sign-in or session over), not an access token to renew.
 const OWN_401 = new Set(["/auth/login", "/auth/refresh", "/auth/logout", "/auth/login/code", "/auth/login/enrol",
                          "/auth/login/enrol/confirm"]);
+// Turning two-factor on or off in a session answers a wrong code with 401 too: that is the server's answer, not an
+// access token to renew (renewing would send the same code again, counting a second wrong attempt, then sign out).
+const CODE_CHECKS = new Set(["/auth/mfa/confirm", "/auth/mfa/disable"]);
+const wrongCode = async (res: Response) =>
+  ((await res.clone().json().catch(() => null)) as { detail?: unknown } | null)?.detail === "Incorrect code";
 
 /** Where a sign-in stands after a step: signed in (with the backup codes, once, right after setting up two-factor), or
  *  the next step of a two-factor login, with its mfa_token (kept in memory by the sign-in screen only). */
@@ -79,7 +84,7 @@ async function send(method: string, path: string, body?: unknown, idemKey?: stri
 
 async function request<T>(method: string, path: string, body?: unknown, idemKey?: string, form?: URLSearchParams | FormData): Promise<T> {
   let res = await send(method, path, body, idemKey, form);
-  if (res.status === 401 && !OWN_401.has(path)) {
+  if (res.status === 401 && !OWN_401.has(path) && !(CODE_CHECKS.has(path) && (await wrongCode(res)))) {
     // The access token ran out: renew it once and send the same request again, with the same Idempotency-Key,
     // so a post that did reach the server is not made twice.
     if (await refreshSession()) res = await send(method, path, body, idemKey, form);
@@ -149,6 +154,19 @@ export const api = {
     request<PO>("POST", `/purchase-orders/${id}/receive`, { warehouse_id, lines }, key),
   payPO: (id: number, amount: string, key: string) => request<PO>("POST", `/purchase-orders/${id}/payments`, { amount }, key),
   periods: () => request<Periods>("GET", "/periods"),
+  users: () => request<UserRow[]>("GET", "/users"),
+  inviteUser: (email: string, role: string, key: string) =>
+    request<UserRow & { email_sent: boolean }>("POST", "/users/invite", { email, role }, key),
+  resendInvite: (id: number, key: string) => request<{ id: number; email_sent: boolean }>("POST", `/users/${id}/resend-invite`, undefined, key),
+  changeRole: (id: number, role: string, key: string) =>
+    request<{ id: number; email: string; role: string; active: boolean }>("PATCH", `/users/${id}`, { role }, key),
+  deactivateUser: (id: number, key: string) => request<{ id: number; active: boolean }>("POST", `/users/${id}/deactivate`, undefined, key),
+  resetUserMfa: (id: number, key: string) => request<{ id: number; mfa: boolean }>("POST", `/users/${id}/mfa/reset`, undefined, key),
+  mfaStatus: () => request<MfaStatus>("GET", "/auth/mfa"),
+  mfaSetup: () => request<{ secret: string; otpauth_uri: string }>("POST", "/auth/mfa/setup"),
+  mfaConfirm: (code: string) => request<{ backup_codes: string[] }>("POST", "/auth/mfa/confirm", { code }),
+  mfaDisable: (code: string) => request<null>("POST", "/auth/mfa/disable", { code }),
+  logoutAll: () => request<null>("POST", "/auth/logout-all"),
   poBills: (id: number) => request<Bill[]>("GET", `/purchase-orders/${id}/bills`),
   heldBills: () => request<Bill[]>("GET", `/supplier-bills?${query({ status: "held", limit: 200 })}`),
   createBill: (po: number, body: BillIn, key: string) => request<Bill>("POST", `/purchase-orders/${po}/bills`, body, key),

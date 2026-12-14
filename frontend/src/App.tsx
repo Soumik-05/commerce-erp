@@ -1,4 +1,4 @@
-import { HashRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { HashRouter, Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth";
 import ForgotPassword from "./pages/ForgotPassword";
 import Home from "./pages/Home";
@@ -14,6 +14,8 @@ import NewSO from "./pages/NewSO";
 import SODetail from "./pages/SODetail";
 import SOList from "./pages/SOList";
 import { HeldBills, NewBill } from "./pages/Bills";
+import Security from "./pages/Security";
+import Users from "./pages/Users";
 import { Grni, Journals, Payables, Receivables } from "./pages/Ledgers";
 import Reports, { ProfitAndLoss, StockValuation, TrialBalance } from "./pages/Reports";
 
@@ -30,7 +32,7 @@ function Shell() {
   );
   return (
     <>
-      <header><b>{me.company}</b><span>{me.email}</span><button onClick={signOut}>Sign out</button></header>
+      <header><b>{me.company}</b><span>{me.email}</span><Link to="/security">Security</Link><button onClick={signOut}>Sign out</button></header>
       <main>
         <Routes>
           <Route path="/" element={<Home />} />
@@ -54,6 +56,8 @@ function Shell() {
           <Route path="/reports/receivables" element={<Receivables />} />
           <Route path="/reports/payables" element={<Payables />} />
           <Route path="/reports/grni" element={<Grni />} />
+          <Route path="/users" element={<Users />} />
+          <Route path="/security" element={<Security />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

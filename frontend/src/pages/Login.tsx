@@ -4,7 +4,7 @@ import { api, type SignIn } from "../api";
 import { useAuth } from "../auth";
 import { ApiError } from "../errors";
 import { QrCode } from "../QrCode";
-import { ErrorBox, msg } from "../ui";
+import { ErrorBox, grouped, msg } from "../ui";
 
 /** The steps of a sign-in. With two-factor on, the password is followed by a code; an admin or approver who has not
  *  set it up does that first (QR code, a code to confirm), then sees the backup codes once. The mfa_token of the
@@ -20,7 +20,6 @@ const START_AGAIN = new Set(["Sign-in expired; enter your password again", "Setu
                              "Two-factor authentication is already on"]);
 const startAgain = (err: unknown) =>
   err instanceof ApiError && START_AGAIN.has(String((err.raw as { detail?: unknown } | undefined)?.detail));
-const grouped = (secret: string) => secret.match(/.{1,4}/g)?.join(" ") ?? secret;
 
 export default function Login() {
   const { signIn, finishSignIn } = useAuth();

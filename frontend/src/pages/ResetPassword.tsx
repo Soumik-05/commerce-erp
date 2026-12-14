@@ -16,7 +16,7 @@ export function passwordProblem(password: string, again: string): string | null 
  *  which the browser never sends to the server. A reset ends every session, this one included. */
 export default function ResetPassword() {
   const [params] = useSearchParams();
-  const token = params.get("token") ?? "";
+  const token = params.get("token") ?? "", invite = params.get("invite") === "1";   // from an invitation email
   const { signOut } = useAuth();
   const navigate = useNavigate();
   const [password, setPassword] = useState(""), [again, setAgain] = useState("");
@@ -31,12 +31,13 @@ export default function ResetPassword() {
   };
   return (
     <main className="login">
-      <h1>Choose a new password</h1>
+      <h1>{invite ? "Choose your password" : "Choose a new password"}</h1>
       {!token ? (
         <div role="alert" className="error">This link is incomplete. Open it again from the email, or ask for a new one.</div>
       ) : done ? (
         <>
-          <p role="status" className="success">Your password has been changed, and every session with the old one has been signed out. Sign in with the new password.</p>
+          <p role="status" className="success">{invite ? "Your password is set. Sign in with your email and this password."
+            : "Your password has been changed, and every session with the old one has been signed out. Sign in with the new password."}</p>
           <button className="primary" onClick={() => navigate("/", { replace: true })}>Sign in</button>
         </>
       ) : (
@@ -44,10 +45,11 @@ export default function ResetPassword() {
           <label>New password<input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
           <label>New password again<input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} required /></label>
           <ErrorBox error={error} />
-          <button className="primary" disabled={busy}>{busy ? "Saving…" : "Change password"}</button>
+          <button className="primary" disabled={busy}>{busy ? "Saving…" : invite ? "Set password" : "Change password"}</button>
         </form>
       )}
-      {!done && <p><Link to="/forgot-password">Ask for a new link</Link></p>}
+      {!done && (invite ? <p className="muted">If this link has expired, ask your administrator to send the invitation again.</p>
+                        : <p><Link to="/forgot-password">Ask for a new link</Link></p>)}
     </main>
   );
 }

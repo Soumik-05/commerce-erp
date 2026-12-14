@@ -1,9 +1,8 @@
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
-import { Page, useLoad } from "../ui";
+import { Page, ROLE_LABEL, useLoad } from "../ui";
 
-const ROLE = { admin: "Administrator", purchaser: "Purchase", approver: "Approvals", warehouse: "Stores", sales: "Sales", accountant: "Accounts" } as Record<string, string>;
 
 export default function Home() {
   const { me, can } = useAuth();
@@ -13,7 +12,7 @@ export default function Home() {
   const held = useLoad(() => (can("purchase.approve") ? api.heldBills() : Promise.resolve([])), []);
   const billsWaiting = held.data?.filter((b) => b.created_by !== me?.id || can("*")).length ?? 0;
   return (
-    <Page title={`Hello — ${ROLE[me!.role] ?? me!.role}`}>
+    <Page title={`Hello — ${ROLE_LABEL[me!.role] ?? me!.role}`}>
       <div className="tiles">
         {can("purchase.receive") && (
           <Link className="tile" to="/receive"><b>Receive goods</b><span>{toReceive.data ? `${toReceive.data.length} order(s) waiting` : "…"}</span></Link>
@@ -34,6 +33,7 @@ export default function Home() {
         {can("reports.read") && <Link className="tile" to="/reports"><b>Reports</b><span>Books, stock, receivables and payables</span></Link>}
         {!can("reports.read") && can("inventory.read") && <Link className="tile" to="/reports/stock"><b>Stock on hand</b><span>Quantity and value of each item</span></Link>}
         {can("master.write") && <Link className="tile" to="/master"><b>Items, vendors, warehouses</b><span>Add and view master data</span></Link>}
+        {can("users.write") && <Link className="tile" to="/users"><b>Users</b><span>Invite people, set their roles, deactivate</span></Link>}
         {can("import.write") && <Link className="tile" to="/import"><b>Import from Excel</b><span>Load items, BOMs and opening stock</span></Link>}
         {!can("purchase.read") && !can("master.write") && !can("sales.read") && <p>Your role has no screens in this version yet. Ask an administrator.</p>}
       </div>

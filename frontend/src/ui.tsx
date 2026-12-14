@@ -9,6 +9,15 @@ export const STATUS_LABEL: Record<POStatus, string> = {
   received: "Fully received", rejected: "Rejected", cancelled: "Cancelled",
 };
 export const Badge = ({ status }: { status: POStatus }) => <span className={`badge badge-${status}`}>{STATUS_LABEL[status]}</span>;
+/** The roles, in the order a person picks one, and their plain names. */
+export const ROLES = ["admin", "approver", "purchaser", "warehouse", "sales", "accountant"];
+export const ROLE_LABEL: Record<string, string> = {
+  admin: "Administrator", purchaser: "Purchase", approver: "Approvals", warehouse: "Stores", sales: "Sales", accountant: "Accounts",
+};
+/** Roles that always sign in with two-factor (identity.service.MFA_REQUIRED_ROLES). */
+export const MFA_REQUIRED_ROLES = ["admin", "approver"];
+/** A setup key in groups of 4, as authenticator apps show it. */
+export const grouped = (secret: string) => secret.match(/.{1,4}/g)?.join(" ") ?? secret;
 export const SO_STATUS_LABEL: Record<SOStatus, string> = {
   draft: "Draft, to confirm", confirmed: "Confirmed, to ship", shipped: "Shipped, to invoice",
   invoiced: "Invoiced, awaiting payment", paid: "Paid",

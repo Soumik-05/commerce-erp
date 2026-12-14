@@ -52,6 +52,21 @@ const KNOWN: Record<string, string> = {
   "Bill total is too large": "The bill total is too large. Please check the quantities and prices.",
   "You cannot approve your own bill": "You can't approve a bill you entered. Ask another approver.",
   "Bill not found": "That supplier bill wasn't found.",
+  "A company needs at least one active admin":
+    "The company must keep at least one active administrator. Make someone else an administrator first.",
+  "You cannot change your own role": "You can't change your own role. Ask another administrator.",
+  "You cannot deactivate yourself": "You can't deactivate your own account. Ask another administrator.",
+  "Email already registered": "This email address already has an account.",
+  "Email is not set up, so invitations cannot be sent; add the user with a password instead":
+    "Email isn't set up on this system, so invitations can't be sent. Ask whoever runs the system to set up email.",
+  "Too many invitations; try again later": "Too many invitations in the last hour. Please try again later.",
+  "This user has already set a password": "This person has already chosen a password, so there is no invitation to send.",
+  "This user is deactivated": "This account is deactivated.",
+  "User not found": "That user wasn't found.",
+  "Two-factor authentication is not set up for this user": "This person doesn't have two-factor authentication set up.",
+  "You cannot reset your own two-factor authentication": "You can't reset your own two-factor authentication. Ask another administrator.",
+  "Two-factor authentication is required for your role": "Your role requires two-factor authentication, so it can't be turned off.",
+  "Two-factor authentication is not on": "Two-factor authentication is already off.",
 };
 
 /** A 409 "Insufficient stock" as a sentence naming the item and how much is short; null for any other error. */
