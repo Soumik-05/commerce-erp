@@ -391,7 +391,8 @@ fails the suite if code crosses these lines.
 - `GET /reports/receivables` (`reports.read`): invoiced sales orders not fully paid, with the invoice date, due date
   (that plus the customer's payment terms), days overdue, total, paid and open, most overdue first; `total` equals
   `account_balance` (the 1100 balance).
-- A sales order also gives `warehouse_id`, `total` (net plus GST) and `due` (total less paid).
+- A sales order also gives `warehouse_id`, `total` (net plus GST) and `due` (total less paid); a production order gives
+  `warehouse_id`. Creating and releasing a production order take an `Idempotency-Key`, like the other order actions.
 - Numbers are bounded (qty 4 dp, money 2 dp, document total) so bad input is a 422, never a 500.
 - Set `FORWARDED_ALLOW_IPS` to your proxy's address, otherwise every user shares one IP for login limits. `CORS_ORIGINS` only if the UI is on another origin.
 
@@ -418,7 +419,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
 - Dev: `ENV=dev uvicorn app.main:app` and `cd frontend && npm ci && npm run dev` (proxies API calls to :8000; a test
   checks that every path the API client calls is proxied).
 - Build: `cd frontend && npm run build`; the backend then serves it at `/app` (same origin, no CORS). The Dockerfile builds it.
-- Tests: `npm run typecheck && npm test` (99 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
+- Tests: `npm run typecheck && npm test` (106 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
   API client against a real backend (CI does this on PostgreSQL), enrolling its admin with codes it computes.
 - Admin screens: items / vendors & customers / warehouses entry, and the Excel import wizard (check file, fix listed problems, import, reconciliation).
 - Password reset: "Forgot password?" on the sign-in screen asks for a link (same answer for any address); the link from the email opens
@@ -437,10 +438,13 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
 - Security page (everyone, from the header): two-factor on or off (set up with the same QR code, a code, then the
   backup codes shown once; off with a code, only for roles that do not require it) and "Sign out on every device". A
   wrong code there is answered as such, never taken for an expired session (which would send the code again).
+- Production orders (the stores; finance reads them): list by status, new order (a finished item, the warehouse, how
+  many), and the order with its materials needed against what is on hand, Release and Complete; a completion short of
+  materials names each one ("Steel rod: 20 needed, 12 on hand (8 short)").
 - Users (admins): invite by email with a role (the link opens "Choose your password"), send an invitation again,
   change a role, deactivate, reset two-factor; each after saying what it does (a role change signs the person out).
   Nothing is offered on one's own row.
-- Not built yet: production screens, editing existing records, Bengali/Hindi labels.
+- Not built yet: reversals (API only: roadmap 1.11), editing existing records, Bengali/Hindi labels.
   The screens have been tested with a component test runner and a live API contract test, **not yet looked at by a person in a real browser or on a tablet**.
 
 ## Operations

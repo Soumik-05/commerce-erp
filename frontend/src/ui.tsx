@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { newIdempotencyKey } from "./api";
 import { ApiError } from "./errors";
-import type { POStatus, SOStatus } from "./types";
+import type { MOStatus, POStatus, SOStatus } from "./types";
 
 export const STATUS_LABEL: Record<POStatus, string> = {
   draft: "Waiting for approval", approved: "Approved, goods awaited", partially_received: "Partly received",
@@ -22,6 +22,10 @@ export const SO_STATUS_LABEL: Record<SOStatus, string> = {
   draft: "Draft, to confirm", confirmed: "Confirmed, to ship", shipped: "Shipped, to invoice",
   invoiced: "Invoiced, awaiting payment", paid: "Paid",
 };
+export const MO_STATUS_LABEL: Record<MOStatus, string> = {
+  draft: "Draft, to release", released: "Released, to complete", completed: "Completed",
+};
+export const MOBadge = ({ status }: { status: MOStatus }) => <span className={`badge badge-mo-${status}`}>{MO_STATUS_LABEL[status]}</span>;
 export const SOBadge = ({ status }: { status: SOStatus }) => <span className={`badge badge-so-${status}`}>{SO_STATUS_LABEL[status]}</span>;
 export const Page = ({ title, back, children }: { title: string; back?: string; children: ReactNode }) => (
   <section>

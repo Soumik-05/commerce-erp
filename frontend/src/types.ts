@@ -63,3 +63,6 @@ export interface UserRow {
   id: number; email: string; role: string; active: boolean; mfa: boolean; invite_pending: boolean; invited_at: string | null;
 }
 export interface MfaStatus { enabled: boolean; required: boolean; backup_codes_left: number }
+export type MOStatus = "draft" | "released" | "completed";
+export interface MO { id: number; number: string; item_id: number; warehouse_id: number; qty: string; status: MOStatus; cost: string }
+export interface Requirement { item_id: number; required: string; on_hand: string; shortage: string }

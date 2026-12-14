@@ -1,5 +1,5 @@
 import { ApiError, friendlyMessage } from "./errors";
-import type { Bill, BillIn, GrniRow, ImportReport, MfaStatus, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss,
+import type { Bill, BillIn, GrniRow, ImportReport, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss,
   Receivable, SO, StockRow, TrialBalance, Warehouse } from "./types";
 
 /** The access token lives in memory only (R14): no script can read it from storage, and it is gone with the page.
@@ -154,6 +154,13 @@ export const api = {
     request<PO>("POST", `/purchase-orders/${id}/receive`, { warehouse_id, lines }, key),
   payPO: (id: number, amount: string, key: string) => request<PO>("POST", `/purchase-orders/${id}/payments`, { amount }, key),
   periods: () => request<Periods>("GET", "/periods"),
+  listMOs: (status?: string) => request<MO[]>("GET", `/production-orders${status ? `?${query({ status })}` : ""}`),
+  getMO: (id: number) => request<MO>("GET", `/production-orders/${id}`),
+  createMO: (item_id: number, warehouse_id: number, qty: string, key: string) =>
+    request<MO>("POST", "/production-orders", { item_id, warehouse_id, qty }, key),
+  moRequirements: (id: number) => request<Requirement[]>("GET", `/production-orders/${id}/requirements`),
+  releaseMO: (id: number, key: string) => request<MO>("POST", `/production-orders/${id}/release`, undefined, key),
+  completeMO: (id: number, key: string) => request<MO>("POST", `/production-orders/${id}/complete`, undefined, key),
   users: () => request<UserRow[]>("GET", "/users"),
   inviteUser: (email: string, role: string, key: string) =>
     request<UserRow & { email_sent: boolean }>("POST", "/users/invite", { email, role }, key),

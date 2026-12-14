@@ -40,10 +40,10 @@ def get_mo(order_id: int, ctx: Ctx = Depends(require("production.read")), db: Se
 
 
 @operations.post("/production-orders", status_code=201)
-def create_mo(b: MOIn, ctx: Ctx = Depends(require("production.write")), db: Session = Depends(get_db)):
-    o = production.create_order(db, ctx, b.item_id, b.warehouse_id, b.qty)
-    db.commit()
-    return out(mo_dict(o))
+def create_mo(b: MOIn, ctx: Ctx = Depends(require("production.write")), db: Session = Depends(get_db),
+              key: str | None = Idem):
+    return _run(db, ctx, key, "mo.create", lambda: production.create_order(db, ctx, b.item_id, b.warehouse_id, b.qty),
+                mo_dict, b.model_dump_json())
 
 
 @operations.get("/production-orders/{order_id}/requirements")
@@ -52,10 +52,9 @@ def mo_requirements(order_id: int, ctx: Ctx = Depends(require("production.write"
 
 
 @operations.post("/production-orders/{order_id}/release")
-def release_mo(order_id: int, ctx: Ctx = Depends(require("production.write")), db: Session = Depends(get_db)):
-    o = production.release(db, ctx, order_id)
-    db.commit()
-    return out(mo_dict(o))
+def release_mo(order_id: int, ctx: Ctx = Depends(require("production.write")), db: Session = Depends(get_db),
+               key: str | None = Idem):
+    return _run(db, ctx, key, f"mo.release.{order_id}", lambda: production.release(db, ctx, order_id), mo_dict)
 
 
 @operations.post("/production-orders/{order_id}/complete")

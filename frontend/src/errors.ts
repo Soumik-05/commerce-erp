@@ -1,4 +1,5 @@
 import { plain } from "./decimal";
+import { toId } from "./ids";
 
 /** Turns backend errors into sentences a storekeeper can act on. Never shows raw codes or stack traces. */
 const KNOWN: Record<string, string> = {
@@ -52,6 +53,10 @@ const KNOWN: Record<string, string> = {
   "Bill total is too large": "The bill total is too large. Please check the quantities and prices.",
   "You cannot approve your own bill": "You can't approve a bill you entered. Ask another approver.",
   "Bill not found": "That supplier bill wasn't found.",
+  "Material shortage": "There aren't enough materials in stock to make this.",
+  "No BOM defined for this item": "This item has no bill of materials yet, so it can't be made. Add one first.",
+  "Finished item not found": "That finished item wasn't found. Choose one from the list.",
+  "Production order not found": "That production order wasn't found.",
   "A company needs at least one active admin":
     "The company must keep at least one active administrator. Make someone else an administrator first.",
   "You cannot change your own role": "You can't change your own role. Ask another administrator.",
@@ -77,8 +82,18 @@ export function stockShortage(e: unknown, itemName: (id: number) => string): str
   return `Not enough ${itemName(d.item_id)} in stock: ${plain(d.required)} needed, ${plain(d.available)} available.`;
 }
 
+/** A 409 "Material shortage" as a sentence naming each material that is short; null for any other error. */
+export function materialShortage(e: unknown, itemName: (id: number) => string): string | null {
+  const raw = e instanceof ApiError ? (e.raw as { error?: string; detail?: { item_id?: string; required?: string; on_hand?: string; shortage?: string }[] } | null) : null;
+  if (raw?.error !== "Material shortage" || !Array.isArray(raw.detail) || raw.detail.length === 0) return null;
+  const parts = raw.detail.map((d) => `${itemName(toId(d.item_id))}: ${plain(d.required ?? "")} needed, ${plain(d.on_hand ?? "")} on hand (${plain(d.shortage ?? "")} short)`);
+  return `Not enough materials to make this: ${parts.join("; ")}.`;
+}
+
 /** Messages with values in them: matched whole, rewritten with what they carry. */
 const PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
+  [/^Cannot (?:release|complete) an order in status (\w+)$/,
+   (m) => `This order has already moved on: it is ${m[1]} now. Reload the page to see where it is.`],
   [/^Order is (\w+), expected (\w+)$/, (m) => `This order has already moved on: it is ${m[1]} now. Reload the page to see where it is.`],
   [/^Only a held bill can be (?:approved|rejected) \(this one is (\w+)\)$/,
    (m) => `This bill has already been dealt with: it is ${m[1]} now. Reload the page to see it.`],

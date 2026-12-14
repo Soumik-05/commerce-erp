@@ -14,6 +14,7 @@ import NewSO from "./pages/NewSO";
 import SODetail from "./pages/SODetail";
 import SOList from "./pages/SOList";
 import { HeldBills, NewBill } from "./pages/Bills";
+import { MODetail, MOList, NewMO } from "./pages/Production";
 import Security from "./pages/Security";
 import Users from "./pages/Users";
 import { Grni, Journals, Payables, Receivables } from "./pages/Ledgers";
@@ -56,6 +57,9 @@ function Shell() {
           <Route path="/reports/receivables" element={<Receivables />} />
           <Route path="/reports/payables" element={<Payables />} />
           <Route path="/reports/grni" element={<Grni />} />
+          <Route path="/production" element={<MOList />} />
+          <Route path="/production/new" element={<NewMO />} />
+          <Route path="/production/:id" element={<MODetail />} />
           <Route path="/users" element={<Users />} />
           <Route path="/security" element={<Security />} />
           <Route path="*" element={<Navigate to="/" replace />} />

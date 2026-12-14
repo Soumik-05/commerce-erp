@@ -23,5 +23,7 @@ class MOIn(BaseModel):
 
 
 def mo_dict(o):
-    return {"id": o.id, "number": o.number, "item_id": o.item_id, "qty": o.qty,
-            "status": o.status, "cost": o.cost}
+    """warehouse_id: where its materials come from and its output goes. Quantity to 4 places and cost to the cent, as
+    stored, also in the answer that creates the order."""
+    return {"id": o.id, "number": o.number, "item_id": o.item_id, "warehouse_id": o.warehouse_id,
+            "qty": o.qty.quantize(Decimal("0.0001")), "status": o.status, "cost": o.cost.quantize(Decimal("0.01"))}
