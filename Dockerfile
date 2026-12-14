@@ -1,7 +1,7 @@
 # Base images are pinned by exact version and multi-arch digest (roadmap 0.2.9); Dependabot proposes updates
 # (.github/dependabot.yml) and tests/db/test_deploy.py refuses an unpinned one.
 # --- build the UI (static files), then ship only the result
-FROM node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS ui
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS ui
 WORKDIR /ui
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
