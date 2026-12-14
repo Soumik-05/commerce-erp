@@ -31,6 +31,7 @@ class Settings:
     # two-factor codes per 15 min: failures for one user (from anywhere) and from one IP (for any user)
     rate_mfa_user: int = int(os.getenv("RATE_MFA_USER") or "5")
     rate_mfa_ip: int = int(os.getenv("RATE_MFA_IP") or "20")
+    rate_invite_company: int = int(os.getenv("RATE_INVITE_COMPANY") or "20")   # invitation emails / hour per company
     # Where the counts are kept (app/core/ratelimit.py): memory (this process only) or redis (every worker and
     # instance; REDIS_URL, which carries the password). Required in production; memory elsewhere when unset. Checked
     # when the API starts. RATE_LIMIT_PREFIX keeps two deployments sharing one Redis apart.

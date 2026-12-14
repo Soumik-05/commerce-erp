@@ -263,4 +263,16 @@ r = c.post(f"/purchase-orders/{po['id']}/bills/{r.json().get('id')}/approve", he
 rec("31 the bill's author approves their own held bill", r == 200, f"status={r}")
 first, again = bill(hAcctG, "INV-777", "5", "10").status_code, bill(hAcctG, "inv 777", "5", "10").status_code
 rec("32 one supplier invoice entered twice ('INV-777', then 'inv 777')", again in (200, 201), f"first={first}, again={again}")
+
+# 33-36 user admin (0.2.8): roles are changed by admins only, within their company, to roles that exist
+sales_id = c.post("/users", headers=hG, json={"email": "sales@g.com", "password": PW, "role": "sales"}).json()["id"]
+hSalesG = login("sales@g.com")
+r = c.patch(f"/users/{sales_id}", headers=hSalesG, json={"role": "admin"}).status_code
+rec("33 a sales user makes themselves an admin", r == 200, f"status={r}")
+r = c.patch(f"/users/{sales_id}", headers=hB, json={"role": "accountant"}).status_code
+rec("34 another company's admin changes this company's user", r == 200, f"status={r}")
+r = c.patch(f"/users/{sales_id}", headers=hG, json={"role": "superuser"}).status_code
+rec("35 a role that does not exist is given", r == 200, f"status={r}")
+seen = [u["email"] for u in c.get("/users", headers=hB).json()]
+rec("36 another company's admin lists this company's users", any(e.endswith("@g.com") for e in seen), f"B sees {seen}")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

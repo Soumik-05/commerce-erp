@@ -1,3 +1,4 @@
+import logging
 from contextlib import contextmanager
 
 import jwt
@@ -17,12 +18,13 @@ from app.core.security import (MFA_TICKET_MINUTES, create_mfa_ticket, create_tok
                                verify_password)
 
 from . import service
-from .schemas import (CompanySettingsIn, MfaCode, MfaLoginCode, MfaToken, NewUser, RegisterTenant, ResetConfirm,
-                      ResetRequest)
+from .schemas import (CompanySettingsIn, InviteIn, MfaCode, MfaLoginCode, MfaToken, NewUser, RegisterTenant,
+                      ResetConfirm, ResetRequest, RoleIn)
 
+log = logging.getLogger("erp.identity")
 router = APIRouter(tags=["auth"], route_class=AuthFirstRoute)
 company = APIRouter(tags=["settings"], route_class=AuthFirstRoute)
-LOGIN_WINDOW, REGISTER_WINDOW, RESET_WINDOW = 900, 3600, 3600
+LOGIN_WINDOW, REGISTER_WINDOW, RESET_WINDOW, INVITE_WINDOW = 900, 3600, 3600, 3600
 DUMMY_HASH = hash_password("dummy-password-for-timing")  # equalises login time for unknown emails
 RESET_LIMITED = "Too many reset requests; try again later"
 REFRESH_COOKIE, SESSION_ENDED = "erp_refresh", "Session ended; sign in again"
@@ -271,6 +273,61 @@ def confirm_password_reset(body: ResetConfirm, request: Request, db: Session = D
         db.commit()
     ratelimit.clear(_lockout_key(user.email, ip))  # the mailbox's owner is not locked out from here any more
     return {"detail": "Password changed; sign in with the new password"}
+
+
+@router.get("/users")
+def list_users(ctx: Ctx = Depends(require("users.write")), db: Session = Depends(get_db)):
+    """The company's users: role, active, two-factor on, and whether an invitation is still pending."""
+    return out(service.list_users(db, ctx.tenant_id))
+
+
+def _invite(ctx: Ctx, db: Session, change) -> bool:
+    """Makes an invitation (change(): the email, sent after the commit), at most RATE_INVITE_COMPANY an hour per
+    company; a refused one is not counted. 503 when email is off. False when sending failed: the user is there, and
+    the invitation can be sent again."""
+    if not mail.sender().enabled:
+        raise HTTPException(503, "Email is not set up, so invitations cannot be sent; add the user with a password instead")
+    limit = {f"invite:company:{ctx.tenant_id}": settings.rate_invite_company}
+    with ratelimit.attempt(limit, INVITE_WINDOW, "Too many invitations; try again later") as attempt:
+        message = change()
+        db.commit()
+        attempt.fail()   # counted: an invitation was made
+    try:
+        mail.sender().send(message)
+        return True
+    except Exception:
+        log.exception("could not send an invitation email")   # never the link: it is in the body only
+        return False
+
+
+@router.post("/users/invite", status_code=201)
+def invite_user(body: InviteIn, ctx: Ctx = Depends(require("users.write")), db: Session = Depends(get_db)):
+    """A new user, invited by email to choose their password with a link that works once within 72 hours.
+    email_sent false: the user was added but the email could not be sent; send the invitation again."""
+    made = {}
+
+    def change():
+        made["user"], message = service.invite_user(db, ctx, body.email, body.role)
+        return message
+    sent = _invite(ctx, db, change)
+    return JSONResponse(status_code=201, content=out({**service.user_dict(db, made["user"]), "email_sent": sent}))
+
+
+@router.post("/users/{user_id}/resend-invite")
+def resend_invite(user_id: int, ctx: Ctx = Depends(require("users.write")), db: Session = Depends(get_db)):
+    """A new invitation link for a user who has not chosen a password yet; the earlier link stops working."""
+    sent = _invite(ctx, db, lambda: service.resend_invite(db, ctx, user_id))
+    return {"id": user_id, "email_sent": sent}
+
+
+@router.patch("/users/{user_id}")
+def change_user_role(user_id: int, body: RoleIn, ctx: Ctx = Depends(require("users.write")),
+                     db: Session = Depends(get_db)):
+    """Another user's role; their sessions end so it applies at once. 409 for one's own role, or when it would leave
+    the company without an active admin."""
+    user = service.change_role(db, ctx, user_id, body.role)
+    db.commit()
+    return {"id": user.id, "email": user.email, "role": user.role, "active": user.active}
 
 
 @router.post("/users", status_code=201)

@@ -28,6 +28,8 @@ from .models import LoginSession, MfaBackupCode, MfaFactor, PasswordResetToken, 
 log = logging.getLogger("erp.identity")
 RESET_MINUTES = 30
 RESET_SUBJECT = "Reset your password"
+INVITE_HOURS = 72
+LAST_ADMIN = "A company needs at least one active admin"
 
 PERMISSIONS = {
     "admin": {"*"},
@@ -151,9 +153,137 @@ def create_user(db: Session, ctx: Ctx, email: str, role: str, password: str) -> 
 
 
 def deactivate_user(db: Session, ctx: Ctx, user: User) -> None:
+    """Under the company lock: refused if it would leave the company without an active admin (409) or if the caller
+    is no longer an admin (403). The caller commits."""
+    user = _lock_for_change(db, ctx, user.id)
+    _keeps_an_admin(db, user, stays_admin=False)
+    _still_may_manage_users(db, ctx)
     user.active = False  # takes effect immediately: the token's user is re-checked on every request
     end_sessions(db, user.tenant_id, user.id, "deactivated")
     audit(db, ctx, "user", user.id, "deactivate")
+
+
+# ---- user admin (0.2.8). Changes to a company's users (role, deactivation, invitations) lock the company row first,
+# then the user: two admins removing each other at once queue up, and the second finds the company without another
+# admin (409). A request that was past its permission check when its own admin was removed finds that out too (403).
+def _lock_for_change(db: Session, ctx: Ctx, user_id: int | None) -> User | None:
+    db.execute(select(Tenant.id).where(Tenant.id == ctx.tenant_id).with_for_update())
+    if user_id is None:
+        return None
+    user = db.scalar(select(User).where(User.tenant_id == ctx.tenant_id, User.id == user_id)
+                     .with_for_update().execution_options(populate_existing=True))
+    if user is None:
+        raise DomainError(404, "User not found")
+    return user
+
+
+def _keeps_an_admin(db: Session, user: User, stays_admin: bool) -> None:
+    """409 when user is an active admin who would stop being one and no other active admin is left."""
+    if user.role != "admin" or not user.active or stays_admin:
+        return
+    others = db.scalar(select(func.count()).select_from(User).where(
+        User.tenant_id == user.tenant_id, User.role == "admin", User.active, User.id != user.id))
+    if not others:
+        raise DomainError(409, LAST_ADMIN)
+
+
+def _still_may_manage_users(db: Session, ctx: Ctx) -> None:
+    """The caller, read again under the company lock, is still active and allowed users.write (403 otherwise)."""
+    me = db.scalar(select(User).where(User.tenant_id == ctx.tenant_id, User.id == ctx.user_id)
+                   .execution_options(populate_existing=True))
+    if me is None or not me.active or not allowed(me.role, "users.write"):
+        raise DomainError(403, "Missing permission: users.write")
+
+
+def _check_role(role: str) -> None:
+    if role not in PERMISSIONS:
+        raise DomainError(422, f"Role must be one of {role_names()}")
+
+
+def invite_pending(user: User) -> bool:
+    return user.invited_at is not None and user.password_changed_at is None
+
+
+def user_dict(db: Session, user: User) -> dict:
+    return {"id": user.id, "email": user.email, "role": user.role, "active": user.active,
+            "mfa": mfa_enabled(db, user), "invite_pending": invite_pending(user), "invited_at": user.invited_at}
+
+
+def list_users(db: Session, tenant_id: int) -> list[dict]:
+    """The company's users by email: role, active, two-factor on, and whether an invitation is still pending."""
+    on = set(db.scalars(select(MfaFactor.user_id).where(MfaFactor.tenant_id == tenant_id, MfaFactor.revoked_at.is_(None),
+                                                         MfaFactor.confirmed_at.is_not(None))))
+    return [{"id": u.id, "email": u.email, "role": u.role, "active": u.active, "mfa": u.id in on,
+             "invite_pending": invite_pending(u), "invited_at": u.invited_at}
+            for u in db.scalars(select(User).where(User.tenant_id == tenant_id).order_by(User.email))]
+
+
+def change_role(db: Session, ctx: Ctx, user_id: int, role: str) -> User:
+    """Another user's role (never one's own: 409). Their sessions end, so the new role applies at once (and a role
+    that requires two-factor has them set it up at their next login); audited with the old and new role. The
+    caller commits."""
+    _check_role(role)
+    user = _lock_for_change(db, ctx, user_id)
+    if user.id == ctx.user_id:
+        raise DomainError(409, "You cannot change your own role")
+    if user.role == role:
+        return user
+    _keeps_an_admin(db, user, stays_admin=role == "admin")
+    _still_may_manage_users(db, ctx)
+    old, user.role = user.role, role
+    end_sessions(db, user.tenant_id, user.id, "role_changed")
+    audit(db, ctx, "user", user.id, "role_change", {"from": old, "to": role})
+    return user
+
+
+def _invite_link(db: Session, ctx: Ctx, user: User) -> mail.MailMessage:
+    """Spends the user's open links and makes a new one, valid once for INVITE_HOURS, kept as a SHA-256 only; the
+    email that carries it, to send after the commit."""
+    now = utcnow()
+    db.execute(update(PasswordResetToken).where(PasswordResetToken.tenant_id == user.tenant_id,
+                                                PasswordResetToken.user_id == user.id,
+                                                PasswordResetToken.used_at.is_(None)).values(used_at=now))
+    token = secrets.token_urlsafe(32)
+    db.add(PasswordResetToken(tenant_id=user.tenant_id, user_id=user.id, token_hash=_hash_token(token), created_at=now,
+                              expires_at=now + timedelta(hours=INVITE_HOURS)))
+    company, inviter = db.get(Tenant, user.tenant_id).name, db.get(User, ctx.user_id).email
+    link = f"{mail.public_url()}/app/#/reset-password?token={token}&invite=1"   # in the fragment: never sent to a server
+    body = (f"{inviter} has invited you to {company} as {user.role}.\n\n"
+            f"To choose your password and sign in, open this link within {INVITE_HOURS} hours. It works once:\n\n"
+            f"{link}\n\n"
+            + ("Your role signs in with two-factor authentication: have an authenticator app on your phone ready for "
+               "your first sign-in.\n\n" if mfa_required(user.role) else "")
+            + "If you did not expect this, ignore this email.\n")
+    return mail.MailMessage(user.tenant_id, user.email, f"You are invited to {company}", body)
+
+
+def invite_user(db: Session, ctx: Ctx, email: str, role: str) -> tuple[User, mail.MailMessage]:
+    """A new user of the company with no password anyone knows, and the email inviting them to choose one with a
+    one-use link (the password reset link's handling: kept as a hash, spent on use). Audited. The caller commits,
+    then sends the email."""
+    _check_role(role)
+    unusable = hash_password(secrets.token_urlsafe(32))   # slow (bcrypt): before the lock; nobody knows it
+    _lock_for_change(db, ctx, None)
+    _still_may_manage_users(db, ctx)
+    if user_by_email(db, email):
+        raise DomainError(409, "Email already registered")
+    user = User(tenant_id=ctx.tenant_id, email=email, role=role, password_hash=unusable, invited_at=utcnow())
+    db.add(user)
+    db.flush()
+    audit(db, ctx, "user", user.id, "invite", {"role": role})
+    return user, _invite_link(db, ctx, user)
+
+
+def resend_invite(db: Session, ctx: Ctx, user_id: int) -> mail.MailMessage:
+    """A new invitation link for a user who has not chosen a password yet; the earlier links stop working."""
+    user = _lock_for_change(db, ctx, user_id)
+    _still_may_manage_users(db, ctx)
+    if not invite_pending(user):
+        raise DomainError(409, "This user has already set a password")
+    if not user.active:
+        raise DomainError(409, "This user is deactivated")
+    audit(db, ctx, "user", user.id, "invite_resend")
+    return _invite_link(db, ctx, user)
 
 
 def _utc(dt: datetime) -> datetime:

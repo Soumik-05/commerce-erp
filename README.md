@@ -148,7 +148,7 @@ supplier bill against the PO's received lines moves it to payables, and only bil
 - A reversal restores stock, value and books exactly; nothing is reversed twice; nobody but an admin reverses their own
   posting (database triggers check every reversal row and entry too).
 
-## Security hardening (red-teamed: 32 attacks, all blocked; see redteam_probe.py)
+## Security hardening (red-teamed: 36 attacks, all blocked; see redteam_probe.py)
 - Every referenced item/warehouse/vendor/customer is checked against the caller's tenant.
 - App refuses to start with a missing/default/short `SECRET_KEY` (any environment).
 - Login: bcrypt check always runs (no timing leak), lockout per email from one IP (`RATE_LOGIN_EMAIL_IP`, 5 per
@@ -282,6 +282,9 @@ Code sends email through one sender (`app/core/mail.py`), chosen by `EMAIL_BACKE
   `PUBLIC_URL`, where users open the UI (https in production).
 - `disabled`: nothing is sent, features that need email answer 503, and the API logs a warning at startup.
 
+Emails sent: password reset links (30 minutes) and invitations (72 hours); both are links that work once, with only a
+SHA-256 of the token in the database and the token in the URL fragment (never sent to a server).
+
 In production `EMAIL_BACKEND` must be set: the API refuses to start without it, with `outbox`, or with `smtp` and a
 missing or invalid setting. Keep the values in `.env` next to `docker-compose.yml` (git-ignored, and `.dockerignore`
 keeps every `.env` out of the image); compose passes them to the API.
@@ -363,6 +366,18 @@ fails the suite if code crosses these lines.
   `warehouse`, `sales`, `accountant`. Approve and reject need `purchase.approve` (admin and approver only); nobody approves
   their own PO, and non-admin approvals are capped per vendor over 24h (above it: admin). Reversals need
   `posting.reverse` (admin and accountant only); nobody but an admin reverses their own posting.
+- User admin (admin only, `users.write`):
+  - `GET /users`: the company's users with role, active, two-factor on and whether an invitation is pending.
+  - `POST /users/invite {email, role}`: a new user with no password anyone knows, emailed a link to choose one (works
+    once, within 72 hours; the password reset's handling). `email_sent: false` when the email could not be sent (send it
+    again); 503 when email is off (add the user with `POST /users` and a password instead). At most
+    `RATE_INVITE_COMPANY` (default 20) invitation emails an hour per company, re-sends included.
+  - `POST /users/{id}/resend-invite`: a new link while the user has not chosen a password; the earlier one stops working.
+  - `PATCH /users/{id} {role}`: another user's role (never one's own: 409); their sessions end, so the role applies at
+    once (and admin or approver sets up two-factor at the next sign-in); audited with the old and new role.
+  - A company keeps at least one active admin: a role change or deactivation that would leave none is a 409. User
+    changes lock the company row, then the user, so two admins removing each other at the same moment cannot both
+    succeed; a request whose own admin was removed while it waited is a 403.
 - `GET` and `PATCH /company/settings` (admin only): the PO approval limit and the supplier bill price limits
   (`bill_price_tolerance_pct`, default 2.00, 0-100; `bill_price_tolerance_amount`, default 500.00). A PATCH changes the
   settings it names (unknown or empty ones are a 422), takes an `Idempotency-Key`, and every change is audited with

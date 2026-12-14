@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 import uuid
@@ -582,3 +583,53 @@ def run_py(code, **env):
     e = {k: v for k, v in os.environ.items() if k not in ("SECRET_KEY", "ENV", "DATABASE_URL", "EMAIL_BACKEND")}
     e.update(env)
     return subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=e, capture_output=True, text=True)
+
+
+class Gate:
+    """Test-only, in this test's own PostgreSQL database: every `event` (INSERT or UPDATE) on table waits at a gate (an
+    advisory lock the test holds) until the test opens it, so a race happens the same way on every run, however loaded
+    the machine is. wait_for(n) returns once n sessions of the database wait for a lock (at the gate, or for a row or
+    advisory lock the code takes). A timer opens the gate after a minute, so a regression fails instead of hanging."""
+    KEY = 7357  # advisory locks belong to one database: the test's own
+
+    def __init__(self, table, event="INSERT"):
+        assert event in ("INSERT", "UPDATE")
+        self.engine = sa.create_engine(APP_DB_URL)
+        with self.engine.begin() as c:
+            c.execute(sa.text("CREATE FUNCTION test_gate() RETURNS trigger LANGUAGE plpgsql AS $$ "
+                              f"BEGIN PERFORM pg_advisory_xact_lock_shared({self.KEY}); RETURN NEW; END $$"))
+            c.execute(sa.text(f"CREATE TRIGGER test_gate BEFORE {event} ON {table} "
+                              "FOR EACH ROW EXECUTE FUNCTION test_gate()"))
+        self.lock = threading.Lock()
+        self.conn = self.engine.raw_connection().driver_connection
+        self.conn.autocommit = True
+        self._sql("SELECT pg_advisory_lock(%s)", self.KEY)
+        self.timer = threading.Timer(60, self.open)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def _sql(self, sql, *args):
+        with self.conn.cursor() as cur:
+            cur.execute(sql, args)
+            return cur.fetchone()[0]
+
+    def wait_for(self, n):
+        deadline = time.monotonic() + 30
+        while True:
+            with self.lock:
+                waiting = self._sql("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                                    "AND wait_event_type = 'Lock'")
+            if waiting >= n:
+                return
+            assert time.monotonic() < deadline, f"{waiting} of {n} sessions came to wait"
+            time.sleep(0.02)
+
+    def open(self):
+        with self.lock:
+            if self.conn is None:
+                return
+            self._sql("SELECT pg_advisory_unlock(%s)", self.KEY)
+            self.conn.close()
+            self.conn = None
+        self.timer.cancel()
+        self.engine.dispose()

@@ -38,6 +38,20 @@ class NewUser(BaseModel):
     _pw = field_validator("password")(_pw)
 
 
+class InviteIn(BaseModel):
+    """POST /users/invite: the new user's email and role; they choose their password with the emailed link."""
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr
+    role: str = Field(min_length=1, max_length=20)
+    _lower = field_validator("email")(lambda v: v.lower())
+
+
+class RoleIn(BaseModel):
+    """PATCH /users/{id}: the user's new role."""
+    model_config = ConfigDict(extra="forbid")
+    role: str = Field(min_length=1, max_length=20)
+
+
 class MfaCode(BaseModel):
     """A code from the authenticator app (6 digits) or a backup code."""
     code: str = Field(min_length=1, max_length=40)

@@ -32,6 +32,9 @@ class User(Base):
     active: Mapped[bool] = mapped_column(default=True)
     # Set by a password reset: every token issued before it no longer works (service.token_revoked).
     password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set when an admin invited the user by email (0.2.8): until they choose a password with the link
+    # (password_changed_at) the invitation is pending and the account has no password anyone knows.
+    invited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class PasswordResetToken(Base):

@@ -6,14 +6,13 @@ and a test-only trigger in the test's own database holds the import's first writ
 the race is in place, so the race happens the same way on every run, however loaded the machine is."""
 import io
 import threading
-import time
 from decimal import Decimal
 
 import pytest
 import sqlalchemy as sa
 from openpyxl import Workbook
 
-from tests.conftest import APP_DB_URL, ON_PG, signup
+from tests.conftest import APP_DB_URL, ON_PG, Gate, signup
 
 pytestmark = pytest.mark.skipif(not ON_PG, reason="needs PostgreSQL (TEST_DATABASE_URL)")
 
@@ -33,56 +32,6 @@ FULL = book(Items=[ITEMS, ["STEEL", "Steel rod", "raw", "kg", 50, 0], ["BOLT", "
             Partners=[["kind", "name", "gstin"], ["vendor", "SteelCo", None]],
             Warehouses=[["code", "name"], ["MAIN", "Main godown"]],
             OpeningStock=[["sku", "warehouse_code", "qty", "unit_cost"], ["STEEL", "MAIN", 100, 10], ["BOLT", "MAIN", 400, 0.5]])
-
-
-GATE = 7357  # the gate's advisory lock key (advisory locks belong to one database: this test's own)
-
-
-class Gate:
-    """Test-only, in this test's own database: every INSERT into table waits at a gate (an advisory lock the test
-    holds) until the test opens it. wait_for(n) returns once n sessions wait for an advisory lock: at the gate, or
-    for the import lock. A timer opens the gate after a minute, so a regression fails the test instead of hanging."""
-
-    def __init__(self, table):
-        self.engine = sa.create_engine(APP_DB_URL)
-        with self.engine.begin() as c:
-            c.execute(sa.text("CREATE FUNCTION test_gate() RETURNS trigger LANGUAGE plpgsql AS $$ "
-                              f"BEGIN PERFORM pg_advisory_xact_lock_shared({GATE}); RETURN NEW; END $$"))
-            c.execute(sa.text(f"CREATE TRIGGER test_gate BEFORE INSERT ON {table} "
-                              "FOR EACH ROW EXECUTE FUNCTION test_gate()"))
-        self.lock = threading.Lock()
-        self.conn = self.engine.raw_connection().driver_connection
-        self.conn.autocommit = True
-        self._sql("SELECT pg_advisory_lock(%s)", GATE)
-        self.timer = threading.Timer(60, self.open)
-        self.timer.daemon = True
-        self.timer.start()
-
-    def _sql(self, sql, *args):
-        with self.conn.cursor() as cur:
-            cur.execute(sql, args)
-            return cur.fetchone()[0]
-
-    def wait_for(self, n):
-        deadline = time.monotonic() + 30
-        while True:
-            with self.lock:
-                waiting = self._sql("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND "
-                                    "database = (SELECT oid FROM pg_database WHERE datname = current_database())")
-            if waiting >= n:
-                return
-            assert time.monotonic() < deadline, f"{waiting} of {n} sessions came to wait"
-            time.sleep(0.02)
-
-    def open(self):
-        with self.lock:
-            if self.conn is None:
-                return
-            self._sql("SELECT pg_advisory_unlock(%s)", GATE)
-            self.conn.close()
-            self.conn = None
-        self.timer.cancel()
-        self.engine.dispose()
 
 
 def start_import(data, results, name):
