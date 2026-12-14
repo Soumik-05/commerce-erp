@@ -377,14 +377,16 @@ payable moves from the receipt to the bill:
 - Acceptance: component tests for navigation per role, the formats, the date field (typing, impossible dates, the
   calendar by mouse and keyboard) and the PO page order; backend tests for the cycle and its filter; existing tests
   keep their behaviour; frontend checks and the full PostgreSQL suite pass.
-- Status: in progress. Done: formats and the date field (commit "UI formats: Indian money, trimmed quantities,
+- Status: done (2026-12-14). Formats and the date field (commit "UI formats: Indian money, trimmed quantities,
   dd-mm-yyyy dates and field"); the PO cycle in the API (commit "PO cycle: where an order is from ordering to paying");
   the formats on every screen (commit "Formats on every screen: rupees, quantities, dd-mm-yyyy, Dr/Cr"); the app shell
   (commit "App shell: menu by role, breadcrumbs, company name goes Home"); the PO page and list (commit "PO page: bill
   before payment, Fully paid, the cycle shown and filtered; Enter bill on goods to bill"); the master-data pages and the
   bills list (commit "Items, warehouses, suppliers and customers pages; the supplier bills list"); Periods and Company
   settings (commit "Periods and Company settings screens"); the look (commit "Look: one spacing scale, tables in scroll
-  boxes, status colours by meaning, empty states with the next step").
+  boxes, status colours by meaning, empty states with the next step"). Checked in headless Chrome at 1280px and 800px
+  wide; a person has yet to try it on a real tablet. Menu entry "Bills to approve" kept for approvers beside the bills
+  list; held bills are pointed out at the top of the list (it stays newest first, as the API pages it).
 
 **0.2.9 Real Docker build.** CI builds the image, runs the compose stack, applies `db/roles.sql`, runs the API as
 `erp_app` (compose has no owner default after R3 in 0.1b) and runs the smoke test. Pinned base images and the

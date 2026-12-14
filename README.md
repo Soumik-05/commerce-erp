@@ -457,12 +457,28 @@ days overdue, goods received not billed; each list's total is checked against it
 an error), stock on hand for the stores, plain-language errors (a failed shipment names the item that is short). Money and quantities are handled as strings (never floats): exact helpers in `src/decimal.ts`, ids through
 `src/ids.ts`, and a test fails on `Number()`, `parseFloat`, `parseInt`, `toFixed` or rounding anywhere else.
 Every posting action carries an idempotency key that is re-used on retry, so a double-tap or flaky Wi-Fi cannot double-post.
+- Navigation (`src/nav.tsx`): a sidebar grouped as Home, Purchasing, Sales, Production, Inventory, Finance and Admin,
+  each entry only for roles that may use its page (one list of entries and permissions); the current page's entry
+  marked (a detail page marks its list); breadcrumbs on every other page; the company name goes Home. "Hide menu"
+  folds it away (remembered in localStorage, the only thing stored); below 1024px a Menu button opens it as a panel
+  under the header, with Security and Sign out.
+- Formats (`src/format.ts`, `src/dates.ts`), display only: money as `₹ 1,20,000.00` (Indian grouping, always 2
+  decimals), account balances as Dr/Cr, other negatives in red brackets; quantities trimmed (`10`, `2.5`); dates as
+  dd-mm-yyyy, and date fields are the app's own (`src/DateInput.tsx`: typed or from a keyboard-usable calendar) so they
+  do not follow the browser's language; the API still gets ISO dates. Numbers are right-aligned in tables.
+- Look: tables in scroll boxes with a sticky header row and zebra rows; status colours by meaning (grey waiting, blue
+  in progress, amber someone has a step to take, green done, red refused or cancelled); empty lists say what to do
+  next, offered only to people who may. A PO shows its cycle from the API (ordered ... paid); the PO list filters on it.
 - Dev: `ENV=dev uvicorn app.main:app` and `cd frontend && npm ci && npm run dev` (proxies API calls to :8000; a test
   checks that every path the API client calls is proxied).
 - Build: `cd frontend && npm run build`; the backend then serves it at `/app` (same origin, no CORS). The Dockerfile builds it.
-- Tests: `npm run typecheck && npm test` (106 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
+- Tests: `npm run typecheck && npm test` (176 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
   API client against a real backend (CI does this on PostgreSQL), enrolling its admin with codes it computes.
-- Admin screens: items / vendors & customers / warehouses entry, and the Excel import wizard (check file, fix listed problems, import, reconciliation).
+- Items, Warehouses, Suppliers and Customers: lists for everyone who works with them, add forms for admins
+  (`master.write`). Supplier bills: every PO's bills by status, the held ones pointed out first.
+- Periods (Finance): the books' today and how far they are closed; admins run a month's pre-close checks, close it, or
+  reopen from a month with a reason. Company settings (admins): the PO approval limit and the supplier bill price limits.
+- Admin screens: the Excel import wizard (check file, fix listed problems, import, reconciliation).
 - Password reset: "Forgot password?" on the sign-in screen asks for a link (same answer for any address); the link from the email opens
   `#/reset-password`, signed in or not, which checks the new password like the server does (10 characters, at most 72 bytes, typed twice)
   before it can spend the link, then signs this device out too.
@@ -487,8 +503,9 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   Nothing is offered on one's own row.
 - Not built yet: reversals (API only: roadmap 1.11), editing existing records, Bengali/Hindi labels.
   The screens have been tested with a component test runner and a live API contract test (buy, bill, make, sell, get
-  paid, the reports reconciling; user admin), **not yet looked at by a person in a real browser or on a tablet** (to
-  run it: "Try it locally on Windows").
+  paid, the reports reconciling; user admin). A person tried the 0.2.8 screens in Chrome on Windows; the 0.2.8b
+  changes were checked in headless Chrome at desktop and tablet widths, **not yet by a person on a real tablet or
+  phone** (to run it: "Try it locally on Windows").
 
 ## Operations
 - **Housekeeping**, run as the DB owner (the app role cannot delete); with compose, in the `migrate` service:
