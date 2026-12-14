@@ -537,8 +537,9 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   (1.11).
 - Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version. The image and the compose
   stack were built and run on the dev machine once (2026-12-13: db -> migrate -> roles -> api as `erp_app`, the HTTP
-  smoke test passed) and CI runs them on every push; base images are not pinned by digest and there is no reverse
-  proxy yet (roadmap 0.2.9). Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
+  smoke test passed) and CI runs them on every push. Base images are pinned by exact version and digest, and
+  Dependabot proposes updates weekly (`.github/dependabot.yml`; minor and patch grouped per ecosystem); there is no
+  reverse proxy yet (roadmap 0.2.9). Use `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
 - No point-in-time recovery / WAL archiving, connection pooler, or replica. Backups are logical dumps.
 - No SSO.
 - No return documents (stock that may already have been used is not reversed: a return to vendor, roadmap 1.9; an

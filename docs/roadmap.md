@@ -393,6 +393,12 @@ payable moves from the receipt to the bill:
 same request-body size limit as the app (R2) in the reverse proxy in front of it.
 - Acceptance: the CI job is green from a clean checkout; the API container connects as `erp_app` (checked with
   `SELECT current_user`); the image runs as a non-root user; a body over the limit is refused before the app.
+- Decided 2026-12-14, before coding: nginx (unprivileged) in front, terminating TLS with certificate files that
+  compose requires, HTTP redirected to HTTPS, HSTS added and the app's own security headers kept; the smoke admin's
+  TOTP secret generated in each CI run (no repository secret); Dependabot weekly for docker, docker-compose, pip, npm
+  and GitHub Actions, minor and patch updates grouped.
+- Status: in progress. Done: every base image pinned by exact version and multi-arch digest, Dependabot (commit "Pin
+  base images by version and digest; Dependabot weekly").
 
 Also in 0.2, from `docs/risks_register.md`: the frontend fixes of R14 (decimal comparisons, CSP; the token
 storage part lands with 0.2.2) and the backlog items R8-R11, R13 and R15-R17.

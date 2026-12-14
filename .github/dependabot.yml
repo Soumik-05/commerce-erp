@@ -1,0 +1,29 @@
+# Weekly update PRs for every dependency kind (roadmap 0.2.9). Minor and patch updates of an ecosystem come as one
+# grouped PR; a major update comes alone, to be read on its own. Every PR runs CI like any other change.
+version: 2
+updates:
+  - package-ecosystem: docker            # Dockerfile base images: version tag and digest
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      docker-minor-and-patch: {update-types: [minor, patch]}
+  - package-ecosystem: docker-compose    # images in docker-compose.yml (postgres, valkey, the proxy)
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      compose-minor-and-patch: {update-types: [minor, patch]}
+  - package-ecosystem: pip               # requirements.txt and requirements-dev.txt
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      pip-minor-and-patch: {update-types: [minor, patch]}
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule: {interval: weekly}
+    groups:
+      npm-minor-and-patch: {update-types: [minor, patch]}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      actions-minor-and-patch: {update-types: [minor, patch]}

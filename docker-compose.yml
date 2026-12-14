@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16
+    image: postgres:16.16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     environment:
       POSTGRES_USER: erp
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
@@ -19,7 +19,7 @@ services:
     depends_on: {db: {condition: service_healthy}}
     restart: "no"
   roles:     # then, as the OWNER, creates or updates the least-privilege erp_app role (db/roles.sql), then exits
-    image: postgres:16
+    image: postgres:16.16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     command: ["sh", "-c", "psql -X -q -v ON_ERROR_STOP=1 -v app_password=\"$$APP_DB_PASSWORD\" -f /roles.sql"]
     environment:
       PGHOST: db
@@ -31,7 +31,7 @@ services:
     depends_on: {migrate: {condition: service_completed_successfully}}
     restart: "no"
   redis:     # rate limits shared by every API worker and instance (README "Rate limits"); Valkey: BSD-3, same protocol
-    image: valkey/valkey:9.2-alpine
+    image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
     environment:
       # Counters only, nothing to keep: no persistence. Past 128 MB the least recently used counters go (the API logs
       # a warning at 80%). Not published on the host: only the API reaches it, with the password.
