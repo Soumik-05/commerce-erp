@@ -6,7 +6,7 @@ import { ROLE_LABEL } from "./ui";
 import ForgotPassword from "./pages/ForgotPassword";
 import Home from "./pages/Home";
 import Import from "./pages/Import";
-import Master from "./pages/Master";
+import { Items, Partners, Warehouses } from "./pages/Master";
 import Login from "./pages/Login";
 import NewPO from "./pages/NewPO";
 import PODetail from "./pages/PODetail";
@@ -16,7 +16,7 @@ import ResetPassword from "./pages/ResetPassword";
 import NewSO from "./pages/NewSO";
 import SODetail from "./pages/SODetail";
 import SOList from "./pages/SOList";
-import { HeldBills, NewBill } from "./pages/Bills";
+import { BillList, HeldBills, NewBill } from "./pages/Bills";
 import { MODetail, MOList, NewMO } from "./pages/Production";
 import Security from "./pages/Security";
 import Users from "./pages/Users";
@@ -71,12 +71,16 @@ function Shell() {
           <Route path="/" element={<Home />} />
           <Route path="/receive" element={<ReceiveList />} />
           <Route path="/receive/:id" element={<ReceiveForm />} />
-          <Route path="/master" element={<Master />} />
+          <Route path="/master" element={<Navigate to="/items" replace />} />
+          <Route path="/items" element={<Items />} />
+          <Route path="/warehouses" element={<Warehouses />} />
+          <Route path="/partners" element={<Partners />} />
           <Route path="/import" element={<Import />} />
           <Route path="/purchase" element={<POList />} />
           <Route path="/purchase/new" element={<NewPO />} />
           <Route path="/purchase/:id" element={<PODetail />} />
           <Route path="/purchase/:id/bill" element={<NewBill />} />
+          <Route path="/bills" element={<BillList />} />
           <Route path="/bills/held" element={<HeldBills />} />
           <Route path="/sales" element={<SOList />} />
           <Route path="/sales/new" element={<NewSO />} />

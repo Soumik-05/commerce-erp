@@ -2,8 +2,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import Import from "../pages/Import";
-import Master from "../pages/Master";
-import { mockApi } from "./helpers";
+import { Items, Warehouses } from "../pages/Master";
+import { ME, mockApi, renderAt, session } from "./helpers";
 
 const sheets = (o: Record<string, [number, number, number]>) => Object.fromEntries(
   ["Items", "Partners", "Warehouses", "BOMs", "OpeningStock"].map((k) => [k, { rows: o[k]?.[0] ?? 0, create: o[k]?.[1] ?? 0, unchanged: o[k]?.[2] ?? 0 }]));
@@ -56,10 +56,11 @@ describe("import screen", () => {
 });
 
 describe("master data screen", () => {
-  const base = { "GET /items": [], "GET /partners": [], "GET /warehouses": [] };
+  const base = { ...session(ME.admin), "GET /items": [], "GET /partners": [], "GET /warehouses": [] };
+  const items = () => renderAt("/items", { "/items": <Items /> });
   it("adds an item with exactly what was typed and refuses invalid numbers", async () => {
     const calls = mockApi({ ...base, "POST /items": { id: 9, sku: "STEEL" } });
-    render(<MemoryRouter><Master /></MemoryRouter>);
+    items();
     await userEvent.type(await screen.findByLabelText("SKU"), "STEEL");
     await userEvent.type(screen.getByLabelText("Name"), "Steel rod");
     const price = screen.getByLabelText("Sale price (₹)");
@@ -68,14 +69,14 @@ describe("master data screen", () => {
     await userEvent.clear(price); await userEvent.type(price, "10.5");
     await userEvent.click(screen.getByRole("button", { name: "Add item" }));
     await screen.findByLabelText("SKU");
-    const post = calls.find((c) => c.method === "POST")!;
+    const post = calls.find((c) => c.method === "POST" && c.url === "/items")!;
     expect(post.body).toEqual({ sku: "STEEL", name: "Steel rod", kind: "raw", uom: "pcs", reorder_level: "0", sale_price: "10.5" });
     expect((screen.getByLabelText("SKU") as HTMLInputElement).value).toBe("");           // form cleared after success
   });
 
   it("explains a duplicate SKU in plain words", async () => {
     mockApi({ ...base, "POST /items": () => ({ status: 409, body: { detail: "item already exists" } }) });
-    render(<MemoryRouter><Master /></MemoryRouter>);
+    items();
     await userEvent.type(await screen.findByLabelText("SKU"), "STEEL");
     await userEvent.type(screen.getByLabelText("Name"), "Steel rod");
     await userEvent.click(screen.getByRole("button", { name: "Add item" }));
@@ -84,11 +85,10 @@ describe("master data screen", () => {
 
   it("adds a warehouse with an upper-cased code", async () => {
     const calls = mockApi({ ...base, "POST /warehouses": { id: 1 } });
-    render(<MemoryRouter><Master /></MemoryRouter>);
-    await userEvent.click(await screen.findByRole("tab", { name: "Warehouses" }));
-    await userEvent.type(screen.getByLabelText(/Code/), "main"); await userEvent.type(screen.getByLabelText("Name"), "Main godown");
+    renderAt("/warehouses", { "/warehouses": <Warehouses /> });
+    await userEvent.type(await screen.findByLabelText(/Code/), "main"); await userEvent.type(screen.getByLabelText("Name"), "Main godown");
     await userEvent.click(screen.getByRole("button", { name: "Add warehouse" }));
     await screen.findByLabelText(/Code/);
-    expect(calls.find((c) => c.method === "POST")!.body).toEqual({ code: "MAIN", name: "Main godown" });
+    expect(calls.find((c) => c.method === "POST" && c.url === "/warehouses")!.body).toEqual({ code: "MAIN", name: "Main godown" });
   });
 });

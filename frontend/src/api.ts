@@ -179,6 +179,8 @@ export const api = {
   logoutAll: () => request<null>("POST", "/auth/logout-all"),
   poBills: (id: number) => request<Bill[]>("GET", `/purchase-orders/${id}/bills`),
   heldBills: () => request<Bill[]>("GET", `/supplier-bills?${query({ status: "held", limit: 200 })}`),
+  /** Supplier bills of every PO, newest first (the latest 200), of one status or all. */
+  bills: (status?: string) => request<Bill[]>("GET", `/supplier-bills?${query({ status, limit: 200 })}`),
   createBill: (po: number, body: BillIn, key: string) => request<Bill>("POST", `/purchase-orders/${po}/bills`, body, key),
   approveBill: (po: number, bill: number, key: string) =>
     request<Bill>("POST", `/purchase-orders/${po}/bills/${bill}/approve`, undefined, key),

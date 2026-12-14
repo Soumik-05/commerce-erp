@@ -23,15 +23,18 @@ const menuOf = (nav: HTMLElement) => within(nav).getAllByRole("group").map((g) =
 describe("the menu", () => {
   it.each([
     ["admin", ME.admin, [["home", ["Home"]],
-      ["purchasing", ["Purchase orders", "Receive goods", "Bills to approve", "Goods to bill"]], ["sales", ["Sales orders"]],
-      ["production", ["Production orders"]], ["inventory", ["Items, vendors, warehouses", "Stock"]], ["finance", ["Reports"]],
+      ["purchasing", ["Purchase orders", "Receive goods", "Supplier bills", "Bills to approve", "Goods to bill", "Suppliers"]],
+      ["sales", ["Sales orders", "Customers"]], ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]],
+      ["finance", ["Reports"]],
       ["admin", ["Users", "Import from Excel"]]]],
-    ["accountant", ME.accountant, [["home", ["Home"]], ["purchasing", ["Purchase orders", "Goods to bill"]],
-      ["sales", ["Sales orders"]], ["production", ["Production orders"]], ["inventory", ["Stock"]], ["finance", ["Reports"]]]],
-    ["approver", ME.approver, [["home", ["Home"]], ["purchasing", ["Purchase orders", "Bills to approve"]]]],
-    ["warehouse", ME.warehouse, [["home", ["Home"]], ["purchasing", ["Purchase orders", "Receive goods"]],
-      ["production", ["Production orders"]], ["inventory", ["Stock"]]]],
-    ["sales", ME.sales, [["home", ["Home"]], ["sales", ["Sales orders"]], ["inventory", ["Stock"]]]],
+    ["accountant", ME.accountant, [["home", ["Home"]],
+      ["purchasing", ["Purchase orders", "Supplier bills", "Goods to bill", "Suppliers"]], ["sales", ["Sales orders", "Customers"]],
+      ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]], ["finance", ["Reports"]]]],
+    ["approver", ME.approver, [["home", ["Home"]],
+      ["purchasing", ["Purchase orders", "Supplier bills", "Bills to approve", "Suppliers"]], ["inventory", ["Items", "Warehouses"]]]],
+    ["warehouse", ME.warehouse, [["home", ["Home"]], ["purchasing", ["Purchase orders", "Receive goods", "Supplier bills", "Suppliers"]],
+      ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]]]],
+    ["sales", ME.sales, [["home", ["Home"]], ["sales", ["Sales orders", "Customers"]], ["inventory", ["Items", "Warehouses", "Stock"]]]],
   ])("shows %s only what the role may use", async (_name, me, expected) => {
     expect(menuOf((await openAt("#/", me)).nav)).toEqual(expected);
   });
@@ -106,6 +109,10 @@ describe("where a page belongs in the menu", () => {
     expect(placeOf("/reports/grni")?.item.label).toBe("Goods to bill");
     expect(placeOf("/reports/stock")).toMatchObject({ group: "Inventory", item: { label: "Stock" } });
     expect(placeOf("/receive/7")?.item.label).toBe("Receive goods");
+    expect(placeOf("/bills/held")?.item.label).toBe("Bills to approve");
+    expect(placeOf("/partners", "?kind=customer")).toMatchObject({ group: "Sales", item: { label: "Customers" } });
+    expect(placeOf("/partners", "?kind=vendor")).toMatchObject({ group: "Purchasing", item: { label: "Suppliers" } });
+    expect(placeOf("/partners")).toBeNull();
     expect(placeOf("/purchases")).toBeNull();                             // a prefix of the name is not a path under it
     expect(placeOf("/security")).toBeNull();
   });

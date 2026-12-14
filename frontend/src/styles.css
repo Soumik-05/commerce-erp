@@ -110,3 +110,6 @@ main { flex: 1; min-width: 0; max-width: 1140px; margin: 0 auto; padding: 1.25re
 .badge.tone-done { background: #def3e6; color: var(--ok); }
 .badge.tone-refused { background: #fbe4e2; color: var(--bad); }
 .button.small, button.small { min-height: 36px; padding: .2rem .7rem; font-size: .9rem; }
+.notice { background: #fff6e0; border: 1px solid #f0d28a; border-radius: 8px; padding: .6rem .9rem; }
+button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--brand); text-decoration: underline; cursor: pointer; font: inherit; }
+.table-wrap { overflow-x: auto; }

@@ -12,13 +12,19 @@ export const NAV: NavGroup[] = [
   { label: "Purchasing", items: [
     { label: "Purchase orders", to: "/purchase", show: has("purchase.read") },
     { label: "Receive goods", to: "/receive", show: has("purchase.receive") },
+    { label: "Supplier bills", to: "/bills", show: has("purchase.read") },
     { label: "Bills to approve", to: "/bills/held", show: has("purchase.approve") },
     { label: "Goods to bill", to: "/reports/grni", show: has("reports.read") },
+    { label: "Suppliers", to: "/partners?kind=vendor", show: has("purchase.read") },
   ] },
-  { label: "Sales", items: [{ label: "Sales orders", to: "/sales", show: has("sales.read") }] },
+  { label: "Sales", items: [
+    { label: "Sales orders", to: "/sales", show: has("sales.read") },
+    { label: "Customers", to: "/partners?kind=customer", show: has("sales.read") },
+  ] },
   { label: "Production", items: [{ label: "Production orders", to: "/production", show: has("production.read") }] },
   { label: "Inventory", items: [
-    { label: "Items, vendors, warehouses", to: "/master", show: has("master.write") },
+    { label: "Items", to: "/items", show: has("master.read") },
+    { label: "Warehouses", to: "/warehouses", show: has("master.read") },
     { label: "Stock", to: "/reports/stock", show: has("inventory.read") },
   ] },
   { label: "Finance", items: [{ label: "Reports", to: "/reports", show: has("reports.read") }] },

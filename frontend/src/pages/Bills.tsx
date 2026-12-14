@@ -1,5 +1,5 @@
 import { type ChangeEvent, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { DateInput } from "../DateInput";
@@ -13,7 +13,52 @@ import { ErrorBox, Page, useAction, useLoad } from "../ui";
 export const BILL_STATUS_LABEL: Record<BillStatus, string> = {
   held: "Held for approval", posted: "Posted", rejected: "Rejected", reversed: "Reversed",
 };
-export const BillBadge = ({ status }: { status: BillStatus }) => <span className={`badge badge-bill-${status}`}>{BILL_STATUS_LABEL[status]}</span>;
+const BILL_TONE: Record<BillStatus, string> = { held: "due", posted: "done", rejected: "refused", reversed: "refused" };
+export const BillBadge = ({ status }: { status: BillStatus }) =>
+  <span className={`badge tone-${BILL_TONE[status] ?? "waiting"}`}>{BILL_STATUS_LABEL[status] ?? status}</span>;
+
+/** Supplier bills of every PO, newest first, filtered by status; bills held for approval are pointed out first. */
+export function BillList() {
+  const { can } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const status = (params.get("status") ?? "") as BillStatus | "";
+  const list = useLoad(() => api.bills(status || undefined), [status]);
+  const held = useLoad(api.heldBills, []);
+  const waiting = held.data?.length ?? 0;
+  return (
+    <Page title="Supplier bills">
+      {waiting > 0 && status !== "held" && (
+        <p className="notice" role="note">{waiting === 1 ? "1 bill is" : `${waiting} bills are`} held for approval.{" "}
+          {can("purchase.approve") ? <Link to="/bills/held">Decide on them</Link>
+            : <button className="link" onClick={() => setParams({ status: "held" })}>Show them</button>}</p>
+      )}
+      <div className="chips" role="group" aria-label="Filter by status">
+        {(["", "held", "posted", "rejected", "reversed"] as const).map((s) => (
+          <button key={s} className={`chip ${s === status ? "on" : ""}`} aria-pressed={s === status}
+                  onClick={() => setParams(s ? { status: s } : {})}>{s ? BILL_STATUS_LABEL[s] : "All"}</button>
+        ))}
+      </div>
+      <ErrorBox error={list.error} />
+      {list.loading && !list.data && <p>Loading…</p>}
+      {list.data?.length === 0 && (
+        <p className="muted">No supplier bills here.{" "}
+          {can("finance.write") && can("reports.read") && <>Bills are entered against received goods: see <Link to="/reports/grni">Goods to bill</Link>.</>}</p>
+      )}
+      {!!list.data?.length && (
+        <div className="table-wrap"><table aria-label="Supplier bills">
+          <thead><tr><th>Bill</th><th>Order</th><th>Supplier</th><th>Invoice</th><th>Bill date</th><th>Due</th>
+            <th className="num">Value</th><th>Status</th></tr></thead>
+          <tbody>{list.data.map((b) => (
+            <tr key={b.id}><td>{b.number}</td><td><Link to={`/purchase/${b.po_id}`}>{b.po_number}</Link></td><td>{b.vendor}</td>
+              <td>{b.vendor_ref}</td><td>{day(b.bill_date)}</td><td>{day(b.due_date)}</td><td className="num">{inr(b.value)}</td>
+              <td><BillBadge status={b.status} /></td></tr>
+          ))}</tbody>
+        </table></div>
+      )}
+      {list.data?.length === 200 && <p className="muted">The latest 200 are shown.</p>}
+    </Page>
+  );
+}
 const HELD_REASON: Record<string, string> = {
   price_pct: "the price is further from the order price than the allowed percentage",
   price_amount: "the price difference on this line is more than the allowed amount",
