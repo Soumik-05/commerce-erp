@@ -404,8 +404,16 @@ same request-body size limit as the app (R2) in the reverse proxy in front of it
   passed from a clean clone of that commit on the dev machine (Docker Desktop, Git Bash); on GitHub it first runs at
   the next push. The `SMOKE_TOTP_SECRET` repository secret is no longer read.
 
-Also in 0.2, from `docs/risks_register.md`: the frontend fixes of R14 (decimal comparisons, CSP; the token
-storage part lands with 0.2.2) and the backlog items R8-R11, R13 and R15-R17.
+**0.2.10 Close the register's open risks.** The rest of Phase 0.2 from `docs/risks_register.md`: R8-R11, R13, the
+frontend part of R14 (decimal comparisons, a Content-Security-Policy; its token storage part landed with 0.2.2),
+R15-R17, and R23 if nothing recurred. One commit per risk, each with its tests and its register status.
+- Decided 2026-12-15, before coding: R9, R13 and R14 (a) were already fixed in 0.2.8 (register statuses only); R16
+  (b) went with step 0.1. R10: journal entries without lines stay, as the record of zero-value postings (they anchor
+  the posting-date order, the receipt and bill links and reversals); a test shows they change no trial balance, P&L or
+  report. R15 (a): on PostgreSQL the API refuses to start, in production as in dev, unless the database is at the
+  Alembic head, and says to run `alembic upgrade head`. R11 (b): `ref_type` gets a CHECK of its current values too; a
+  new document type adds its value through a migration. Each migration checks existing data first.
+- Status: in progress. Done: R9 (register only).
 
 ## Phase 1: order to cash
 
