@@ -18,7 +18,7 @@ from app.core import mail, ratelimit
 from app.core import router as core_router
 from app.core.bodylimit import BodyLimit
 from app.core.config import settings
-from app.core.db import Base, SessionLocal, engine, unsafe_role
+from app.core.db import Base, SessionLocal, engine, schema_problem, unsafe_role
 from app.core.errors import RETRY_MESSAGE, DomainError, is_retryable
 from app.modules.catalog.router import router as catalog_router
 from app.modules.finance.router import periods as finance_periods
@@ -46,8 +46,10 @@ async def lifespan(_: FastAPI):
     if settings.is_production:
         if problem := unsafe_role(engine):  # R3: the API runs only as erp_app (db/roles.sql)
             raise RuntimeError(f"Refusing to start: {problem}; connect the API as erp_app (db/roles.sql)")
-    else:
-        Base.metadata.create_all(engine)  # dev/test convenience; production schema comes from Alembic
+    if problem := schema_problem(engine):  # R15: PostgreSQL's schema comes from Alembic only, in every mode
+        raise RuntimeError(f"Refusing to start: {problem}")
+    if engine.dialect.name == "sqlite" and not settings.is_production:
+        Base.metadata.create_all(engine)  # quick local runs on SQLite (no triggers there)
     try:
         email = mail.sender()  # EMAIL_BACKEND and its settings, checked now rather than at the first email
     except ValueError as e:

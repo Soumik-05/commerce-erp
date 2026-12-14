@@ -47,7 +47,7 @@ def create_mo(b: MOIn, ctx: Ctx = Depends(require("production.write")), db: Sess
 
 
 @operations.get("/production-orders/{order_id}/requirements")
-def mo_requirements(order_id: int, ctx: Ctx = Depends(require("production.write")), db: Session = Depends(get_db)):
+def mo_requirements(order_id: int, ctx: Ctx = Depends(require("production.read")), db: Session = Depends(get_db)):
     return out(production.requirements(db, ctx, production.get_order(db, ctx, order_id, lock=False)))
 
 

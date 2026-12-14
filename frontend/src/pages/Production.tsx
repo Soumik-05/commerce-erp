@@ -97,7 +97,7 @@ export function NewMO() {
   );
 }
 
-/** One order: what it needs against what is on hand (for the people who make it), release, complete. */
+/** One order: what it needs against what is on hand (anyone who reads production), release and complete (who makes it). */
 export function MODetail() {
   const id = toId(useParams().id);
   const { can } = useAuth();
@@ -105,7 +105,7 @@ export function MODetail() {
   const mo = useLoad(() => api.getMO(id), [id]);
   const { itemName, whName } = useNames();
   const status = mo.data?.status;
-  const needs = useLoad(() => (writer && status && status !== "completed" ? api.moRequirements(id) : Promise.resolve(null)), [id, writer, status]);
+  const needs = useLoad(() => (status && status !== "completed" ? api.moRequirements(id) : Promise.resolve(null)), [id, status]);
   const act = useAction();
   const o = mo.data;
   const step = async (kind: "release" | "complete") => {

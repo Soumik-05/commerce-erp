@@ -264,14 +264,75 @@ def test_runtime_role_is_least_privilege(migrated):
                 c.execute(sa.text(stmt))
 
 
-def start_api(url) -> subprocess.CompletedProcess:
-    """Starts the app (lifespan included) in production mode against url and calls /health."""
+def start_api(url, mode="production") -> subprocess.CompletedProcess:
+    """Starts the app (lifespan included) in mode (production or dev) against url and calls /health."""
     code = ("from fastapi.testclient import TestClient\nfrom app.main import app\n"
             "with TestClient(app) as c:\n    print('health', c.get('/health').status_code)")
     env = {k: v for k, v in os.environ.items() if k != "TEST_DATABASE_URL"}
-    env.update(DATABASE_URL=url.render_as_string(hide_password=False), ENV="production", SECRET_KEY="s" * 40,
+    env.update(DATABASE_URL=url.render_as_string(hide_password=False), ENV=mode, SECRET_KEY="s" * 40,
                EMAIL_BACKEND="disabled", RATE_LIMIT_BACKEND="memory")  # production refuses to start without these
     return subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
+
+
+def revisions() -> tuple[str, str]:
+    """This code's Alembic head and the revision before it."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    script = ScriptDirectory.from_config(Config(os.path.join(ROOT, "alembic.ini")))
+    head = script.get_current_head()
+    return head, script.get_revision(head).down_revision
+
+
+UPGRADE = "run `alembic upgrade head` as the database owner first"
+
+
+def test_dev_api_refuses_a_database_not_at_the_alembic_head_and_never_builds_the_schema_itself(scratch):
+    """R15 (a): on PostgreSQL the schema comes from Alembic only. In dev the API used to run create_all, which made the
+    tables without their triggers or alembic_version, and a later `alembic upgrade head` then failed on them."""
+    head, before = revisions()
+    r = start_api(scratch, "dev")                                             # an empty database
+    assert r.returncode != 0 and "health" not in r.stdout, r.stdout
+    assert f"Refusing to start: the database has no Alembic revision; {UPGRADE}" in r.stderr, r.stderr[-800:]
+    with conn(scratch) as c:                                                 # nothing was built behind Alembic's back
+        assert c.execute(sa.text("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")).scalar() == 0
+    assert alembic(scratch, "upgrade", before).returncode == 0               # one migration behind
+    r = start_api(scratch, "dev")
+    assert r.returncode != 0, r.stdout
+    assert f"the database is at Alembic revision {before}, this code needs {head}; {UPGRADE}" in r.stderr, r.stderr[-800:]
+    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+    r = start_api(scratch, "dev")
+    assert r.returncode == 0 and "health 200" in r.stdout, r.stdout + r.stderr[-800:]
+    with conn(scratch) as c:                                                 # migrated by newer code than this
+        c.execute(sa.text("UPDATE alembic_version SET version_num = 'f00dfeedbeef'"))
+        c.commit()
+    r = start_api(scratch, "dev")
+    assert r.returncode != 0, r.stdout
+    assert ("the database is at Alembic revision f00dfeedbeef, which this code does not know (migrated by newer code?); "
+            "run the code that matches the database") in r.stderr, r.stderr[-800:]
+
+
+@ERP_APP_ROLE
+def test_production_api_as_erp_app_refuses_a_database_not_at_the_alembic_head(migrated):
+    """R15 (a), production too: compose migrates before the API starts, so this only stops an API started against a
+    database nobody migrated. erp_app may read alembic_version for it, never change it."""
+    apply_roles(migrated)
+    app_url = make_url(migrated).set(username="erp_app", password="app-pass-123")
+    head, before = revisions()
+    with conn(app_url) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
+        with pytest.raises(sa.exc.DBAPIError, match="permission denied"):
+            c.execute(sa.text("UPDATE alembic_version SET version_num = version_num"))
+    with conn(migrated) as c:
+        c.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": before})
+        c.commit()
+    r = start_api(app_url)
+    assert r.returncode != 0 and "health" not in r.stdout, r.stdout
+    assert f"the database is at Alembic revision {before}, this code needs {head}; {UPGRADE}" in r.stderr, r.stderr[-800:]
+    with conn(migrated) as c:
+        c.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": head})
+        c.commit()
+    r = start_api(app_url)
+    assert r.returncode == 0 and "health 200" in r.stdout, r.stdout + r.stderr[-800:]
 
 
 @ERP_APP_ROLE

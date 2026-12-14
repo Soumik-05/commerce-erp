@@ -82,12 +82,13 @@ describe("production orders", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("This item has no bill of materials yet, so it can't be made. Add one first.");
   });
 
-  it("lets finance read orders but not change them", async () => {
-    const calls = base(ME.accountant, { "GET /production-orders/5": { ...MO, status: "released" } });
+  it("lets finance read orders and what they need, but not change them", async () => {
+    base(ME.accountant, { "GET /production-orders/5": { ...MO, status: "released" }, "GET /production-orders/5/requirements": NEEDS });
     detail();
-    expect(await screen.findByRole("heading", { name: "MO-00005" })).toBeInTheDocument();
+    const table = await screen.findByRole("table", { name: "Materials" });           // production.read is enough (R15)
+    expect(within(table).getByRole("row", { name: /Steel rod/ })).toHaveTextContent("8 short");
     expect(screen.queryByRole("button", { name: "Complete" })).toBeNull();
-    expect(calls.some((c) => c.url.endsWith("/requirements"))).toBe(false);          // that needs production.write
+    expect(screen.queryByRole("button", { name: "Release" })).toBeNull();
   });
 
   it("gives the stores the production tiles", async () => {

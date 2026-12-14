@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from pathlib import Path
 
 from sqlalchemy import JSON, ForeignKeyConstraint, Numeric, UniqueConstraint, create_engine, text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -44,6 +45,35 @@ def unsafe_role(eng) -> str | None:
     if owner:
         return f"database role {name!r} owns tables (or is a member of their owner)"
     return None
+
+
+UPGRADE = "run `alembic upgrade head` as the database owner first"
+
+
+def schema_problem(eng) -> str | None:
+    """Why the database's schema is not the one this code was written for, or None. PostgreSQL only: its schema comes
+    from Alembic alone (every trigger and constraint), so the API never builds or patches it (R15); SQLite, for quick
+    local runs, is built with create_all."""
+    if eng.dialect.name != "postgresql":
+        return None
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    script = ScriptDirectory.from_config(Config(str(Path(__file__).resolve().parents[2] / "alembic.ini")))
+    heads = set(script.get_heads())
+    with eng.connect() as c:
+        if c.execute(text("SELECT to_regclass('alembic_version')")).scalar() is None:
+            return f"the database has no Alembic revision; {UPGRADE}"
+        current = set(c.execute(text("SELECT version_num FROM alembic_version")).scalars())
+    if current == heads:
+        return None
+    if not current:
+        return f"the database has no Alembic revision; {UPGRADE}"
+    shown, needed = ", ".join(sorted(current)), ", ".join(sorted(heads))
+    unknown = sorted(r for r in current if r not in {s.revision for s in script.walk_revisions()})
+    if unknown:
+        return (f"the database is at Alembic revision {shown}, which this code does not know (migrated by newer "
+                "code?); run the code that matches the database")
+    return f"the database is at Alembic revision {shown}, this code needs {needed}; {UPGRADE}"
 
 
 # Column helpers for every models.py. All tables carry tenant_id. Quantities use 4 dp, money and stock value 2 dp.

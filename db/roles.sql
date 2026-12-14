@@ -11,6 +11,7 @@ GRANT USAGE ON SCHEMA public TO erp_app;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO erp_app;
 REVOKE UPDATE ON stock_ledger, journal_entries, journal_lines, audit_log FROM erp_app;
 REVOKE ALL ON alembic_version FROM erp_app;
+GRANT SELECT ON alembic_version TO erp_app;   -- the API refuses to start unless the database is at its head (R15)
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO erp_app;
 -- tables created by future migrations
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE ON TABLES TO erp_app;

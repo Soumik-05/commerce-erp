@@ -214,7 +214,9 @@ concurrent-approval race:
 
 ## Run
     pip install -r requirements-dev.txt                          # pinned; requirements.txt is runtime only
-    export ENV=dev                                               # default is production (docs off, no create_all)
+    export ENV=dev                                               # default is production (docs off)
+    # On PostgreSQL, in every mode, the API starts only on a database at the Alembic head (`alembic upgrade head` as
+    # the owner first); it never builds tables itself. SQLite (quick local runs) is built at startup in dev.
     export ALLOW_SIGNUP=true                                     # only to sign companies up from the UI/API locally
     pytest -q -n auto                                            # SQLite (fast); Postgres tests skip
     TEST_DATABASE_URL=postgresql+psycopg2://u:p@localhost/erp_test pytest -q -n auto   # full suite on PostgreSQL
@@ -503,8 +505,8 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
 - Look: tables in scroll boxes with a sticky header row and zebra rows; status colours by meaning (grey waiting, blue
   in progress, amber someone has a step to take, green done, red refused or cancelled); empty lists say what to do
   next, offered only to people who may. A PO shows its cycle from the API (ordered ... paid); the PO list filters on it.
-- Dev: `ENV=dev uvicorn app.main:app` and `cd frontend && npm ci && npm run dev` (proxies API calls to :8000; a test
-  checks that every path the API client calls is proxied).
+- Dev: `alembic upgrade head` (on PostgreSQL), `ENV=dev uvicorn app.main:app` and `cd frontend && npm ci && npm run
+  dev` (proxies API calls to :8000; a test checks that every path the API client calls is proxied).
 - Build: `cd frontend && npm run build`; the backend then serves it at `/app` (same origin, no CORS). The Dockerfile builds it.
 - Tests: `npm run typecheck && npm test` (176 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
   API client against a real backend (CI does this on PostgreSQL), enrolling its admin with codes it computes.

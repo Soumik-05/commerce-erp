@@ -1,7 +1,7 @@
 """Production orders."""
 from decimal import Decimal
 
-from tests.conftest import make_widgets, stock_up
+from tests.conftest import make_widgets, stock_up, user
 
 
 def D(x):
@@ -33,6 +33,20 @@ def test_an_order_says_where_it_is_made_and_what_it_needs(client, world):
     need = client.get(f"/production-orders/{mo['id']}/requirements", headers=w["h"]).json()
     assert need == [{"item_id": w["steel"], "required": "16.0000", "on_hand": "10.0000", "shortage": "6.0000"},
                     {"item_id": w["bolt"], "required": "32.0000", "on_hand": "400.0000", "shortage": "0"}]
+
+
+def test_people_who_read_production_see_what_an_order_needs_but_cannot_change_it(client, world):
+    """R15 (b): requirements only read, so production.read is enough (the accountant); a role without it is refused,
+    and only production.write releases."""
+    w = world
+    mo = client.post("/production-orders", headers=w["h"], json={"item_id": w["widget"], "warehouse_id": w["wh"], "qty": "2"})
+    assert mo.status_code == 201, mo.text
+    path = f"/production-orders/{mo.json()['id']}/requirements"
+    accountant, sales = user(client, w, "acct@acme.com", "accountant"), user(client, w, "sales@acme.com", "sales")
+    r = client.get(path, headers=accountant)
+    assert r.status_code == 200 and r.json() == client.get(path, headers=w["h"]).json() != []
+    assert client.get(path, headers=sales).status_code == 403
+    assert client.post(f"/production-orders/{mo.json()['id']}/release", headers=accountant).status_code == 403
 
 
 def test_creating_and_releasing_an_order_take_an_idempotency_key(client, world):
