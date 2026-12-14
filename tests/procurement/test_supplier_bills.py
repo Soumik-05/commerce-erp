@@ -528,6 +528,17 @@ def test_receipts_from_before_bills_stay_payable_as_before(client, w, before_bil
     assert (b["2000"], b["2200"], b["1200"]) == (0, 0, 1400)
 
 
+def test_receipts_from_before_bills_count_as_billed_in_the_cycle(client, w, before_bills):
+    """They were payable at receipt (the migration counts them as billed), so the PO's cycle goes on to payment."""
+    po = received(client, w, got={})
+    before_bills(client, w, po, steel="60")
+    assert fresh(client, w, po)["cycle"] == "partly_billed"            # 40 steel and the bolts still to come
+    before_bills(client, w, po, steel="40", bolt="400")
+    assert fresh(client, w, po)["cycle"] == "billed"
+    assert pay(client, w, po, "100").json()["cycle"] == "partly_paid"
+    assert pay(client, w, po, "1300").json()["cycle"] == "paid"
+
+
 def test_a_receipt_from_before_bills_is_reversed_after_its_payments(client, w, before_bills):
     acct = user(client, w, "acct@acme.com", "accountant")
     po = received(client, w, got={})

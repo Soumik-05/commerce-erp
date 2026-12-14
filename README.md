@@ -428,6 +428,10 @@ fails the suite if code crosses these lines.
 - `GET /reports/receivables` (`reports.read`): invoiced sales orders not fully paid, with the invoice date, due date
   (that plus the customer's payment terms), days overdue, total, paid and open, most overdue first; `total` equals
   `account_balance` (the 1100 balance).
+- A PO also gives `cycle`, where it is from ordering to paying: `ordered`, `approved`, `partly_received`, `received`,
+  `partly_billed`, `billed`, `partly_paid`, `paid` (everything received, billed and paid), `rejected`, `cancelled`.
+  Derived on every answer from the status, line quantities and amounts (no column); billed counts posted bills, not
+  held ones. `GET /purchase-orders?cycle=...` filters on it (with `status`, both apply).
 - A sales order also gives `warehouse_id`, `total` (net plus GST) and `due` (total less paid); a production order gives
   `warehouse_id`. Creating and releasing a production order take an `Idempotency-Key`, like the other order actions.
 - Numbers are bounded (qty 4 dp, money 2 dp, document total) so bad input is a 422, never a 500.

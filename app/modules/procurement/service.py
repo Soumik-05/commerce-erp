@@ -16,7 +16,7 @@ from app.modules.identity import service as identity
 from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
 
-from .models import GoodsReceipt, GoodsReceiptLine, POLine, PurchaseOrder, SupplierBill, SupplierBillLine
+from .models import PO_CYCLE, GoodsReceipt, GoodsReceiptLine, POLine, PurchaseOrder, SupplierBill, SupplierBillLine
 
 CENT, Q4 = Decimal("0.01"), Decimal("0.0001")
 GRNI, AP, PPV = "2200", "2000", "5100"   # Goods Received Not Invoiced, Accounts Payable, Purchase Price Variance
@@ -63,15 +63,18 @@ def get_po(db: Session, ctx: Ctx, po_id: int, lock: bool = True) -> PurchaseOrde
     return po
 
 
-def list_pos(db: Session, tenant_id: int, status: str | None, vendor_id: int | None, limit: int, offset: int):
-    """Newest first, lines loaded."""
-    q = select(PurchaseOrder).where(PurchaseOrder.tenant_id == tenant_id)
+def list_pos(db: Session, tenant_id: int, status: str | None, vendor_id: int | None, limit: int, offset: int,
+             cycle: str | None = None):
+    """(PO, its cycle) pairs, newest first, lines loaded; status and cycle filter when given."""
+    q = select(PurchaseOrder, PO_CYCLE).where(PurchaseOrder.tenant_id == tenant_id)
     if status:
         q = q.where(PurchaseOrder.status == status)
+    if cycle:
+        q = q.where(PO_CYCLE == cycle)
     if vendor_id is not None:
         q = q.where(PurchaseOrder.vendor_id == vendor_id)
     q = q.options(selectinload(PurchaseOrder.lines))
-    return db.scalars(q.order_by(PurchaseOrder.id.desc()).limit(limit).offset(offset))
+    return db.execute(q.order_by(PurchaseOrder.id.desc()).limit(limit).offset(offset)).all()
 
 
 def find_po(db: Session, tenant_id: int, po_id: int) -> PurchaseOrder:

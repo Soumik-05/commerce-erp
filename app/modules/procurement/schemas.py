@@ -1,10 +1,17 @@
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import object_session
 
 from app.core.config import settings
 from app.core.schemas import Line
 from app.core.types import Price, Qty
+
+from .models import CYCLES, PO_CYCLE, PurchaseOrder
+
+Cycle = Literal[CYCLES]   # the list filter's values: exactly the cycles the expression gives
 
 
 class POIn(BaseModel):
@@ -41,8 +48,16 @@ class ReasonIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
-def po_dict(po):
+def po_cycle(po) -> str:
+    """The PO's cycle as it stands now, changes not yet committed included (the query flushes them first)."""
+    return object_session(po).scalar(select(PO_CYCLE).where(PurchaseOrder.tenant_id == po.tenant_id,
+                                                            PurchaseOrder.id == po.id))
+
+
+def po_dict(po, cycle: str | None = None):
+    """cycle: the PO's cycle when the caller read it with the PO (a list), otherwise it is read now."""
     return {"id": po.id, "number": po.number, "vendor_id": po.vendor_id, "status": po.status,
+            "cycle": cycle or po_cycle(po),
             "total": po.total, "billed": po.billed, "paid": po.paid, "created_by": po.created_by,
             "approved_by": po.approved_by, "approved_at": po.approved_at, "lines": [
                 {"id": l.id, "item_id": l.item_id, "qty": l.qty, "unit_price": l.unit_price,

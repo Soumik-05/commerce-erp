@@ -378,7 +378,7 @@ payable moves from the receipt to the bill:
   calendar by mouse and keyboard) and the PO page order; backend tests for the cycle and its filter; existing tests
   keep their behaviour; frontend checks and the full PostgreSQL suite pass.
 - Status: in progress. Done: formats and the date field (commit "UI formats: Indian money, trimmed quantities,
-  dd-mm-yyyy dates and field").
+  dd-mm-yyyy dates and field"); the PO cycle in the API (commit "PO cycle: where an order is from ordering to paying").
 
 **0.2.9 Real Docker build.** CI builds the image, runs the compose stack, applies `db/roles.sql`, runs the API as
 `erp_app` (compose has no owner default after R3 in 0.1b) and runs the smoke test. Pinned base images and the

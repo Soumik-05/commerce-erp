@@ -11,7 +11,7 @@ from app.core.idempotency import _run
 from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
 from . import service as procurement
-from .schemas import BillIn, POIn, ReasonIn, ReceiveIn, bill_dict, po_dict, receipt_dict
+from .schemas import BillIn, Cycle, POIn, ReasonIn, ReceiveIn, bill_dict, po_dict, receipt_dict
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
@@ -27,10 +27,11 @@ def list_bills(status: Literal["held", "posted", "rejected", "reversed"] | None 
 
 
 @router.get("/purchase-orders")
-def list_pos(status: str | None = None, vendor_id: int | None = None, limit: int = Page["limit"],
-             offset: int = Page["offset"], ctx: Ctx = Depends(require("purchase.read")),
+def list_pos(status: str | None = None, vendor_id: int | None = None, cycle: Cycle | None = None,
+             limit: int = Page["limit"], offset: int = Page["offset"], ctx: Ctx = Depends(require("purchase.read")),
              db: Session = Depends(get_db)):
-    return out([po_dict(r) for r in procurement.list_pos(db, ctx.tenant_id, status, vendor_id, limit, offset)])
+    """cycle: where each order is from ordering to paying (ordered ... paid, rejected, cancelled), also a filter."""
+    return out([po_dict(po, c) for po, c in procurement.list_pos(db, ctx.tenant_id, status, vendor_id, limit, offset, cycle)])
 
 
 @router.get("/purchase-orders/{po_id}")

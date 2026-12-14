@@ -157,3 +157,40 @@ class SupplierBillLine(Base):
     value: Mapped[Decimal] = mapped_column(Money)
     grni_value: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
     held_for: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
+# A PO's buy-to-pay cycle (roadmap 0.2.8b), derived and never stored: the one definition behind the `cycle` field of PO
+# answers and the list's filter. Billed counts posted bills (and receipts from before 0.2.7, counted as billed by its
+# migration), not held ones: a line is billed when what posted bills cover reaches what was received. Paid is the
+# whole order: everything received, billed and paid; otherwise the furthest stage reached, "partly" when the order is
+# not through it yet.
+CYCLES = ("ordered", "approved", "partly_received", "received", "partly_billed", "billed", "partly_paid", "paid",
+          "rejected", "cancelled")
+
+
+def _cycle_expression():
+    from sqlalchemy import and_, case, exists, func, or_, select   # noqa: PLC0415 (kept with the expression)
+    held = (select(func.coalesce(func.sum(SupplierBillLine.qty), 0))
+            .join(SupplierBill, and_(SupplierBill.tenant_id == SupplierBillLine.tenant_id,
+                                     SupplierBill.id == SupplierBillLine.bill_id))
+            .where(SupplierBillLine.tenant_id == POLine.tenant_id, SupplierBillLine.po_line_id == POLine.id,
+                   SupplierBill.status == "held")
+            .scalar_subquery())
+    unbilled = exists().where(POLine.tenant_id == PurchaseOrder.tenant_id, POLine.po_id == PurchaseOrder.id,
+                              POLine.received_qty > POLine.billed_qty - held)
+    posted = exists().where(SupplierBill.tenant_id == PurchaseOrder.tenant_id, SupplierBill.po_id == PurchaseOrder.id,
+                            SupplierBill.status == "posted")
+    billed_any, received = or_(PurchaseOrder.billed > 0, posted), PurchaseOrder.status == "received"
+    billed_all = and_(received, billed_any, ~unbilled)
+    return case(
+        (PurchaseOrder.status == "draft", "ordered"),
+        (PurchaseOrder.status.in_(("approved", "rejected", "cancelled")), PurchaseOrder.status),
+        (and_(billed_all, PurchaseOrder.paid == PurchaseOrder.billed), "paid"),
+        (PurchaseOrder.paid > 0, "partly_paid"),
+        (billed_all, "billed"),
+        (billed_any, "partly_billed"),
+        (received, "received"),
+        else_="partly_received")
+
+
+PO_CYCLE = _cycle_expression()
