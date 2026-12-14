@@ -30,7 +30,12 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .receive-line { display: flex; flex-direction: column; gap: .15rem; }
 table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden; }
 th, td { text-align: left; padding: .6rem .75rem; border-bottom: 1px solid var(--line); }
-.total { font-size: 1.1rem; } .center { text-align: center; margin-top: 3rem; }
+.total { font-size: 1.1rem; }
+.overdue { color: var(--bad); font-weight: 600; }
+.filters { display: flex; flex-wrap: wrap; gap: .75rem; }
+.entry { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: .75rem 1rem; margin: .75rem 0; }
+.entry p { margin: .2rem 0; }
+.figures { display: grid; grid-template-columns: max-content max-content; gap: .4rem 1.5rem; font-size: 1.1rem; } .center { text-align: center; margin-top: 3rem; }
 [aria-invalid="true"] { border-color: var(--bad); outline: 1px solid var(--bad); }
 .steps { padding-left: 1.2rem; } .steps li { margin: .9rem 0; } .errors td:last-child { color: var(--bad); }
 h2 { font-size: 1.2rem; margin-top: 1.5rem; } [role="tab"][aria-selected="true"] { font-weight: 700; }

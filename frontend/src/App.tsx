@@ -13,6 +13,8 @@ import ResetPassword from "./pages/ResetPassword";
 import NewSO from "./pages/NewSO";
 import SODetail from "./pages/SODetail";
 import SOList from "./pages/SOList";
+import { Grni, Journals, Payables, Receivables } from "./pages/Ledgers";
+import Reports, { ProfitAndLoss, StockValuation, TrialBalance } from "./pages/Reports";
 
 function Shell() {
   const { me, loading, signOut } = useAuth();
@@ -41,6 +43,14 @@ function Shell() {
           <Route path="/sales" element={<SOList />} />
           <Route path="/sales/new" element={<NewSO />} />
           <Route path="/sales/:id" element={<SODetail />} />
+          <Route path="/reports" element={<Reports />} />
+          <Route path="/reports/trial-balance" element={<TrialBalance />} />
+          <Route path="/reports/profit-and-loss" element={<ProfitAndLoss />} />
+          <Route path="/reports/journals" element={<Journals />} />
+          <Route path="/reports/stock" element={<StockValuation />} />
+          <Route path="/reports/receivables" element={<Receivables />} />
+          <Route path="/reports/payables" element={<Payables />} />
+          <Route path="/reports/grni" element={<Grni />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

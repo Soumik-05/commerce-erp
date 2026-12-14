@@ -15,13 +15,28 @@ export function compare(a: string, b: string, dp = 4): -1 | 0 | 1 | null {
   if (x === null || y === null) return null;
   return x < y ? -1 : x > y ? 1 : 0;
 }
+/** Money in cents, a leading minus allowed (balances can be negative); null if it is not money. */
+const cents = (v: string): bigint | null => {
+  const t = `${v}`.trim(), negative = t.startsWith("-"), c = scaled(negative ? t.slice(1) : t, 2);
+  return c === null ? null : negative ? -c : c;
+};
+const money = (c: bigint) => {
+  const s = (c < 0n ? -c : c).toString().padStart(3, "0");
+  return `${c < 0n ? "-" : ""}${s.slice(0, -2)}.${s.slice(-2)}`;
+};
 /** a - b in money (2 dp), exactly, as "-2.25" or "99.90"; null if either is not money. */
 export function minus(a: string, b: string): string | null {
-  const x = scaled(a, 2), y = scaled(b, 2);
-  if (x === null || y === null) return null;
-  const d = x - y, s = (d < 0n ? -d : d).toString().padStart(3, "0");
-  return `${d < 0n ? "-" : ""}${s.slice(0, -2)}.${s.slice(-2)}`;
+  const x = cents(a), y = cents(b);
+  return x === null || y === null ? null : money(x - y);
 }
+/** The exact sum of amounts, as money ("0.10" + "0.20" is "0.30"); null if one is not money. */
+export function sumMoney(values: string[]): string | null {
+  let total = 0n;
+  for (const v of values) { const c = cents(v); if (c === null) return null; total += c; }
+  return money(total);
+}
+/** Whether two amounts are the same to the cent ("980" and "980.00" are); false if either is not money. */
+export const sameMoney = (a: string, b: string) => { const x = cents(a), y = cents(b); return x !== null && x === y; };
 
 /** qty (4dp) x price (2dp) summed, shown as money with 2 dp (display only; the server is the authority). */
 export function orderTotal(lines: { qty: string; price: string }[]): string | null {

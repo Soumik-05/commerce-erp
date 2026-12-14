@@ -392,14 +392,16 @@ lock), so the same file committed twice at once loads once. Limits: .xlsx only, 
 ## Frontend (`frontend/`, React + TypeScript + Vite)
 Role-based home, **stores goods receipt** (tablet-sized controls, quantities pre-filled with what is still due), PO list/create/detail,
 approve/reject/cancel with reasons, supplier payment, sales orders (list by status, create at each item's sale price,
-confirm, ship, invoice, record the customer's payment), plain-language errors (a failed shipment names the item that is
-short). Money and quantities are handled as strings (never floats): exact helpers in `src/decimal.ts`, ids through
+confirm, ship, invoice, record the customer's payment), reports for finance (trial balance and profit and loss as of a
+date, journals by date and kind, stock valuation checked against the inventory account, receivables and payables with
+days overdue, goods received not billed; each list's total is checked against its account and a difference is shown as
+an error), stock on hand for the stores, plain-language errors (a failed shipment names the item that is short). Money and quantities are handled as strings (never floats): exact helpers in `src/decimal.ts`, ids through
 `src/ids.ts`, and a test fails on `Number()`, `parseFloat`, `parseInt`, `toFixed` or rounding anywhere else.
 Every posting action carries an idempotency key that is re-used on retry, so a double-tap or flaky Wi-Fi cannot double-post.
 - Dev: `ENV=dev uvicorn app.main:app` and `cd frontend && npm ci && npm run dev` (proxies API calls to :8000; a test
   checks that every path the API client calls is proxied).
 - Build: `cd frontend && npm run build`; the backend then serves it at `/app` (same origin, no CORS). The Dockerfile builds it.
-- Tests: `npm run typecheck && npm test` (48 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
+- Tests: `npm run typecheck && npm test` (76 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
   API client against a real backend (CI does this on PostgreSQL), enrolling its admin with codes it computes.
 - Admin screens: items / vendors & customers / warehouses entry, and the Excel import wizard (check file, fix listed problems, import, reconciliation).
 - Password reset: "Forgot password?" on the sign-in screen asks for a link (same answer for any address); the link from the email opens
@@ -416,7 +418,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   The `mfa_token` between the steps is kept in the sign-in screen's memory only. A sign-in that took too long goes back
   to the password. Turning two-factor on or off for the other roles, and an admin's reset, have no screens yet (the
   API has them; the user admin screens are roadmap 0.2.8).
-- Not built yet: production/finance screens, user admin (with the two-factor reset), a two-factor settings
+- Not built yet: production screens, supplier bill screens, user admin (with the two-factor reset), a two-factor settings
   page for the optional roles, editing existing records, Bengali/Hindi labels.
   The screens have been tested with a component test runner and a live API contract test, **not yet looked at by a person in a real browser or on a tablet**.
 

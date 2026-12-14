@@ -340,7 +340,8 @@ payable moves from the receipt to the bill:
     fails on `Number()`, `parseFloat`, `parseInt`, `toFixed` or rounding in `src/`.
 - Status: in progress. Done: exact decimal comparisons and the dev-server proxy (commit "UI: exact decimal comparisons;
   guards for float maths and the dev proxy"); sales order screens (commit "Sales order screens"); journals, receivables,
-  payables and the held-bills queue (commit "Read endpoints for journals, receivables, payables and held bills").
+  payables and the held-bills queue (commit "Read endpoints for journals, receivables, payables and held bills"); report
+  screens (commit "Report screens").
 
 **0.2.9 Real Docker build.** CI builds the image, runs the compose stack, applies `db/roles.sql`, runs the API as
 `erp_app` (compose has no owner default after R3 in 0.1b) and runs the smoke test. Pinned base images and the

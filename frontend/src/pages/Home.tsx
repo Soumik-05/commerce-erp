@@ -23,6 +23,8 @@ export default function Home() {
         {can("purchase.write") && <Link className="tile" to="/purchase/new"><b>New purchase order</b><span>Order from a vendor</span></Link>}
         {can("sales.read") && <Link className="tile" to="/sales"><b>Sales orders</b><span>Confirm, ship, invoice and get paid</span></Link>}
         {can("sales.write") && <Link className="tile" to="/sales/new"><b>New sales order</b><span>Sell to a customer</span></Link>}
+        {can("reports.read") && <Link className="tile" to="/reports"><b>Reports</b><span>Books, stock, receivables and payables</span></Link>}
+        {!can("reports.read") && can("inventory.read") && <Link className="tile" to="/reports/stock"><b>Stock on hand</b><span>Quantity and value of each item</span></Link>}
         {can("master.write") && <Link className="tile" to="/master"><b>Items, vendors, warehouses</b><span>Add and view master data</span></Link>}
         {can("import.write") && <Link className="tile" to="/import"><b>Import from Excel</b><span>Load items, BOMs and opening stock</span></Link>}
         {!can("purchase.read") && !can("master.write") && !can("sales.read") && <p>Your role has no screens in this version yet. Ask an administrator.</p>}

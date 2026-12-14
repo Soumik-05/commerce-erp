@@ -23,3 +23,26 @@ export interface SO {
 }
 /** A customer or supplier payment: its journal entry id, business date, amount and whether it was reversed. */
 export interface Payment { id: number; posting_date: string; amount: string; reversed: boolean }
+export interface TrialBalance {
+  accounts: { code: string; name: string; type: string; debit: string; credit: string; balance: string }[];
+  total_debit: string; total_credit: string;
+}
+export interface ProfitAndLoss { income: string; expense: string; net_profit: string }
+export interface StockRow { item_id: number; sku: string; name: string; reorder_level: string; qty: string; value: string; below_reorder: boolean }
+export interface JournalEntry {
+  id: number; posting_date: string; ref_type: string; ref_id: number; memo: string; posted_by: string | null;
+  reverses_id: number | null; reversed_by_id: number | null;
+  lines: { account: string; name: string; debit: string; credit: string }[];
+}
+/** A list whose total the server has checked against a ledger account: total should equal account_balance. */
+export interface Ledger<T> { lines: T[]; total: string; account_balance: string }
+export interface Receivable {
+  so_id: number; so_number: string; customer_id: number; customer: string | null; invoice_date: string | null;
+  due_date: string | null; days_overdue: number; total: string; paid: string; open: string;
+}
+export interface Payable {
+  vendor_id: number; vendor: string | null; po_id: number; po_number: string; kind: "bill" | "received_before_bills";
+  bill_id: number | null; number: string | null; vendor_ref: string | null; date: string | null; due_date: string | null;
+  days_overdue: number; amount: string; paid: string; open: string;
+}
+export interface GrniRow { vendor_id: number; vendor: string | null; po_id: number; po_number: string; po_line_id: number; item_id: number; qty: string; value: string }

@@ -1,5 +1,6 @@
 import { ApiError, friendlyMessage } from "./errors";
-import type { ImportReport, Item, Me, Partner, Payment, PO, SO, Warehouse } from "./types";
+import type { GrniRow, ImportReport, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, ProfitAndLoss, Receivable,
+  SO, StockRow, TrialBalance, Warehouse } from "./types";
 
 /** The access token lives in memory only (R14): no script can read it from storage, and it is gone with the page.
  *  The refresh token is an httpOnly cookie the browser sends to /auth/refresh, which brings a session back. */
@@ -90,6 +91,11 @@ async function request<T>(method: string, path: string, body?: unknown, idemKey?
   return data as T;
 }
 
+/** A query string of the values given, in order; empty ones are left out. */
+const query = (q: Record<string, string | number | undefined>) =>
+  new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, `${v}`])).toString();
+const asOf = (day?: string) => (day ? `?${query({ as_of: day })}` : "");
+
 /** On page load: the access token was in memory, so ask the refresh cookie for a new one. null: not signed in. */
 export async function restoreSession(): Promise<Me | null> {
   try {
@@ -151,4 +157,12 @@ export const api = {
   invoiceSO: (id: number, key: string) => request<SO>("POST", `/sales-orders/${id}/invoice`, undefined, key),
   paySO: (id: number, amount: string, key: string) => request<SO>("POST", `/sales-orders/${id}/payments`, { amount }, key),
   soPayments: (id: number) => request<Payment[]>("GET", `/sales-orders/${id}/payments`),
+  trialBalance: (day?: string) => request<TrialBalance>("GET", `/reports/trial-balance${asOf(day)}`),
+  profitAndLoss: (day?: string) => request<ProfitAndLoss>("GET", `/reports/profit-and-loss${asOf(day)}`),
+  stock: () => request<StockRow[]>("GET", "/reports/stock"),
+  journals: (q: { from?: string; to?: string; ref_type?: string; limit: number; offset: number }) =>
+    request<JournalEntry[]>("GET", `/reports/journals?${query(q)}`),
+  receivables: () => request<Ledger<Receivable>>("GET", "/reports/receivables"),
+  payables: () => request<Ledger<Payable>>("GET", "/reports/payables"),
+  grni: () => request<Ledger<GrniRow>>("GET", "/reports/grni"),
 };
