@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16.16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    image: postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     environment:
       POSTGRES_USER: erp
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
@@ -21,7 +21,7 @@ services:
     restart: "no"
     networks: [backend]
   roles:     # then, as the OWNER, creates or updates the least-privilege erp_app role (db/roles.sql), then exits
-    image: postgres:16.16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    image: postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     command: ["sh", "-c", "psql -X -q -v ON_ERROR_STOP=1 -v app_password=\"$$APP_DB_PASSWORD\" -f /roles.sql"]
     environment:
       PGHOST: db
