@@ -80,7 +80,7 @@ services:
     # Not published: reached only through the proxy. On edge (the proxy; outbound mail) and backend (db, redis).
     networks: [edge, backend]
   proxy:     # the only published service (README "Run"): TLS, HTTP -> HTTPS, the app's body limits, real client IPs
-    image: nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
     environment:
       MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}               # the same limit as the API's
       HTTPS_PORT: ${HTTPS_PORT:-443}                           # for the redirect from HTTP
