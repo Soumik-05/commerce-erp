@@ -1,5 +1,6 @@
 """Login and tokens."""
 import dataclasses
+import statistics
 import time
 
 import jwt
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import settings
 
-from tests.conftest import BOTH_LIMITERS
+from tests.conftest import BOTH_LIMITERS, user
 
 
 def test_auth_rejects_bad_credentials_and_tokens(client, world):
@@ -75,9 +76,36 @@ def test_a_higher_per_email_ceiling_still_caps_guessing_from_many_ips(client, wo
 
 @pytest.mark.alone   # a timing test: other tests running at the same time would skew it
 def test_unknown_and_known_emails_take_similar_time(client, world):
-    def t(email):
-        s = time.perf_counter()
-        client.post("/auth/login", data={"username": email, "password": "wrongwrong1"})
-        return time.perf_counter() - s
-    known, unknown = t("admin@acme.com"), t("ghost@nowhere.com")
-    assert 0.3 < known / unknown < 3.0
+    from app.core import ratelimit
+
+    def took(email):
+        ratelimit.current().reset()                       # the timing, not the limits
+        start = time.perf_counter()
+        r = client.post("/auth/login", data={"username": email, "password": "wrongwrong1"})
+        assert r.status_code == 401
+        return time.perf_counter() - start
+    known, unknown = [], []
+    for _ in range(9):                                     # interleaved, medians: robust to a busy machine (R16 a)
+        known.append(took("admin@acme.com"))
+        unknown.append(took("ghost@nowhere.com"))
+    ratio = statistics.median(known) / statistics.median(unknown)
+    assert 0.5 < ratio < 2.0, (ratio, known, unknown)
+
+
+def test_every_login_attempt_runs_exactly_one_password_check(client, world, monkeypatch):
+    """Why an unknown address takes as long as a known one, without a clock: exactly one bcrypt check per attempt,
+    whether the address is unknown, the password wrong, the user deactivated or the login right (R16 a)."""
+    import bcrypt
+    from app.core import ratelimit
+    w = world
+    r = client.post("/users", headers=w["h"], json={"email": "gone@acme.com", "password": "supersecret1", "role": "sales"})
+    assert r.status_code == 201
+    assert client.post(f"/users/{r.json()['id']}/deactivate", headers=w["h"]).status_code == 200
+    checks, real = [], bcrypt.checkpw
+    monkeypatch.setattr(bcrypt, "checkpw", lambda pw, hashed: checks.append(hashed) or real(pw, hashed))
+    for email, password, status in (("ghost@nowhere.com", "wrongwrong1", 401), ("admin@acme.com", "wrongwrong1", 401),
+                                    ("gone@acme.com", "supersecret1", 401), ("admin@acme.com", "supersecret1", 200)):
+        ratelimit.current().reset()
+        checks.clear()
+        got = client.post("/auth/login", data={"username": email, "password": password}).status_code
+        assert (got, len(checks)) == (status, 1), email

@@ -3,4 +3,4 @@ httpx2==2.18.1
 pytest==9.2.0
 pytest-xdist==3.9.0   # pytest -n auto
 PyYAML==6.0.4         # tests/db/test_deploy.py reads docker-compose.yml and dependabot.yml
-ruff
+ruff==0.17.7          # ruff check app scripts --select F,E9 (CI); Dependabot proposes new versions
