@@ -54,11 +54,13 @@ export function Journals() {
           <p className="muted">by {e.posted_by ?? "someone before authors were recorded"} · entry {e.id}</p>
           {e.reverses_id && <p className="muted">Reverses entry {e.reverses_id}</p>}
           {e.reversed_by_id && <p className="muted">Reversed by entry {e.reversed_by_id}</p>}
-          <div className="table-wrap"><table aria-label={`Entry ${e.id}`}>
-            <thead><tr><th>Account</th><th className="num">Debit</th><th className="num">Credit</th></tr></thead>
-            <tbody>{e.lines.map((l, i) => <tr key={i}><td>{l.account} {l.name}</td>
-              <td className="num">{isZero(l.debit, 2) ? "" : inr(l.debit)}</td><td className="num">{isZero(l.credit, 2) ? "" : inr(l.credit)}</td></tr>)}</tbody>
-          </table></div>
+          {e.lines.length === 0                     // a zero-value posting: the record of it, no amounts (R10)
+            ? <p className="muted">Zero value: nothing was posted to the accounts.</p>
+            : <div className="table-wrap"><table aria-label={`Entry ${e.id}`}>
+              <thead><tr><th>Account</th><th className="num">Debit</th><th className="num">Credit</th></tr></thead>
+              <tbody>{e.lines.map((l, i) => <tr key={i}><td>{l.account} {l.name}</td>
+                <td className="num">{isZero(l.debit, 2) ? "" : inr(l.debit)}</td><td className="num">{isZero(l.credit, 2) ? "" : inr(l.credit)}</td></tr>)}</tbody>
+            </table></div>}
         </article>
       ))}
       <div className="actions">

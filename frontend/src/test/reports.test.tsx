@@ -93,6 +93,15 @@ describe("finance reports", () => {
     expect(calls.some((c) => c.url === "/reports/journals?from=2026-12-01&to=2026-12-12&ref_type=SUPPLIER_BILL&limit=50&offset=0")).toBe(true);
   });
 
+  it("journals: a zero-value posting (an entry with no lines) says so instead of showing an empty table", async () => {
+    mockApi({ ...session(ME.accountant), "GET /reports/journals": [{ id: 7, posting_date: "2026-12-12", ref_type: "PO_RECEIPT",
+      ref_id: 3, memo: "Goods received PO-00003", posted_by: "acct@x.com", reverses_id: null, reversed_by_id: null, lines: [] }] });
+    at("/reports/journals", <Journals />);
+    expect(await screen.findByText("Goods received PO-00003")).toBeInTheDocument();
+    expect(screen.getByText("Zero value: nothing was posted to the accounts.")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Entry 7" })).toBeNull();                       // R10
+  });
+
   it("receivables: open invoices, days overdue, and the total checked against the account", async () => {
     mockApi({ ...session(ME.accountant), "GET /reports/receivables": { lines: [
       { so_id: 9, so_number: "SO-00009", customer_id: 2, customer: "BuyerCo", invoice_date: "2026-11-01", due_date: "2026-12-01",

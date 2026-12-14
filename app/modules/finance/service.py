@@ -112,7 +112,10 @@ def ensure_account(db: Session, tenant_id: int, code: str, name: str, type_: str
 def post_journal(db: Session, tenant_id: int, ref_type: str, ref_id: int, memo: str,
                  lines: list[tuple[str, Decimal, Decimal]], *, entry_date: date, user_id: int,
                  reverses_id: int | None = None):
-    """lines = [(account_code, debit, credit)], dated entry_date, posted by user_id. Refuses unbalanced entries."""
+    """lines = [(account_code, debit, credit)], dated entry_date, posted by user_id. Refuses unbalanced entries. Zero
+    lines are left out, so a zero-value posting (goods at price 0, say) is an entry with no lines: the record that its
+    document was posted and when (posting_date orders the document's later postings by it, a receipt points at it, a
+    reversal reverses it), changing no balance (R10, kept by decision)."""
     lines = [(c, Decimal(d).quantize(CENT), Decimal(k).quantize(CENT)) for c, d, k in lines]
     if sum(d for _, d, _ in lines) != sum(k for _, _, k in lines):
         raise DomainError(500, "Unbalanced journal entry", {"ref": f"{ref_type}:{ref_id}"})
