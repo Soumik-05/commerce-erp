@@ -26,7 +26,7 @@ export default function NewPO() {
     } catch (err) { setError(msg(err)); } finally { setBusy(false); }
   };
   return (
-    <Page title="New purchase order" back="/purchase">
+    <Page title="New purchase order">
       <form onSubmit={submit}>
         <label>Vendor
           <select value={vendor} onChange={(e) => setVendor(e.target.value)} required>

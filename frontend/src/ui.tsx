@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { newIdempotencyKey } from "./api";
 import { ApiError } from "./errors";
 import { inr, isNegative } from "./format";
+import { isEntryPage, placeOf } from "./nav";
 import type { MOStatus, POStatus, SOStatus } from "./types";
 
 export const STATUS_LABEL: Record<POStatus, string> = {
@@ -28,13 +29,30 @@ export const MO_STATUS_LABEL: Record<MOStatus, string> = {
 };
 export const MOBadge = ({ status }: { status: MOStatus }) => <span className={`badge badge-mo-${status}`}>{MO_STATUS_LABEL[status]}</span>;
 export const SOBadge = ({ status }: { status: SOStatus }) => <span className={`badge badge-so-${status}`}>{SO_STATUS_LABEL[status]}</span>;
-export const Page = ({ title, back, children }: { title: string; back?: string; children: ReactNode }) => (
-  <section>
-    {back && <Link className="back" to={back}>← Back</Link>}
-    <h1>{title}</h1>
-    {children}
-  </section>
-);
+export interface Crumb { label: string; to: string }
+/** A screen: breadcrumbs from the menu (its group, its entry, any steps between: trail) unless it is a menu entry's own
+ *  page, then its heading. */
+export function Page({ title, trail = [], children }: { title: string; trail?: Crumb[]; children: ReactNode }) {
+  const { pathname, search } = useLocation();
+  const place = placeOf(pathname, search);
+  const crumbs = place && !isEntryPage(place.item, pathname)
+    ? [...(place.group === "Home" ? [] : [{ label: place.group }]), { label: place.item.label, to: place.item.to }, ...trail]
+    : null;
+  return (
+    <section>
+      {crumbs && (
+        <nav aria-label="Breadcrumb" className="crumbs">
+          <ol>
+            {crumbs.map((c, i) => <li key={i}>{"to" in c ? <Link to={c.to}>{c.label}</Link> : c.label}</li>)}
+            <li aria-current="page">{title}</li>
+          </ol>
+        </nav>
+      )}
+      <h1>{title}</h1>
+      {children}
+    </section>
+  );
+}
 /** An amount in rupees (format.inr); below zero in red brackets. */
 export const Money = ({ value }: { value: string }) => <span className={isNegative(value) ? "neg" : undefined}>{inr(value)}</span>;
 export const ErrorBox = ({ error }: { error: string | null }) => error ? <div role="alert" className="error">{error}</div> : null;

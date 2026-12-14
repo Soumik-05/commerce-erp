@@ -21,7 +21,7 @@ const REPORTS = [
 export default function Reports() {
   const { can } = useAuth();
   return (
-    <Page title="Reports" back="/">
+    <Page title="Reports">
       <div className="tiles">
         {REPORTS.filter((r) => can(r.perm)).map((r) => <Link key={r.to} className="tile" to={r.to}><b>{r.name}</b><span>{r.note}</span></Link>)}
       </div>
@@ -41,7 +41,7 @@ export function TrialBalance() {
   const tb = useLoad(() => api.trialBalance(day || undefined), [day]);
   const t = tb.data;
   return (
-    <Page title="Trial balance" back="/reports">
+    <Page title="Trial balance">
       <AsOf value={day} onChange={setDay} />
       <ErrorBox error={tb.error} />
       {tb.loading && <p>Loading…</p>}
@@ -64,7 +64,7 @@ export function ProfitAndLoss() {
   const [day, setDay] = useState("");
   const pl = useLoad(() => api.profitAndLoss(day || undefined), [day]);
   return (
-    <Page title="Profit and loss" back="/reports">
+    <Page title="Profit and loss">
       <AsOf value={day} onChange={setDay} />
       <ErrorBox error={pl.error} />
       {pl.data && (
@@ -87,7 +87,7 @@ export function StockValuation() {
   const total = stock.data ? sumMoney(stock.data.map((r) => r.value)) : null;
   const gl = tb.data?.accounts.find((a) => a.code === "1200")?.balance;
   return (
-    <Page title="Stock valuation" back={finance ? "/reports" : "/"}>
+    <Page title="Stock valuation">
       <ErrorBox error={stock.error ?? tb.error} />
       {stock.loading && <p>Loading…</p>}
       {stock.data && <>

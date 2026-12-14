@@ -29,7 +29,7 @@ export default function NewSO() {
     if (so) nav(`/sales/${so.id}`);
   };
   return (
-    <Page title="New sales order" back="/sales">
+    <Page title="New sales order">
       <form onSubmit={submit}>
         <label>Customer
           <select value={customer} onChange={(e) => setCustomer(e.target.value)} required>

@@ -13,7 +13,7 @@ export default function SOList() {
   const customers = useLoad(api.customers, []);
   const customerName = (id: number) => customers.data?.find((c) => c.id === id)?.name ?? `Customer #${id}`;
   return (
-    <Page title="Sales orders" back="/">
+    <Page title="Sales orders">
       <div className="chips" role="group" aria-label="Filter by status">
         {["", ...Object.keys(SO_STATUS_LABEL)].map((s) => (
           <button key={s} className={`chip ${s === status ? "on" : ""}`} onClick={() => setParams(s ? { status: s } : {})}>

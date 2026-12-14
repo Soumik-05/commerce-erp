@@ -23,9 +23,9 @@ export default function PODetail() {
   const nothingReceived = p?.lines.every((l) => isZero(l.received_qty));
   const toBill = p?.lines.some((l) => compare(l.received_qty, l.billed_qty) === 1);
 
-  if (!p) return <Page title="Purchase order" back="/purchase"><ErrorBox error={po.error} />{po.loading && <p>Loading…</p>}</Page>;
+  if (!p) return <Page title="Purchase order"><ErrorBox error={po.error} />{po.loading && <p>Loading…</p>}</Page>;
   return (
-    <Page title={p.number} back="/purchase">
+    <Page title={p.number}>
       <p><Badge status={p.status} /> {vendors.data?.find((v) => v.id === p.vendor_id)?.name}</p>
       <table>
         <thead><tr><th>Item</th><th className="num">Ordered</th><th className="num">Received</th><th className="num">Billed</th><th className="num">Price</th></tr></thead>

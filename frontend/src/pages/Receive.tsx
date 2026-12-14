@@ -13,7 +13,7 @@ export function ReceiveList() {
   const vendors = useLoad(api.vendors, []);
   const rows = [...(partial.data ?? []), ...(approved.data ?? [])];
   return (
-    <Page title="Receive goods" back="/">
+    <Page title="Receive goods">
       <ErrorBox error={approved.error ?? partial.error} />
       {(approved.loading || partial.loading) && <p>Loading…</p>}
       {!approved.loading && !partial.loading && rows.length === 0 && <p className="muted">Nothing is waiting to be received.</p>}
@@ -41,9 +41,9 @@ export function ReceiveForm() {
   useEffect(() => { if (wh.data?.length === 1) setWarehouse(String(wh.data[0].id)); }, [wh.data]);
 
   const p = po.data;
-  if (!p) return <Page title="Receive goods" back="/receive"><ErrorBox error={po.error} />{po.loading && <p>Loading…</p>}</Page>;
+  if (!p) return <Page title="Receive goods"><ErrorBox error={po.error} />{po.loading && <p>Loading…</p>}</Page>;
   if (done) return (
-    <Page title="Goods received" back="/receive">
+    <Page title="Goods received">
       <p className="success" role="status">{done}</p>
       <Link className="primary button" to="/receive">Back to waiting orders</Link>
     </Page>
@@ -62,7 +62,7 @@ export function ReceiveForm() {
   };
   void nav;
   return (
-    <Page title={`Receive ${p.number}`} back="/receive">
+    <Page title={`Receive ${p.number}`}>
       <p><Badge status={p.status} /></p>
       <label>Receiving into
         <select value={warehouse} onChange={(e) => setWarehouse(e.target.value)}>

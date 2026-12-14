@@ -26,7 +26,7 @@ export function MOList() {
   const list = useLoad(() => api.listMOs(status || undefined), [status]);
   const { itemName, whName } = useNames();
   return (
-    <Page title="Production orders" back="/">
+    <Page title="Production orders">
       <div className="chips" role="group" aria-label="Filter by status">
         {["", ...Object.keys(MO_STATUS_LABEL)].map((s) => (
           <button key={s} className={`chip ${s === status ? "on" : ""}`} onClick={() => setParams(s ? { status: s } : {})}>
@@ -69,7 +69,7 @@ export function NewMO() {
     if (mo) nav(`/production/${mo.id}`);
   };
   return (
-    <Page title="New production order" back="/production">
+    <Page title="New production order">
       <form onSubmit={submit}>
         <label>Make
           <select value={item} onChange={(e) => setItem(e.target.value)} required>
@@ -109,9 +109,9 @@ export function MODetail() {
     if (await act.run((k) => call(id, k), `mo-${kind}-${id}`, (e) => materialShortage(e, itemName))) { mo.reload(); needs.reload(); }
   };
 
-  if (!o) return <Page title="Production order" back="/production"><ErrorBox error={mo.error} />{mo.loading && <p>Loading…</p>}</Page>;
+  if (!o) return <Page title="Production order"><ErrorBox error={mo.error} />{mo.loading && <p>Loading…</p>}</Page>;
   return (
-    <Page title={o.number} back="/production">
+    <Page title={o.number}>
       <p><MOBadge status={o.status} /></p>
       <dl className="figures">
         <dt>Makes</dt><dd>{itemName(o.item_id)}</dd>

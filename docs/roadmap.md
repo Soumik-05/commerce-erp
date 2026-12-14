@@ -379,7 +379,8 @@ payable moves from the receipt to the bill:
   keep their behaviour; frontend checks and the full PostgreSQL suite pass.
 - Status: in progress. Done: formats and the date field (commit "UI formats: Indian money, trimmed quantities,
   dd-mm-yyyy dates and field"); the PO cycle in the API (commit "PO cycle: where an order is from ordering to paying");
-  the formats on every screen (commit "Formats on every screen: rupees, quantities, dd-mm-yyyy, Dr/Cr").
+  the formats on every screen (commit "Formats on every screen: rupees, quantities, dd-mm-yyyy, Dr/Cr"); the app shell
+  (commit "App shell: menu by role, breadcrumbs, company name goes Home").
 
 **0.2.9 Real Docker build.** CI builds the image, runs the compose stack, applies `db/roles.sql`, runs the API as
 `erp_app` (compose has no owner default after R3 in 0.1b) and runs the smoke test. Pinned base images and the

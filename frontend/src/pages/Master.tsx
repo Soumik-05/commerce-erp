@@ -9,7 +9,7 @@ const TABS: [Tab, string][] = [["items", "Items"], ["partners", "Vendors & custo
 export default function Master() {
   const [tab, setTab] = useState<Tab>("items");
   return (
-    <Page title="Items, vendors and warehouses" back="/">
+    <Page title="Items, vendors and warehouses">
       <div className="chips" role="tablist">
         {TABS.map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={`chip ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{label}</button>)}
       </div>

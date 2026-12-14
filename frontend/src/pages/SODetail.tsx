@@ -20,7 +20,7 @@ export default function SODetail() {
   const [amount, setAmount] = useState<string | null>(null);     // null: what is due
   const s = so.data;
   const itemName = (i: number) => items.data?.find((x) => x.id === i)?.name ?? `Item #${i}`;
-  if (!s) return <Page title="Sales order" back="/sales"><ErrorBox error={so.error} />{so.loading && <p>Loading…</p>}</Page>;
+  if (!s) return <Page title="Sales order"><ErrorBox error={so.error} />{so.loading && <p>Loading…</p>}</Page>;
   const refresh = () => { setAmount(null); so.reload(); payments.reload(); };
   const step = async (name: string, call: (id: number, key: string) => Promise<unknown>) => {
     if (await act.run((k) => call(s.id, k), `so-${name}-${s.id}`, (e) => stockShortage(e, itemName))) refresh();
@@ -29,7 +29,7 @@ export default function SODetail() {
   const warehouse = wh.data?.find((w) => w.id === s.warehouse_id);
   const sells = can("sales.write");
   return (
-    <Page title={s.number} back="/sales">
+    <Page title={s.number}>
       <p><SOBadge status={s.status} /> {customers.data?.find((c) => c.id === s.customer_id)?.name}
         {warehouse && <span className="muted"> · ships from {warehouse.code}</span>}</p>
       <table>

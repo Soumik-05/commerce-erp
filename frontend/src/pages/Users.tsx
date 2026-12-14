@@ -26,7 +26,7 @@ export default function Users() {
   const target = open?.user;
 
   return (
-    <Page title="Users" back="/">
+    <Page title="Users">
       <form className="inline" onSubmit={async (e) => {
         e.preventDefault();
         start(null);

@@ -33,7 +33,7 @@ export function Journals() {
   const periods = useLoad(api.periods, []);                            // the company's today, for the calendars
   const filter = (set: (v: string) => void) => (v: string | null) => { if (v !== null) { set(v); setOffset(0); } };
   return (
-    <Page title="Journals" back="/reports">
+    <Page title="Journals">
       <div className="filters">
         <DateInput label="From" value={from} onChange={filter(setFrom)} today={periods.data?.today} />
         <DateInput label="To" value={to} onChange={filter(setTo)} today={periods.data?.today} />
@@ -71,7 +71,7 @@ export function Journals() {
 export function Receivables() {
   const r = useLoad(api.receivables, []);
   return (
-    <Page title="Receivables" back="/reports">
+    <Page title="Receivables">
       <ErrorBox error={r.error} />
       {r.loading && <p>Loading…</p>}
       {r.data && <>
@@ -93,7 +93,7 @@ export function Receivables() {
 export function Payables() {
   const r = useLoad(api.payables, []);
   return (
-    <Page title="Payables" back="/reports">
+    <Page title="Payables">
       <ErrorBox error={r.error} />
       {r.loading && <p>Loading…</p>}
       {r.data && <>
@@ -118,7 +118,7 @@ export function Grni() {
   const r = useLoad(api.grni, []), items = useLoad(api.items, []);
   const itemName = (i: number) => items.data?.find((x) => x.id === i)?.name ?? `Item #${i}`;
   return (
-    <Page title="Goods received, not billed" back="/reports">
+    <Page title="Goods received, not billed">
       <ErrorBox error={r.error} />
       {r.loading && <p>Loading…</p>}
       {r.data && <>

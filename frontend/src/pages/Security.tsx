@@ -20,7 +20,7 @@ export default function Security() {
   );
 
   return (
-    <Page title="Security" back="/">
+    <Page title="Security">
       <h2>Two-factor authentication</h2>
       <ErrorBox error={act.error ?? status.error} />
       {step.kind === "setup" ? (

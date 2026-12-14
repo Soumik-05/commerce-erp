@@ -1,5 +1,8 @@
+import { useEffect, useRef, useState } from "react";
 import { HashRouter, Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth";
+import { Menu } from "./nav";
+import { ROLE_LABEL } from "./ui";
 import ForgotPassword from "./pages/ForgotPassword";
 import Home from "./pages/Home";
 import Import from "./pages/Import";
@@ -20,9 +23,27 @@ import Users from "./pages/Users";
 import { Grni, Journals, Payables, Receivables } from "./pages/Ledgers";
 import Reports, { ProfitAndLoss, StockValuation, TrialBalance } from "./pages/Reports";
 
+/** Kept only once someone hides the menu (a layout choice, nothing personal; removed when they show it again). */
+const NAV_KEY = "erp.menu";
+
 function Shell() {
   const { me, loading, signOut } = useAuth();
   const { pathname } = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(NAV_KEY) === "hidden");
+  const menuButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => setMenuOpen(false), [pathname]);             // a page chosen: the narrow-screen menu closes
+  useEffect(() => {
+    if (!menuOpen) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setMenuOpen(false); menuButton.current?.focus(); } };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [menuOpen]);
+  const toggleCollapsed = () => {
+    const hide = !collapsed;
+    setCollapsed(hide);
+    try { if (hide) localStorage.setItem(NAV_KEY, "hidden"); else localStorage.removeItem(NAV_KEY); } catch { /* storage blocked */ }
+  };
   if (pathname === "/reset-password") return <ResetPassword />;   // the link in the reset email, signed in or not
   if (loading) return <p className="center">Loading…</p>;
   if (!me) return (
@@ -32,8 +53,19 @@ function Shell() {
     </Routes>
   );
   return (
-    <>
-      <header><b>{me.company}</b><span>{me.email}</span><Link to="/security">Security</Link><button onClick={signOut}>Sign out</button></header>
+    <div className={`app${collapsed ? " menu-hidden" : ""}`}>
+      <header className="topbar">
+        <button ref={menuButton} className="menu-toggle" aria-expanded={menuOpen} aria-controls="main-nav"
+                onClick={() => setMenuOpen(!menuOpen)}>Menu</button>
+        <button className="collapse-toggle" aria-expanded={!collapsed} aria-controls="main-nav" onClick={toggleCollapsed}>
+          {collapsed ? "Show menu" : "Hide menu"}</button>
+        <Link to="/" className="brand" title="Home">{me.company}</Link>
+        <span className="who">{me.email} · {ROLE_LABEL[me.role] ?? me.role}</span>
+        <Link to="/security">Security</Link>
+        <button onClick={signOut}>Sign out</button>
+      </header>
+      <div className="frame">
+      <Menu open={menuOpen} onNavigate={() => setMenuOpen(false)} />
       <main>
         <Routes>
           <Route path="/" element={<Home />} />
@@ -65,7 +97,8 @@ function Shell() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
-    </>
+      </div>
+    </div>
   );
 }
 

@@ -13,7 +13,7 @@ export default function POList() {
   const vendors = useLoad(api.vendors, []);
   const vendorName = (id: number) => vendors.data?.find((v) => v.id === id)?.name ?? `Vendor #${id}`;
   return (
-    <Page title="Purchase orders" back="/">
+    <Page title="Purchase orders">
       <div className="chips" role="group" aria-label="Filter by status">
         {["", ...Object.keys(STATUS_LABEL)].map((s) => (
           <button key={s} className={`chip ${s === status ? "on" : ""}`} onClick={() => setParams(s ? { status: s } : {})}>

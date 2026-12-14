@@ -80,7 +80,7 @@ export function NewBill() {
   }, [p]);
   const itemName = (i: number) => items.data?.find((x) => x.id === i)?.name ?? `Item #${i}`;
 
-  if (!p) return <Page title="Supplier bill" back="/purchase"><ErrorBox error={po.error} />{po.loading && <p>Loading…</p>}</Page>;
+  if (!p) return <Page title="Supplier bill"><ErrorBox error={po.error} />{po.loading && <p>Loading…</p>}</Page>;
   const open = p.lines.filter((l) => !isZero(remaining(l.received_qty, l.billed_qty)) && lines[l.id]);
   const problem = (l: (typeof open)[number]) => {
     const { qty: n, price } = lines[l.id], unbilled = remaining(l.received_qty, l.billed_qty);
@@ -97,8 +97,9 @@ export function NewBill() {
   const total = orderTotal(billed.map((l) => ({ qty: lines[l.id].qty, price: lines[l.id].price })));
   const back = <Link to={`/purchase/${p.id}`}>Back to {p.number}</Link>;
 
+  const trail = [{ label: p.number, to: `/purchase/${p.id}` }];
   if (done) return (
-    <Page title={`Supplier bill for ${p.number}`} back={`/purchase/${p.id}`}>
+    <Page title={`Supplier bill for ${p.number}`} trail={trail}>
       {done.status === "held" ? <>
         <p className="error" role="status">Bill {done.number} is held for approval: a price is outside the company's limits.</p>
         <HeldReasons bill={done} po={p} itemName={itemName} />
@@ -108,7 +109,7 @@ export function NewBill() {
     </Page>
   );
   return (
-    <Page title={`Supplier bill for ${p.number}`} back={`/purchase/${p.id}`}>
+    <Page title={`Supplier bill for ${p.number}`} trail={trail}>
       <p>{vendors.data?.find((v) => v.id === p.vendor_id)?.name}</p>
       {open.length === 0 ? <p className="muted">Nothing received is waiting for its bill.</p> : (
         <form onSubmit={async (e) => {
@@ -149,7 +150,7 @@ export function HeldBills() {
   const list = useLoad(api.heldBills, []), items = useLoad(api.items, []);
   const itemName = (i: number) => items.data?.find((x) => x.id === i)?.name ?? `Item #${i}`;
   return (
-    <Page title="Bills to approve" back="/">
+    <Page title="Bills to approve">
       <ErrorBox error={list.error} />
       {list.loading && !list.data && <p>Loading…</p>}
       {list.data?.length === 0 && <p className="muted">No bills are waiting for approval.</p>}

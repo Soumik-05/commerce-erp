@@ -27,7 +27,7 @@ export default function Import() {
   const toCreate = report ? Object.values(report.sheets).reduce((n, s) => n + s.create, 0) : 0;
 
   return (
-    <Page title="Import from Excel" back="/">
+    <Page title="Import from Excel">
       <ol className="steps">
         <li><button onClick={download}>Download the Excel template</button> and fill in the sheets you need.</li>
         <li>Choose your file: <input ref={input} type="file" accept=".xlsx" aria-label="Excel file"

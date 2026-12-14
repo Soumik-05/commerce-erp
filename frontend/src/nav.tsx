@@ -1,0 +1,73 @@
+import { Link, useLocation } from "react-router-dom";
+import { useAuth } from "./auth";
+
+type Can = (perm: string) => boolean;
+export interface NavItem { label: string; to: string; show: (can: Can) => boolean }
+export interface NavGroup { label: string; items: NavItem[] }
+const has = (perm: string) => (can: Can) => can(perm);
+
+/** The menu (roadmap 0.2.8b), grouped as people work; each entry only for roles that may use its page. */
+export const NAV: NavGroup[] = [
+  { label: "Home", items: [{ label: "Home", to: "/", show: () => true }] },
+  { label: "Purchasing", items: [
+    { label: "Purchase orders", to: "/purchase", show: has("purchase.read") },
+    { label: "Receive goods", to: "/receive", show: has("purchase.receive") },
+    { label: "Bills to approve", to: "/bills/held", show: has("purchase.approve") },
+    { label: "Goods to bill", to: "/reports/grni", show: has("reports.read") },
+  ] },
+  { label: "Sales", items: [{ label: "Sales orders", to: "/sales", show: has("sales.read") }] },
+  { label: "Production", items: [{ label: "Production orders", to: "/production", show: has("production.read") }] },
+  { label: "Inventory", items: [
+    { label: "Items, vendors, warehouses", to: "/master", show: has("master.write") },
+    { label: "Stock", to: "/reports/stock", show: has("inventory.read") },
+  ] },
+  { label: "Finance", items: [{ label: "Reports", to: "/reports", show: has("reports.read") }] },
+  { label: "Admin", items: [
+    { label: "Users", to: "/users", show: has("users.write") },
+    { label: "Import from Excel", to: "/import", show: has("import.write") },
+  ] },
+];
+
+const split = (to: string) => { const [path, query = ""] = to.split("?"); return { path, query: new URLSearchParams(query) }; };
+const under = (path: string, base: string) => (base === "/" ? path === "/" : path === base || path.startsWith(`${base}/`));
+
+/** The menu entry a page belongs to: the longest entry path the page is at or under (an entry with a query, such as
+ *  ?kind=vendor, only when the page's query has it too). Null for pages outside the menu (Security). */
+export function placeOf(pathname: string, search = ""): { group: string; item: NavItem } | null {
+  const params = new URLSearchParams(search);
+  let best: { group: string; item: NavItem; score: number } | null = null;
+  for (const g of NAV) for (const item of g.items) {
+    const { path, query } = split(item.to);
+    if (!under(pathname, path) || [...query].some(([k, v]) => params.get(k) !== v)) continue;
+    const score = path.length * 2 + (query.size ? 1 : 0);
+    if (!best || score > best.score) best = { group: g.label, item, score };
+  }
+  return best && { group: best.group, item: best.item };
+}
+/** Whether the page is the entry's own page (a list), not one under it (a detail). */
+export const isEntryPage = (item: NavItem, pathname: string) => split(item.to).path === pathname;
+
+/** The sidebar (or, on a narrow screen, the panel under the header): the groups the role may use, the current
+ *  page's entry marked. */
+export function Menu({ open, onNavigate }: { open: boolean; onNavigate: () => void }) {
+  const { can } = useAuth();
+  const { pathname, search } = useLocation();
+  const here = placeOf(pathname, search)?.item;
+  return (
+    <nav id="main-nav" aria-label="Main" className={`sidebar${open ? " open" : ""}`}>
+      {NAV.map((g) => {
+        const items = g.items.filter((i) => i.show(can));
+        if (!items.length) return null;
+        const id = `nav-${g.label.toLowerCase()}`;
+        return (
+          <div key={g.label} className="nav-group" role="group" aria-labelledby={id}>
+            <span id={id} className={g.label === "Home" ? "visually-hidden" : "nav-heading"}>{g.label}</span>
+            <ul>{items.map((i) => (
+              <li key={i.to}><Link to={i.to} aria-current={i === here ? "page" : undefined} onClick={onNavigate}>{i.label}</Link></li>
+            ))}</ul>
+          </div>
+        );
+      })}
+    </nav>
+  );
+}
