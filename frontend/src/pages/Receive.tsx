@@ -2,6 +2,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { compare, isPositive, isZero, remaining } from "../decimal";
+import { qty as shown } from "../format";
 import { toId } from "../ids";
 import { Badge, ErrorBox, Page, useAction, useLoad } from "../ui";
 
@@ -75,7 +76,7 @@ export function ReceiveForm() {
         return (
           <div className="receive-line" key={l.id}>
             <b>{items.data?.find((x) => x.id === l.item_id)?.name ?? `Item #${l.item_id}`}</b>
-            <span className="muted">Ordered {l.qty} · Already received {l.received_qty} · Still due {rem}</span>
+            <span className="muted">Ordered {shown(l.qty)} · Already received {shown(l.received_qty)} · Still due {shown(rem)}</span>
             <label>Received now
               <input inputMode="decimal" value={value(l)} aria-invalid={invalid}
                      onChange={(e) => setQty({ ...qty, [l.id]: e.target.value })} />

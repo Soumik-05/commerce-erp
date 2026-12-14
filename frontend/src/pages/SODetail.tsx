@@ -4,6 +4,8 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 import { isPositive } from "../decimal";
 import { stockShortage } from "../errors";
+import { day } from "../dates";
+import { inr, qty } from "../format";
 import { toId } from "../ids";
 import { ErrorBox, Page, SOBadge, useAction, useLoad } from "../ui";
 
@@ -31,10 +33,10 @@ export default function SODetail() {
       <p><SOBadge status={s.status} /> {customers.data?.find((c) => c.id === s.customer_id)?.name}
         {warehouse && <span className="muted"> · ships from {warehouse.code}</span>}</p>
       <table>
-        <thead><tr><th>Item</th><th>Quantity</th><th>Price</th></tr></thead>
-        <tbody>{s.lines.map((l, i) => <tr key={i}><td>{itemName(l.item_id)}</td><td>{l.qty}</td><td>₹ {l.unit_price}</td></tr>)}</tbody>
+        <thead><tr><th>Item</th><th className="num">Quantity</th><th className="num">Price</th></tr></thead>
+        <tbody>{s.lines.map((l, i) => <tr key={i}><td>{itemName(l.item_id)}</td><td className="num">{qty(l.qty)}</td><td className="num">{inr(l.unit_price)}</td></tr>)}</tbody>
       </table>
-      <p className="total">Before GST ₹ {s.net_total} · GST ₹ {s.tax_total} · Total <b>₹ {s.total}</b> · Paid <b>₹ {s.paid}</b></p>
+      <p className="total">Before GST {inr(s.net_total)} · GST {inr(s.tax_total)} · Total <b>{inr(s.total)}</b> · Paid <b>{inr(s.paid)}</b></p>
       <ErrorBox error={act.error} />
 
       {s.status === "draft" && sells && <button className="primary" disabled={act.busy} onClick={() => step("confirm", api.confirmSO)}>Confirm order</button>}
@@ -49,14 +51,14 @@ export default function SODetail() {
         }}>
           <label>Payment received (₹)<input inputMode="decimal" value={amount ?? s.due} onChange={(e) => setAmount(e.target.value)} /></label>
           <button className="primary" disabled={act.busy || !isPositive(pay, 2)}>Record payment</button>
-          <p className="muted">₹ {s.due} is still to be paid.</p>
+          <p className="muted">{inr(s.due)} is still to be paid.</p>
         </form>
-      ) : <p className="muted">₹ {s.due} is still to be paid. Accounts records the customer's payment.</p>)}
+      ) : <p className="muted">{inr(s.due)} is still to be paid. Accounts records the customer's payment.</p>)}
 
       {!!payments.data?.length && (
         <table aria-label="Payments">
-          <thead><tr><th>Date</th><th>Amount</th><th></th></tr></thead>
-          <tbody>{payments.data.map((p) => <tr key={p.id}><td>{p.posting_date}</td><td>₹ {p.amount}</td><td>{p.reversed ? "Reversed" : ""}</td></tr>)}</tbody>
+          <thead><tr><th>Date</th><th className="num">Amount</th><th></th></tr></thead>
+          <tbody>{payments.data.map((p) => <tr key={p.id}><td>{day(p.posting_date)}</td><td className="num">{inr(p.amount)}</td><td>{p.reversed ? "Reversed" : ""}</td></tr>)}</tbody>
         </table>
       )}
     </Page>

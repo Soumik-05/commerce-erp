@@ -31,7 +31,7 @@ describe("import screen", () => {
     render(<MemoryRouter><Import /></MemoryRouter>);
     await pick(); await userEvent.click(screen.getByRole("button", { name: "Check the file" }));
     expect(await screen.findByText("The file looks good")).toBeInTheDocument();
-    expect(screen.getByText(/1200\.00/)).toBeInTheDocument();
+    expect(screen.getByText("₹ 1,200.00")).toBeInTheDocument();
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);                 // preview only so far
     await userEvent.click(screen.getByRole("button", { name: "Import now" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Import complete");

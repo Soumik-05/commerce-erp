@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { newIdempotencyKey } from "./api";
 import { ApiError } from "./errors";
+import { inr, isNegative } from "./format";
 import type { MOStatus, POStatus, SOStatus } from "./types";
 
 export const STATUS_LABEL: Record<POStatus, string> = {
@@ -34,6 +35,8 @@ export const Page = ({ title, back, children }: { title: string; back?: string; 
     {children}
   </section>
 );
+/** An amount in rupees (format.inr); below zero in red brackets. */
+export const Money = ({ value }: { value: string }) => <span className={isNegative(value) ? "neg" : undefined}>{inr(value)}</span>;
 export const ErrorBox = ({ error }: { error: string | null }) => error ? <div role="alert" className="error">{error}</div> : null;
 export const msg = (e: unknown) => e instanceof ApiError ? e.message : "Something went wrong. Please try again.";
 

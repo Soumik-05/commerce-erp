@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { api } from "../api";
+import { inr, qty } from "../format";
 import { ErrorBox, Page, msg } from "../ui";
 import type { ImportReport } from "../types";
 
@@ -47,7 +48,7 @@ export default function Import() {
           {report.ok && toCreate === 0 && <p className="muted">Everything in this file is already loaded. There is nothing new to import.</p>}
           {report.ok && toCreate > 0 && (
             <>
-              <p>Opening stock value to be loaded: <b>₹ {report.opening_stock_value}</b>. Compare it with your books before you continue.</p>
+              <p>Opening stock value to be loaded: <b>{inr(report.opening_stock_value)}</b>. Compare it with your books before you continue.</p>
               <button className="primary big" disabled={busy} onClick={() => run("commit")}>{busy ? "Importing…" : "Import now"}</button>
             </>
           )}
@@ -59,9 +60,10 @@ export default function Import() {
           <p className="success" role="status">Import complete. All {toCreate} new record(s) were saved together.</p>
           <SheetTable report={report} />
           <h2>Reconciliation</h2>
-          <p>Stock value <b>₹ {report.reconciliation.stock_value}</b> {report.reconciliation.matches ? "matches" : "DOES NOT match"} the inventory in the books <b>₹ {report.reconciliation.gl_inventory}</b>.</p>
-          <table><thead><tr><th>Warehouse</th><th>Items</th><th>Quantity</th><th>Value (₹)</th></tr></thead>
-            <tbody>{report.reconciliation.by_warehouse.map((w) => <tr key={w.warehouse}><td>{w.warehouse}</td><td>{w.items}</td><td>{w.qty}</td><td>{w.value}</td></tr>)}</tbody></table>
+          <p>Stock value <b>{inr(report.reconciliation.stock_value)}</b> {report.reconciliation.matches ? "matches" : "DOES NOT match"} the inventory in the books <b>{inr(report.reconciliation.gl_inventory)}</b>.</p>
+          <table><thead><tr><th>Warehouse</th><th className="num">Items</th><th className="num">Quantity</th><th className="num">Value</th></tr></thead>
+            <tbody>{report.reconciliation.by_warehouse.map((w) => <tr key={w.warehouse}><td>{w.warehouse}</td><td className="num">{w.items}</td>
+              <td className="num">{qty(w.qty)}</td><td className="num">{inr(w.value)}</td></tr>)}</tbody></table>
         </>
       )}
     </Page>

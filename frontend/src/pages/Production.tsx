@@ -2,7 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
-import { isPositive, isZero, plain } from "../decimal";
+import { isPositive, isZero } from "../decimal";
+import { inr, qty } from "../format";
 import { materialShortage } from "../errors";
 import { toId } from "../ids";
 import type { MOStatus } from "../types";
@@ -39,11 +40,11 @@ export function MOList() {
       {list.data?.length === 0 && <p className="muted">No production orders here.</p>}
       {!!list.data?.length && (
         <table aria-label="Production orders">
-          <thead><tr><th>Order</th><th>Makes</th><th>Quantity</th><th>Warehouse</th><th>Status</th><th>Cost</th></tr></thead>
+          <thead><tr><th>Order</th><th>Makes</th><th className="num">Quantity</th><th>Warehouse</th><th>Status</th><th className="num">Cost</th></tr></thead>
           <tbody>{list.data.map((o) => (
             <tr key={o.id}><td><Link to={`/production/${o.id}`}>{o.number}</Link></td><td>{itemName(o.item_id)}</td>
-              <td>{plain(o.qty)}</td><td>{whName(o.warehouse_id)}</td><td><MOBadge status={o.status} /></td>
-              <td>{o.status === "completed" ? `₹ ${o.cost}` : ""}</td></tr>
+              <td className="num">{qty(o.qty)}</td><td>{whName(o.warehouse_id)}</td><td><MOBadge status={o.status} /></td>
+              <td className="num">{o.status === "completed" ? inr(o.cost) : ""}</td></tr>
           ))}</tbody>
         </table>
       )}
@@ -114,17 +115,17 @@ export function MODetail() {
       <p><MOBadge status={o.status} /></p>
       <dl className="figures">
         <dt>Makes</dt><dd>{itemName(o.item_id)}</dd>
-        <dt>Quantity</dt><dd>{plain(o.qty)}</dd>
+        <dt>Quantity</dt><dd>{qty(o.qty)}</dd>
         <dt>Warehouse</dt><dd>{whName(o.warehouse_id)}</dd>
-        {o.status === "completed" && <><dt>Cost</dt><dd>₹ {o.cost}</dd></>}
+        {o.status === "completed" && <><dt>Cost</dt><dd>{inr(o.cost)}</dd></>}
       </dl>
       <ErrorBox error={act.error ?? needs.error} />
       {needs.data && (
         <table aria-label="Materials">
-          <thead><tr><th>Material</th><th>Needed</th><th>On hand</th><th /></tr></thead>
+          <thead><tr><th>Material</th><th className="num">Needed</th><th className="num">On hand</th><th /></tr></thead>
           <tbody>{needs.data.map((r) => (
-            <tr key={r.item_id}><td>{itemName(r.item_id)}</td><td>{plain(r.required)}</td><td>{plain(r.on_hand)}</td>
-              <td>{isZero(r.shortage) ? <span className="muted">Enough</span> : <span className="overdue">{plain(r.shortage)} short</span>}</td></tr>
+            <tr key={r.item_id}><td>{itemName(r.item_id)}</td><td className="num">{qty(r.required)}</td><td className="num">{qty(r.on_hand)}</td>
+              <td>{isZero(r.shortage) ? <span className="muted">Enough</span> : <span className="overdue">{qty(r.shortage)} short</span>}</td></tr>
           ))}</tbody>
         </table>
       )}

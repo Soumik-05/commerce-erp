@@ -44,9 +44,11 @@ describe("finance reports", () => {
     at("/reports/trial-balance", <TrialBalance />);
     const table = await screen.findByRole("table", { name: "Trial balance" });
     expect(within(table).getByText("Accounts Payable")).toBeInTheDocument();
-    expect(within(table).getAllByText("100.30")).toHaveLength(2);
+    expect(within(table).getAllByText("₹ 100.30")).toHaveLength(2);
+    expect(within(table).getByRole("row", { name: /Cash/ })).toHaveTextContent("₹ 100.00 Cr");     // a credit balance
+    expect(within(table).getByRole("row", { name: /Inventory/ })).toHaveTextContent("₹ 0.30 Dr");
     expect(screen.getByText("Debits equal credits.")).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText("As of (leave empty for all)"), "2026-11-30");
+    await userEvent.type(screen.getByLabelText("As of (leave empty for all)"), "30-11-2026");     // typed dd-mm-yyyy, sent ISO
     expect(calls.some((c) => c.url === "/reports/trial-balance?as_of=2026-11-30")).toBe(true);
   });
 
@@ -55,7 +57,7 @@ describe("finance reports", () => {
     at("/reports/profit-and-loss", <ProfitAndLoss />);
     expect(await screen.findByText("₹ 380.00")).toBeInTheDocument();
     expect(screen.getByText("₹ 620.00")).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText("As of (leave empty for all)"), "2026-11-30");
+    await userEvent.type(screen.getByLabelText("As of (leave empty for all)"), "30-11-2026");
     expect(calls.some((c) => c.url === "/reports/profit-and-loss?as_of=2026-11-30")).toBe(true);
   });
 
@@ -65,7 +67,7 @@ describe("finance reports", () => {
       { item_id: 6, sku: "BOLT", name: "Bolt", reorder_level: "0.0000", qty: "2.0000", value: "0.20", below_reorder: false }] });
     at("/reports/stock", <StockValuation />);
     expect(await screen.findByText("₹ 0.30")).toBeInTheDocument();          // 0.1 + 0.2 is 0.30000000000000004 in floats
-    expect(await screen.findByText("Equals the inventory account (1200): ₹ 0.30.")).toBeInTheDocument();
+    expect(await screen.findByText("Equals the inventory account (1200): ₹ 0.30 Dr.")).toBeInTheDocument();
     expect(screen.getByText("Below reorder level")).toBeInTheDocument();
   });
 
@@ -80,10 +82,13 @@ describe("finance reports", () => {
     expect((await screen.findAllByText("Supplier payment PO-00007")).length).toBe(50);
     expect(screen.getByText("Reversed by entry 101")).toBeInTheDocument();
     expect(screen.getAllByText(/by acct@x.com/).length).toBe(50);
+    expect(screen.getAllByText("12-12-2026").length).toBe(50);                                  // dd-mm-yyyy
+    const lines = screen.getByRole("table", { name: "Entry 100" });
+    expect(within(lines).getByRole("row", { name: /Accounts Payable/ })).toHaveTextContent(/^2000 Accounts Payable₹ 40.00$/);  // no 0.00 beside it
     await userEvent.click(screen.getByRole("button", { name: "Older entries" }));
     expect(calls.some((c) => c.url === "/reports/journals?limit=50&offset=50")).toBe(true);
-    await userEvent.type(screen.getByLabelText("From"), "2026-12-01");
-    await userEvent.type(screen.getByLabelText("To"), "2026-12-12");
+    await userEvent.type(screen.getByLabelText("From"), "01-12-2026");
+    await userEvent.type(screen.getByLabelText("To"), "12-12-2026");
     await userEvent.selectOptions(screen.getByLabelText("Kind"), "SUPPLIER_BILL");
     expect(calls.some((c) => c.url === "/reports/journals?from=2026-12-01&to=2026-12-12&ref_type=SUPPLIER_BILL&limit=50&offset=0")).toBe(true);
   });

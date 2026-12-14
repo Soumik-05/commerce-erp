@@ -20,7 +20,7 @@ describe("sales orders", () => {
     await userEvent.selectOptions(screen.getByLabelText("Item"), "8");
     expect(screen.getByLabelText("Price per unit (₹)")).toHaveValue("500.00");
     await userEvent.type(screen.getByLabelText("Quantity"), "2");
-    expect(screen.getByText("₹ 1000.00")).toBeInTheDocument();
+    expect(screen.getByText("₹ 1,000.00")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Create sales order" }));
     expect(await screen.findByRole("heading", { name: "SO-00009" })).toBeInTheDocument();
     const post = calls.find((c) => c.method === "POST" && c.url === "/sales-orders")!;
@@ -42,7 +42,7 @@ describe("sales orders", () => {
     expect(await screen.findByLabelText("Payment received (₹)")).toHaveValue("1180.00");   // what is due
     await userEvent.click(screen.getByRole("button", { name: "Record payment" }));
     expect(await screen.findByText("Paid")).toBeInTheDocument();
-    expect(within(await screen.findByRole("table", { name: "Payments" })).getByText("₹ 1180.00")).toBeInTheDocument();
+    expect(within(await screen.findByRole("table", { name: "Payments" })).getByText("₹ 1,180.00")).toBeInTheDocument();
     const posts = calls.filter((c) => c.method === "POST" && c.url.startsWith("/sales-orders/9"));
     expect(posts.map((c) => c.url)).toEqual(["/sales-orders/9/confirm", "/sales-orders/9/ship", "/sales-orders/9/invoice", "/sales-orders/9/payments"]);
     expect(posts[3].body).toEqual({ amount: "1180.00" });

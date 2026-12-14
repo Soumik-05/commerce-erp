@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { api, newIdempotencyKey } from "../api";
 import { toId } from "../ids";
 import { isPositive, isMoney, orderTotal } from "../decimal";
+import { inr } from "../format";
 import { ErrorBox, Page, msg, useLoad } from "../ui";
 
 interface Row { item_id: string; qty: string; price: string }
@@ -49,7 +50,7 @@ export default function NewPO() {
           </fieldset>
         ))}
         <button type="button" onClick={() => setRows([...rows, blank()])}>+ Add another item</button>
-        <p className="total">Total: <b>₹ {total ?? "—"}</b></p>
+        <p className="total">Total: <b>{total ? inr(total) : "—"}</b></p>
         <ErrorBox error={error} />
         <button className="primary" disabled={!valid || busy}>{busy ? "Saving…" : "Create purchase order"}</button>
         <p className="muted">The order is sent for approval after you create it.</p>

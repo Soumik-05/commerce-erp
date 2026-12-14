@@ -2,7 +2,10 @@ import { type ChangeEvent, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
-import { compare, isMoney, isPositive, isQty, isZero, orderTotal, plain, remaining } from "../decimal";
+import { DateInput } from "../DateInput";
+import { day } from "../dates";
+import { compare, isMoney, isPositive, isQty, isZero, orderTotal, remaining } from "../decimal";
+import { inr, qty } from "../format";
 import { toId } from "../ids";
 import type { Bill, BillStatus, PO } from "../types";
 import { ErrorBox, Page, useAction, useLoad } from "../ui";
@@ -22,7 +25,7 @@ export function HeldReasons({ bill, po, itemName }: { bill: Bill; po?: PO | null
     <ul className="reasons">
       {bill.lines.filter((l) => l.held_for.length).map((l) => {
         const ordered = po?.lines.find((x) => x.id === l.po_line_id)?.unit_price;
-        return <li key={l.po_line_id}>{itemName(l.item_id)}: {plain(l.qty)} at ₹ {l.unit_price}{ordered ? `, ordered at ₹ ${ordered}` : ""}: {l.held_for.map((r) => HELD_REASON[r] ?? r).join("; ")}</li>;
+        return <li key={l.po_line_id}>{itemName(l.item_id)}: {qty(l.qty)} at {inr(l.unit_price)}{ordered ? `, ordered at ${inr(ordered)}` : ""}: {l.held_for.map((r) => HELD_REASON[r] ?? r).join("; ")}</li>;
       })}
     </ul>
   );
@@ -67,7 +70,7 @@ export function NewBill() {
   const po = useLoad(() => api.getPO(id), [id]);
   const items = useLoad(api.items, []), vendors = useLoad(api.vendors, []), periods = useLoad(api.periods, []);
   const act = useAction();
-  const [ref, setRef] = useState(""), [billDate, setBillDate] = useState(""), [dueDate, setDueDate] = useState("");
+  const [ref, setRef] = useState(""), [billDate, setBillDate] = useState<string | null>(""), [dueDate, setDueDate] = useState<string | null>("");
   const [lines, setLines] = useState<Record<number, { qty: string; price: string }>>({});
   const [done, setDone] = useState<Bill | null>(null);
   const p = po.data, today = periods.data?.today;
@@ -80,17 +83,17 @@ export function NewBill() {
   if (!p) return <Page title="Supplier bill" back="/purchase"><ErrorBox error={po.error} />{po.loading && <p>Loading…</p>}</Page>;
   const open = p.lines.filter((l) => !isZero(remaining(l.received_qty, l.billed_qty)) && lines[l.id]);
   const problem = (l: (typeof open)[number]) => {
-    const { qty, price } = lines[l.id], unbilled = remaining(l.received_qty, l.billed_qty);
-    if (qty.trim() !== "" && !isQty(qty)) return "Enter a quantity, like 2 or 2.5.";
-    if (isQty(qty) && compare(qty, unbilled) === 1) return `Only ${unbilled} received and not billed.`;
+    const { qty: n, price } = lines[l.id], unbilled = remaining(l.received_qty, l.billed_qty);
+    if (n.trim() !== "" && !isQty(n)) return "Enter a quantity, like 2 or 2.5.";
+    if (isQty(n) && compare(n, unbilled) === 1) return `Only ${qty(unbilled)} received and not billed.`;
     if (!isMoney(price)) return "Enter a price in rupees, like 10 or 10.50.";
     return null;
   };
   const billed = open.filter((l) => isPositive(lines[l.id].qty, 4));
   const terms = vendors.data?.find((v) => v.id === p.vendor_id)?.payment_terms_days ?? 30;
-  const dateProblem = today && billDate > today ? `The bill date can't be after today (${today}).`
+  const dateProblem = today && billDate && billDate > today ? `The bill date can't be after today (${day(today)}).`
     : dueDate && billDate && dueDate < billDate ? "The due date can't be before the bill date." : null;
-  const ready = ref.trim() !== "" && billDate !== "" && !dateProblem && billed.length > 0 && open.every((l) => !problem(l));
+  const ready = ref.trim() !== "" && !!billDate && dueDate !== null && !dateProblem && billed.length > 0 && open.every((l) => !problem(l));
   const total = orderTotal(billed.map((l) => ({ qty: lines[l.id].qty, price: lines[l.id].price })));
   const back = <Link to={`/purchase/${p.id}`}>Back to {p.number}</Link>;
 
@@ -110,14 +113,14 @@ export function NewBill() {
       {open.length === 0 ? <p className="muted">Nothing received is waiting for its bill.</p> : (
         <form onSubmit={async (e) => {
           e.preventDefault();
-          const body = { vendor_ref: ref.trim(), bill_date: billDate, ...(dueDate ? { due_date: dueDate } : {}),
+          const body = { vendor_ref: ref.trim(), bill_date: billDate ?? "", ...(dueDate ? { due_date: dueDate } : {}),
                          lines: billed.map((l) => ({ line_id: l.id, qty: lines[l.id].qty.trim(), unit_price: lines[l.id].price.trim() })) };
           const b = await act.run((k) => api.createBill(p.id, body, k), `bill-${p.id}-${JSON.stringify(body)}`);
           if (b) setDone(b);
         }}>
           <label>Supplier's invoice number<input value={ref} onChange={(e) => setRef(e.target.value)} maxLength={50} required /></label>
-          <label>Bill date<input type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} required /></label>
-          <label>Due date (optional)<input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></label>
+          <DateInput label="Bill date" value={billDate} onChange={setBillDate} required max={today} today={today} />
+          <DateInput label="Due date (optional)" value={dueDate} onChange={setDueDate} min={billDate || undefined} today={billDate || today} />
           <p className="muted">Leave the due date empty: {terms} days after the bill date (the supplier's payment terms).</p>
           {dateProblem && <p className="field-error">{dateProblem}</p>}
           {open.map((l) => {
@@ -125,14 +128,14 @@ export function NewBill() {
             const set = (k: "qty" | "price") => (e: ChangeEvent<HTMLInputElement>) => setLines({ ...lines, [l.id]: { ...lines[l.id], [k]: e.target.value } });
             return (
               <div className="row" key={l.id}>
-                <b>{name}</b> <span className="muted">received {plain(l.received_qty)}, billed {plain(l.billed_qty)}, ordered at ₹ {l.unit_price}</span>
+                <b>{name}</b> <span className="muted">received {qty(l.received_qty)}, billed {qty(l.billed_qty)}, ordered at {inr(l.unit_price)}</span>
                 <label>Quantity of {name}<input inputMode="decimal" value={lines[l.id].qty} onChange={set("qty")} aria-invalid={!!err} /></label>
                 <label>Price per unit of {name} (₹)<input inputMode="decimal" value={lines[l.id].price} onChange={set("price")} aria-invalid={!!err} /></label>
                 {err && <p className="field-error">{err}</p>}
               </div>
             );
           })}
-          <p className="total">Bill total <b>₹ {total ?? "—"}</b></p>
+          <p className="total">Bill total <b>{total ? inr(total) : "—"}</b></p>
           <ErrorBox error={act.error} />
           <button className="primary" disabled={act.busy || !ready}>Record bill</button>
         </form>
@@ -153,7 +156,7 @@ export function HeldBills() {
       {list.data?.map((b) => (
         <article className="entry" key={b.id}>
           <p><b>{b.number}</b> on <Link to={`/purchase/${b.po_id}`}>{b.po_number}</Link></p>
-          <p>{b.vendor} · invoice {b.vendor_ref} of {b.bill_date} · ₹ {b.value}</p>
+          <p>{b.vendor} · invoice {b.vendor_ref} of {day(b.bill_date)} · {inr(b.value)}</p>
           <HeldReasons bill={b} itemName={itemName} />
           <BillDecision bill={b} onDone={list.reload} />
         </article>

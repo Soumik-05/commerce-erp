@@ -3,6 +3,8 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { compare, isPositive, isZero } from "../decimal";
+import { day } from "../dates";
+import { inr, qty } from "../format";
 import { toId } from "../ids";
 import { Badge, ErrorBox, Page, useAction, useLoad } from "../ui";
 import { BillBadge, BillDecision, HeldReasons } from "./Bills";
@@ -26,10 +28,11 @@ export default function PODetail() {
     <Page title={p.number} back="/purchase">
       <p><Badge status={p.status} /> {vendors.data?.find((v) => v.id === p.vendor_id)?.name}</p>
       <table>
-        <thead><tr><th>Item</th><th>Ordered</th><th>Received</th><th>Billed</th><th>Price</th></tr></thead>
-        <tbody>{p.lines.map((l) => <tr key={l.id}><td>{itemName(l.item_id)}</td><td>{l.qty}</td><td>{l.received_qty}</td><td>{l.billed_qty}</td><td>₹ {l.unit_price}</td></tr>)}</tbody>
+        <thead><tr><th>Item</th><th className="num">Ordered</th><th className="num">Received</th><th className="num">Billed</th><th className="num">Price</th></tr></thead>
+        <tbody>{p.lines.map((l) => <tr key={l.id}><td>{itemName(l.item_id)}</td><td className="num">{qty(l.qty)}</td><td className="num">{qty(l.received_qty)}</td>
+          <td className="num">{qty(l.billed_qty)}</td><td className="num">{inr(l.unit_price)}</td></tr>)}</tbody>
       </table>
-      <p className="total">Total <b>₹ {p.total}</b> · Billed <b>₹ {p.billed}</b> · Paid <b>₹ {p.paid}</b></p>
+      <p className="total">Total <b>{inr(p.total)}</b> · Billed <b>{inr(p.billed)}</b> · Paid <b>{inr(p.paid)}</b></p>
       <ErrorBox error={act.error} />
 
       {p.status === "draft" && can("purchase.approve") && (
@@ -77,9 +80,9 @@ export default function PODetail() {
       {bills.data && bills.data.length > 0 && <>
         <h2>Supplier bills</h2>
         <table aria-label="Supplier bills">
-          <thead><tr><th>Bill</th><th>Supplier's invoice</th><th>Dated</th><th>Due</th><th>Amount</th><th>Status</th></tr></thead>
+          <thead><tr><th>Bill</th><th>Supplier's invoice</th><th>Dated</th><th>Due</th><th className="num">Amount</th><th>Status</th></tr></thead>
           <tbody>{bills.data.map((b) => (
-            <tr key={b.id}><td>{b.number}</td><td>{b.vendor_ref}</td><td>{b.bill_date}</td><td>{b.due_date}</td><td>₹ {b.value}</td>
+            <tr key={b.id}><td>{b.number}</td><td>{b.vendor_ref}</td><td>{day(b.bill_date)}</td><td>{day(b.due_date)}</td><td className="num">{inr(b.value)}</td>
               <td><BillBadge status={b.status} /></td></tr>
           ))}</tbody>
         </table>

@@ -1,4 +1,4 @@
-import { plain } from "./decimal";
+import { qty as shownQty } from "./format";
 import { toId } from "./ids";
 
 /** Turns backend errors into sentences a storekeeper can act on. Never shows raw codes or stack traces. */
@@ -79,14 +79,14 @@ export function stockShortage(e: unknown, itemName: (id: number) => string): str
   const raw = e instanceof ApiError ? (e.raw as { error?: string; detail?: { item_id?: number; required?: string; available?: string } } | null) : null;
   const d = raw?.error === "Insufficient stock" ? raw.detail : undefined;
   if (!d?.item_id || d.required === undefined || d.available === undefined) return null;
-  return `Not enough ${itemName(d.item_id)} in stock: ${plain(d.required)} needed, ${plain(d.available)} available.`;
+  return `Not enough ${itemName(d.item_id)} in stock: ${shownQty(d.required)} needed, ${shownQty(d.available)} available.`;
 }
 
 /** A 409 "Material shortage" as a sentence naming each material that is short; null for any other error. */
 export function materialShortage(e: unknown, itemName: (id: number) => string): string | null {
   const raw = e instanceof ApiError ? (e.raw as { error?: string; detail?: { item_id?: string; required?: string; on_hand?: string; shortage?: string }[] } | null) : null;
   if (raw?.error !== "Material shortage" || !Array.isArray(raw.detail) || raw.detail.length === 0) return null;
-  const parts = raw.detail.map((d) => `${itemName(toId(d.item_id))}: ${plain(d.required ?? "")} needed, ${plain(d.on_hand ?? "")} on hand (${plain(d.shortage ?? "")} short)`);
+  const parts = raw.detail.map((d) => `${itemName(toId(d.item_id))}: ${shownQty(d.required ?? "")} needed, ${shownQty(d.on_hand ?? "")} on hand (${shownQty(d.shortage ?? "")} short)`);
   return `Not enough materials to make this: ${parts.join("; ")}.`;
 }
 

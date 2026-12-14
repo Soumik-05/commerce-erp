@@ -67,3 +67,6 @@ h2 { font-size: 1.2rem; margin-top: 1.5rem; } [role="tab"][aria-selected="true"]
 .calendar td button[aria-current="date"] { border-color: var(--brand); }
 .calendar td button[aria-disabled="true"] { opacity: .35; cursor: not-allowed; }
 .calendar button:focus-visible { outline: 3px solid #f0a500; outline-offset: 1px; }
+/* formats (0.2.8b): numbers right-aligned with their digits lined up; negatives in red */
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.neg { color: var(--bad); }

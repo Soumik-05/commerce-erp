@@ -2,8 +2,10 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
+import { DateInput } from "../DateInput";
 import { sameMoney, sumMoney } from "../decimal";
-import { ErrorBox, Page, useLoad } from "../ui";
+import { drcr, inr, qty } from "../format";
+import { ErrorBox, Money, Page, useLoad } from "../ui";
 
 const REPORTS = [
   { to: "/reports/trial-balance", name: "Trial balance", note: "Every account's debits, credits and balance", perm: "reports.read" },
@@ -27,9 +29,12 @@ export default function Reports() {
   );
 }
 
-export const AsOf = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
-  <label>As of (leave empty for all)<input type="date" value={value} onChange={(e) => onChange(e.target.value)} /></label>
-);
+/** The day a report is as of; empty for every entry. The calendar opens at the company's today. */
+export function AsOf({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const periods = useLoad(api.periods, []);
+  return <DateInput label="As of (leave empty for all)" value={value} today={periods.data?.today}
+                    onChange={(v) => { if (v !== null) onChange(v); }} />;
+}
 
 export function TrialBalance() {
   const [day, setDay] = useState("");
@@ -42,9 +47,10 @@ export function TrialBalance() {
       {tb.loading && <p>Loading…</p>}
       {t && <>
         <table aria-label="Trial balance">
-          <thead><tr><th>Account</th><th>Name</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
-          <tbody>{t.accounts.map((a) => <tr key={a.code}><td>{a.code}</td><td>{a.name}</td><td>{a.debit}</td><td>{a.credit}</td><td>{a.balance}</td></tr>)}</tbody>
-          <tfoot><tr><th colSpan={2}>Total</th><th>{t.total_debit}</th><th>{t.total_credit}</th><th /></tr></tfoot>
+          <thead><tr><th>Account</th><th>Name</th><th className="num">Debit</th><th className="num">Credit</th><th className="num">Balance</th></tr></thead>
+          <tbody>{t.accounts.map((a) => <tr key={a.code}><td>{a.code}</td><td>{a.name}</td><td className="num">{inr(a.debit)}</td>
+            <td className="num">{inr(a.credit)}</td><td className="num">{drcr(a.balance)}</td></tr>)}</tbody>
+          <tfoot><tr><th colSpan={2}>Total</th><th className="num">{inr(t.total_debit)}</th><th className="num">{inr(t.total_credit)}</th><th /></tr></tfoot>
         </table>
         {sameMoney(t.total_debit, t.total_credit)
           ? <p className="success" role="status">Debits equal credits.</p>
@@ -63,9 +69,9 @@ export function ProfitAndLoss() {
       <ErrorBox error={pl.error} />
       {pl.data && (
         <dl className="figures">
-          <dt>Income</dt><dd>₹ {pl.data.income}</dd>
-          <dt>Expenses</dt><dd>₹ {pl.data.expense}</dd>
-          <dt>Net profit</dt><dd><b>₹ {pl.data.net_profit}</b></dd>
+          <dt>Income</dt><dd className="num"><Money value={pl.data.income} /></dd>
+          <dt>Expenses</dt><dd className="num"><Money value={pl.data.expense} /></dd>
+          <dt>Net profit</dt><dd className="num"><b><Money value={pl.data.net_profit} /></b></dd>
         </dl>
       )}
     </Page>
@@ -86,16 +92,16 @@ export function StockValuation() {
       {stock.loading && <p>Loading…</p>}
       {stock.data && <>
         <table aria-label="Stock">
-          <thead><tr><th>SKU</th><th>Item</th><th>Quantity</th><th>Value</th><th /></tr></thead>
+          <thead><tr><th>SKU</th><th>Item</th><th className="num">Quantity</th><th className="num">Value</th><th /></tr></thead>
           <tbody>{stock.data.map((r) => (
-            <tr key={r.item_id}><td>{r.sku}</td><td>{r.name}</td><td>{r.qty}</td><td>{r.value}</td>
+            <tr key={r.item_id}><td>{r.sku}</td><td>{r.name}</td><td className="num">{qty(r.qty)}</td><td className="num">{inr(r.value)}</td>
               <td>{r.below_reorder && <span className="overdue">Below reorder level</span>}</td></tr>
           ))}</tbody>
         </table>
-        <p className="total">Total stock value <b>₹ {total ?? "—"}</b></p>
+        <p className="total">Total stock value <b>{total ? inr(total) : "—"}</b></p>
         {total && gl !== undefined && (sameMoney(total, gl)
-          ? <p className="success" role="status">Equals the inventory account (1200): ₹ {gl}.</p>
-          : <p className="error" role="alert">Does not equal the inventory account (1200): ₹ {gl}. Tell your administrator.</p>)}
+          ? <p className="success" role="status">Equals the inventory account (1200): {drcr(gl)}.</p>
+          : <p className="error" role="alert">Does not equal the inventory account (1200): {drcr(gl)}. Tell your administrator.</p>)}
       </>}
     </Page>
   );

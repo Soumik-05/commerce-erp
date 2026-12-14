@@ -1,6 +1,7 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
+import { inr } from "../format";
 import type { SOStatus } from "../types";
 import { ErrorBox, Page, SO_STATUS_LABEL, SOBadge, useLoad } from "../ui";
 
@@ -28,8 +29,8 @@ export default function SOList() {
         {list.data?.map((o) => (
           <li key={o.id}><Link to={`/sales/${o.id}`} className="card">
             <b>{o.number}</b> <SOBadge status={o.status} />
-            <span>{customerName(o.customer_id)}</span><span className="amount">₹ {o.total}</span>
-            {o.status === "invoiced" && <span className="muted">₹ {o.due} still to be paid</span>}
+            <span>{customerName(o.customer_id)}</span><span className="amount">{inr(o.total)}</span>
+            {o.status === "invoiced" && <span className="muted">{inr(o.due)} still to be paid</span>}
           </Link></li>
         ))}
       </ul>

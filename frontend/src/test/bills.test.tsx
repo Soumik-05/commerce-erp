@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Home from "../pages/Home";
 import { HeldBills, NewBill } from "../pages/Bills";
@@ -28,7 +28,7 @@ describe("entering a supplier bill", () => {
     expect(await screen.findByLabelText("Quantity of Steel rod")).toHaveValue("3");
     expect(screen.getByLabelText("Price per unit of Steel rod (₹)")).toHaveValue("10.00");
     expect(screen.queryByLabelText("Quantity of Bolt")).toBeNull();
-    expect(await screen.findByLabelText("Bill date")).toHaveValue("2026-12-13");
+    expect(await screen.findByLabelText("Bill date")).toHaveValue("13-12-2026");
     expect(await screen.findByText(/30 days after the bill date/)).toBeInTheDocument();
     expect(screen.getByText("₹ 30.00")).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("Supplier's invoice number"), "INV-77");
@@ -58,7 +58,7 @@ describe("entering a supplier bill", () => {
       : { status: 409, body: { error: "This supplier bill is already recorded", detail: { bill_id: 2, number: "BILL-00002" } } }));
     enterBill();
     await userEvent.type(await screen.findByLabelText("Supplier's invoice number"), "INV-77");
-    fireEvent.change(screen.getByLabelText("Due date (optional)"), { target: { value: "2027-01-31" } });
+    await userEvent.type(screen.getByLabelText("Due date (optional)"), "31-01-2027");
     await userEvent.click(screen.getByRole("button", { name: "Record bill" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("This can't be done right now. Please try again in a few minutes.");
     await userEvent.click(screen.getByRole("button", { name: "Record bill" }));
@@ -79,11 +79,12 @@ describe("entering a supplier bill", () => {
     expect(screen.getByRole("button", { name: "Record bill" })).toBeDisabled();
     await userEvent.clear(qty); await userEvent.type(qty, "3");
     expect(screen.getByRole("button", { name: "Record bill" })).toBeEnabled();
-    fireEvent.change(await screen.findByLabelText("Bill date"), { target: { value: "2026-12-14" } });
-    expect(screen.getByText("The bill date can't be after today (2026-12-13).")).toBeInTheDocument();
+    const billDate = await screen.findByLabelText("Bill date");
+    await userEvent.clear(billDate); await userEvent.type(billDate, "14-12-2026");
+    expect(screen.getByText("The bill date can't be after today (13-12-2026).")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Record bill" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Bill date"), { target: { value: "2026-12-10" } });
-    fireEvent.change(screen.getByLabelText("Due date (optional)"), { target: { value: "2026-12-09" } });
+    await userEvent.clear(billDate); await userEvent.type(billDate, "10-12-2026");
+    await userEvent.type(screen.getByLabelText("Due date (optional)"), "09-12-2026");
     expect(screen.getByText("The due date can't be before the bill date.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Record bill" })).toBeDisabled();
   });
@@ -155,7 +156,7 @@ describe("the approvers' queue", () => {
     unmount();
     renderAt("/bills/held", { "/bills/held": <HeldBills /> });
     expect(await screen.findByRole("link", { name: "PO-00007" })).toHaveAttribute("href", "/purchase/7");
-    expect(screen.getByText(/SteelCo · invoice INV-77 of 2026-12-13 · ₹ 31.50/)).toBeInTheDocument();
+    expect(screen.getByText(/SteelCo · invoice INV-77 of 13-12-2026 · ₹ 31.50/)).toBeInTheDocument();
     expect(screen.getByText(/Steel rod: 3 at ₹ 10.50: the price is further/)).toBeInTheDocument();
     expect(calls.some((c) => c.url === "/supplier-bills?status=held&limit=200")).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "Approve bill" }));

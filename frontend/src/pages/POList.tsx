@@ -1,6 +1,7 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
+import { inr } from "../format";
 import { Badge, ErrorBox, Page, STATUS_LABEL, useLoad } from "../ui";
 import type { POStatus } from "../types";
 
@@ -28,7 +29,7 @@ export default function POList() {
         {list.data?.map((p) => (
           <li key={p.id}><Link to={`/purchase/${p.id}`} className="card">
             <b>{p.number}</b> <Badge status={p.status} />
-            <span>{vendorName(p.vendor_id)}</span><span className="amount">₹ {p.total}</span>
+            <span>{vendorName(p.vendor_id)}</span><span className="amount">{inr(p.total)}</span>
           </Link></li>
         ))}
       </ul>

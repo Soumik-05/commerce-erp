@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { isMoney, isPositive, orderTotal } from "../decimal";
+import { inr } from "../format";
 import { toId } from "../ids";
 import { ErrorBox, Page, useAction, useLoad } from "../ui";
 
@@ -58,7 +59,7 @@ export default function NewSO() {
           </fieldset>
         ))}
         <button type="button" onClick={() => setRows([...rows, blank()])}>+ Add another item</button>
-        <p className="total">Before GST: <b>{net ? `₹ ${net}` : "—"}</b></p>
+        <p className="total">Before GST: <b>{net ? inr(net) : "—"}</b></p>
         <ErrorBox error={act.error} />
         <button className="primary" disabled={!valid || act.busy}>{act.busy ? "Saving…" : "Create sales order"}</button>
         <p className="muted">GST is added when the order is saved. Confirm it next, then ship it.</p>
