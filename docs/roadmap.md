@@ -338,8 +338,11 @@ payable moves from the receipt to the bill:
   - No reversal buttons in these screens (1.11); reversals stay in the API.
   - Money and quantities stay strings in the UI: exact helpers in `decimal.ts`, ids through `toId`, and a test that
     fails on `Number()`, `parseFloat`, `parseInt`, `toFixed` or rounding in `src/`.
-- Status: in progress. Done: exact decimal comparisons and the dev-server proxy (commit "UI: exact decimal comparisons;
-  guards for float maths and the dev proxy"); sales order screens (commit "Sales order screens"); journals, receivables,
+- Status: done (2026-12-14), apart from a person checking the screens in a real browser and on a tablet (README: "Try
+  it locally on Windows"). The live contract test covers buy, bill, make, sell and get paid with the reports
+  reconciling, and user admin. Creating and releasing a production order now take an idempotency key. Commits: exact
+  decimal comparisons and the dev-server proxy (commit "UI: exact decimal comparisons; guards for float maths and the
+  dev proxy"); sales order screens (commit "Sales order screens"); journals, receivables,
   payables and the held-bills queue (commit "Read endpoints for journals, receivables, payables and held bills"); report
   screens (commit "Report screens"); supplier bill screens (commit "Supplier bill screens");
   user admin (commit "User admin: list, invite by email, change role; a company keeps an active admin"); user admin

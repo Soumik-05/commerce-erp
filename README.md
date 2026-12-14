@@ -234,6 +234,43 @@ Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and
     API_URL=https://... SMOKE_EMAIL=... SMOKE_PASSWORD=... SMOKE_TOTP_SECRET=... python scripts/smoke_e2e.py
     PG_URL=... ./scripts/backup.sh && PG_ADMIN_URL=... ./scripts/restore_test.sh <dump>   # nightly + verify
 
+### Try it locally on Windows (PowerShell)
+A demo company on your own PostgreSQL, with the API serving the built UI (port 8001 here, as 8000 is often taken; the
+invitation links use `PUBLIC_URL`). Once, in the repository folder:
+
+    pip install -r requirements-dev.txt
+    cd frontend; npm ci; npm run build; cd ..
+    psql -c "CREATE DATABASE erp_demo" -d "postgresql://postgres:YOUR_PG_PASSWORD@localhost:5432/postgres"
+
+Then, in one PowerShell window (the settings last as long as the window):
+
+    $env:ENV = "dev"
+    $env:DATABASE_URL = "postgresql+psycopg2://postgres:YOUR_PG_PASSWORD@localhost:5432/erp_demo"
+    $env:SECRET_KEY = python -c "import secrets; print(secrets.token_hex(32))"
+    $env:MFA_ENCRYPTION_KEY = python -c "import secrets; print(secrets.token_hex(32))"
+    $env:EMAIL_BACKEND = "outbox"; $env:RATE_LIMIT_BACKEND = "memory"; $env:PUBLIC_URL = "http://localhost:8001"
+    python -m alembic upgrade head
+    python -m app.bootstrap "Demo Foods" admin@example.com "demo-password-1"
+    python scripts/make_sample_import.py "$env:TEMP\sample_import.xlsx"
+    python -m uvicorn app.main:app --port 8001
+
+Open http://localhost:8001/app/ and sign in as `admin@example.com` / `demo-password-1`: an admin sets up two-factor
+first (scan the QR code with an authenticator app, enter its code, keep the backup codes). Then Home -> Import: choose
+`%TEMP%\sample_import.xlsx`, check, import: three items (steel, bolts, a widget with its bill of materials), a vendor, a
+customer, the Main godown and opening stock worth 1200.00. From there: a purchase order (approve, receive, bill, pay),
+a production order (widgets from steel and bolts), a sales order (confirm, ship, invoice, get paid), the reports.
+- Without a phone app: before `app.bootstrap`, set
+  `$env:BOOTSTRAP_TOTP_SECRET = python -c "import base64, secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())"`;
+  the admin starts with two-factor on, and in that window
+  `python -c "import os, sys, time; sys.path.insert(0, 'scripts'); import smoke_e2e as s; print(s.totp(os.environ['BOOTSTRAP_TOTP_SECRET'], time.time()))"`
+  prints the current code.
+- Other roles: invite them on the Users page. With `EMAIL_BACKEND=outbox` the email is kept in the database:
+  `psql -t -c "SELECT to_address, body FROM email_outbox ORDER BY id DESC LIMIT 1" -d "postgresql://postgres:YOUR_PG_PASSWORD@localhost:5432/erp_demo"`,
+  then open its link in a private window (one browser profile holds one sign-in) and choose a password.
+- To restart the API later, set the same `SECRET_KEY` and `MFA_ENCRYPTION_KEY` again (print them with `$env:SECRET_KEY`
+  in the first window, and keep them private): under new keys the two-factor secrets cannot be read. To start over:
+  `psql -c "DROP DATABASE erp_demo WITH (FORCE)" -d "postgresql://postgres:YOUR_PG_PASSWORD@localhost:5432/postgres"`.
+
 Tests run in parallel with `-n auto` (pytest-xdist, one worker per CPU; plain `pytest` runs them in one process).
 Each worker has its own databases, cloned per test from its own migrated template. A test that measures time is
 marked `@pytest.mark.alone`: it waits for the running tests to end and no other test starts until it is done.
@@ -445,7 +482,9 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   change a role, deactivate, reset two-factor; each after saying what it does (a role change signs the person out).
   Nothing is offered on one's own row.
 - Not built yet: reversals (API only: roadmap 1.11), editing existing records, Bengali/Hindi labels.
-  The screens have been tested with a component test runner and a live API contract test, **not yet looked at by a person in a real browser or on a tablet**.
+  The screens have been tested with a component test runner and a live API contract test (buy, bill, make, sell, get
+  paid, the reports reconciling; user admin), **not yet looked at by a person in a real browser or on a tablet** (to
+  run it: "Try it locally on Windows").
 
 ## Operations
 - **Housekeeping**, run as the DB owner (the app role cannot delete); with compose, in the `migrate` service:
@@ -472,8 +511,9 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   with Redis stopped sign-in answers 503 while `/health` stays up.
 
 ## Known gaps (still not a finished product)
-- Supplier bills carry no GST (input tax credit: roadmap 1.4); bills, held-bill approvals and the GRNI report have no
-  screen yet (roadmap 0.2.8).
+- Supplier bills carry no GST (input tax credit: roadmap 1.4). Payments are recorded per order, applied to its
+  oldest-due bills or invoices (allocation to chosen ones: roadmap 1.6, 1.10). Reversals have no buttons in the screens
+  (1.11).
 - Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version. The image and the compose
   stack were built and run on the dev machine once (2026-12-13: db -> migrate -> roles -> api as `erp_app`, the HTTP
   smoke test passed) and CI runs them on every push; base images are not pinned by digest and there is no reverse
@@ -483,4 +523,4 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
 - No return documents (stock that may already have been used is not reversed: a return to vendor, roadmap 1.9; an
   invoiced order needs a credit note, 1.7), partial shipments, reservations, multi-currency;
   GST is a flat rate (no CGST/SGST/IGST split, no e-invoicing).
-- No frontend and no AI layer yet. No monitoring beyond health check and logs. No load testing.
+- No AI layer yet. No monitoring beyond health check and logs. No load testing.

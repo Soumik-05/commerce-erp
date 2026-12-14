@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { vi } from "vitest";
 import { api, newIdempotencyKey, token } from "../api";
+import { sameMoney, sumMoney } from "../decimal";
 
 const BASE = process.env.LIVE_API;
 // Plain Node (not jsdom): jsdom replaces File/FormData with versions Node's fetch cannot upload.
@@ -90,6 +91,84 @@ live("UI client against the live backend", () => {
     await expect(api.receivePO(po.id, wh.id, [{ line_id: po.lines[0].id, qty: "7" }], newIdempotencyKey())).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/more than was ordered/) });
     expect((await api.receivePO(po.id, wh.id, [{ line_id: po.lines[0].id, qty: "6" }], newIdempotencyKey())).status).toBe("received");
     expect((await api.listPOs("received")).length).toBe(1);
+  });
+
+  it("buy -> bill -> make -> sell -> get paid through the screens' calls, and the reports reconcile", async () => {
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (u: string, i?: RequestInit) => realFetch(u.startsWith("/") ? BASE + u : u, i));
+    const tag = Math.random().toString(36).slice(2, 8), email = `o2c-${tag}@example.com`;
+    await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: `O2C ${tag}`, email, password: "supersecret1" }) });
+    await enrol(email);
+    const k = newIdempotencyKey;
+    const steel = await post("/items", { sku: "STEEL", name: "Steel rod", kind: "raw" });
+    const widget = await post("/items", { sku: "WIDGET", name: "Widget", kind: "finished", sale_price: "500" });
+    const vendor = await post("/partners", { kind: "vendor", name: "SteelCo" });
+    const customer = await post("/partners", { kind: "customer", name: "BuyerCo" });
+    const wh = await post("/warehouses", { code: "MAIN", name: "Main" });
+    await post("/boms", { item_id: widget.id, output_qty: "1", lines: [{ component_id: steel.id, qty: "2" }] });
+    const { today } = await api.periods();
+
+    // Buy 20 steel at 10, bill it at the order price, pay the bill.
+    const po = await api.createPO(vendor.id, [{ item_id: steel.id, qty: "20", unit_price: "10" }], k());
+    await api.approvePO(po.id, k());
+    await api.receivePO(po.id, wh.id, [{ line_id: po.lines[0].id, qty: "20" }], k());
+    expect((await api.grni()).total).toBe("200.00");
+    const bill = await api.createBill(po.id, { vendor_ref: `INV-${tag}`, bill_date: today, lines: [{ line_id: po.lines[0].id, qty: "20", unit_price: "10" }] }, k());
+    expect([bill.status, bill.value]).toEqual(["posted", "200.00"]);
+    expect((await api.poBills(po.id)).map((b) => b.id)).toEqual([bill.id]);
+    expect((await api.grni()).total).toBe("0.00");
+    expect((await api.payables()).total).toBe("200.00");
+    await api.payPO(po.id, "200", k());
+    expect((await api.payables()).total).toBe("0.00");
+
+    // Make 5 widgets from 10 steel: cost 100.
+    const mo = await api.createMO(widget.id, wh.id, "5", k());
+    expect([mo.status, mo.warehouse_id]).toEqual(["draft", wh.id]);
+    expect(await api.moRequirements(mo.id)).toEqual([{ item_id: steel.id, required: "10.0000", on_hand: "20.0000", shortage: "0" }]);
+    expect((await api.releaseMO(mo.id, k())).status).toBe("released");
+    const made = await api.completeMO(mo.id, k());
+    expect([made.status, made.cost]).toEqual(["completed", "100.00"]);
+    expect((await api.listMOs("completed")).map((o) => o.id)).toEqual([mo.id]);
+
+    // Sell 3 at 500, ship, invoice, get paid.
+    const so = await api.createSO(customer.id, wh.id, [{ item_id: widget.id, qty: "3", unit_price: "500" }], k());
+    await api.confirmSO(so.id, k());
+    await api.shipSO(so.id, k());
+    const invoiced = await api.invoiceSO(so.id, k());
+    const due = await api.receivables();
+    expect(due.lines.map((r) => [r.so_id, r.open])).toEqual([[so.id, invoiced.total]]);
+    expect(due.total).toBe(invoiced.total);
+    expect((await api.paySO(so.id, invoiced.total, k())).due).toBe("0.00");
+    expect((await api.receivables()).total).toBe("0.00");
+
+    // The books: balanced; stock value equals the inventory account; profit is the sale less the cost of 3 widgets.
+    const tb = await api.trialBalance();
+    expect(sameMoney(tb.total_debit, tb.total_credit)).toBe(true);
+    const inventory = tb.accounts.find((a) => a.code === "1200")!;
+    const stock = await api.stock();
+    expect(sumMoney(stock.map((r) => r.value))).toBe(inventory.balance);
+    expect(inventory.balance).toBe("140.00");                                  // 10 steel at 10 + 2 widgets at 20
+    expect((await api.profitAndLoss()).net_profit).toBe("1440.00");           // 1500 net sales - 60 cost of goods
+    const kinds = (await api.journals({ limit: 50, offset: 0 })).map((e) => e.ref_type);
+    expect(kinds).toEqual(expect.arrayContaining(["PO_RECEIPT", "SUPPLIER_BILL", "SUPPLIER_PAYMENT", "SO_SHIP", "INVOICE", "PAYMENT"]));
+  });
+
+  it("invites a user, changes the role, and shows the admin's own two-factor", async () => {
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (u: string, i?: RequestInit) => realFetch(u.startsWith("/") ? BASE + u : u, i));
+    const tag = Math.random().toString(36).slice(2, 8), email = `adm-${tag}@example.com`;
+    await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: `Adm ${tag}`, email, password: "supersecret1" }) });
+    await enrol(email);
+    expect(await api.mfaStatus()).toEqual({ enabled: true, required: true, backup_codes_left: 10 });
+    const invited = await api.inviteUser(`new-${tag}@example.com`, "sales", newIdempotencyKey());
+    expect([invited.role, invited.invite_pending, invited.email_sent]).toEqual(["sales", true, true]);
+    expect((await api.users()).map((u) => [u.email, u.invite_pending])).toEqual([[email, false], [`new-${tag}@example.com`, true]]);
+    expect((await api.resendInvite(invited.id, newIdempotencyKey())).email_sent).toBe(true);
+    expect((await api.changeRole(invited.id, "accountant", newIdempotencyKey())).role).toBe("accountant");
+    const me = (await api.users()).find((u) => u.email === email)!;
+    await expect(api.changeRole(me.id, "sales", newIdempotencyKey())).rejects.toMatchObject({ status: 409 });
+    await expect(api.mfaDisable("000000")).rejects.toMatchObject({ status: 403 });   // required for admins
+    expect(token.get()).toBeTruthy();                                                // still signed in
   });
 
   const XLSX = process.env.LIVE_XLSX;
