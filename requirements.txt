@@ -1,14 +1,14 @@
-fastapi==0.165.0
-uvicorn[standard]==0.55.0
-sqlalchemy==2.1.9
+fastapi==0.167.0
+uvicorn[standard]==0.56.0
+sqlalchemy==2.1.10
 psycopg2-binary==2.9.13
 alembic==1.20.1
 pydantic==2.14.4
-pydantic-settings==2.16.3
+pydantic-settings==2.16.4
 PyJWT==2.15.1
 cryptography==51.0.1   # AES-256-GCM for two-factor secrets at rest
 redis==8.2.0           # rate limits shared by every worker and instance (RATE_LIMIT_BACKEND=redis)
-bcrypt==5.0.0
+bcrypt==5.1.0
 python-multipart==0.0.34
 email-validator==2.4.0
 openpyxl==3.1.5
