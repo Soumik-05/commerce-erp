@@ -1,5 +1,5 @@
 import { ApiError, friendlyMessage } from "./errors";
-import type { Bill, BillIn, GrniRow, ImportReport, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss,
+import type { Bill, BillIn, CloseCheck, CompanySettings, GrniRow, ImportReport, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss,
   Receivable, SO, StockRow, TrialBalance, Warehouse } from "./types";
 
 /** The access token lives in memory only (R14): no script can read it from storage, and it is gone with the page.
@@ -157,6 +157,14 @@ export const api = {
     request<PO>("POST", `/purchase-orders/${id}/receive`, { warehouse_id, lines }, key),
   payPO: (id: number, amount: string, key: string) => request<PO>("POST", `/purchase-orders/${id}/payments`, { amount }, key),
   periods: () => request<Periods>("GET", "/periods"),
+  closeCheck: (through: string) => request<CloseCheck>("GET", `/periods/close-check?${query({ through })}`),
+  closePeriod: (month: string, key: string) =>
+    request<{ through: string; closed_through: string }>("POST", `/periods/${encodeURIComponent(month)}/close`, undefined, key),
+  reopenPeriod: (month: string, reason: string, key: string) =>
+    request<{ reopened_from: string; closed_through: string | null }>("POST", `/periods/${encodeURIComponent(month)}/reopen`, { reason }, key),
+  companySettings: () => request<CompanySettings>("GET", "/company/settings"),
+  changeCompanySettings: (changes: Partial<CompanySettings>, key: string) =>
+    request<CompanySettings>("PATCH", "/company/settings", changes, key),
   listMOs: (status?: string) => request<MO[]>("GET", `/production-orders${status ? `?${query({ status })}` : ""}`),
   getMO: (id: number) => request<MO>("GET", `/production-orders/${id}`),
   createMO: (item_id: number, warehouse_id: number, qty: string, key: string) =>

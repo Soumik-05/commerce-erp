@@ -7,6 +7,8 @@ import ForgotPassword from "./pages/ForgotPassword";
 import Home from "./pages/Home";
 import Import from "./pages/Import";
 import { Items, Partners, Warehouses } from "./pages/Master";
+import Periods from "./pages/Periods";
+import Settings from "./pages/Settings";
 import Login from "./pages/Login";
 import NewPO from "./pages/NewPO";
 import PODetail from "./pages/PODetail";
@@ -97,6 +99,8 @@ function Shell() {
           <Route path="/production/new" element={<NewMO />} />
           <Route path="/production/:id" element={<MODetail />} />
           <Route path="/users" element={<Users />} />
+          <Route path="/periods" element={<Periods />} />
+          <Route path="/settings" element={<Settings />} />
           <Route path="/security" element={<Security />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

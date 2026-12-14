@@ -62,6 +62,11 @@ export interface Bill {
 }
 export interface BillIn { vendor_ref: string; bill_date: string; due_date?: string; lines: { line_id: number; qty: string; unit_price: string }[] }
 export interface Periods { timezone: string; today: string; closed_through: string | null }
+export type CloseCheckName = "trial_balance_balances" | "gl_inventory_equals_stock_valuation" | "stock_ledger_reconciles_to_balances";
+export interface CloseCheckRow { check: CloseCheckName; ok: boolean; detail: Record<string, unknown> }
+/** GET /periods/close-check, and the detail of a refused close. */
+export interface CloseCheck { through: string; as_of: string; ok: boolean; checks: CloseCheckRow[] }
+export interface CompanySettings { po_approval_threshold: string; bill_price_tolerance_pct: string; bill_price_tolerance_amount: string }
 export interface UserRow {
   id: number; email: string; role: string; active: boolean; mfa: boolean; invite_pending: boolean; invited_at: string | null;
 }

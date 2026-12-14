@@ -27,10 +27,14 @@ export const NAV: NavGroup[] = [
     { label: "Warehouses", to: "/warehouses", show: has("master.read") },
     { label: "Stock", to: "/reports/stock", show: has("inventory.read") },
   ] },
-  { label: "Finance", items: [{ label: "Reports", to: "/reports", show: has("reports.read") }] },
+  { label: "Finance", items: [
+    { label: "Reports", to: "/reports", show: has("reports.read") },
+    { label: "Periods", to: "/periods", show: has("reports.read") },
+  ] },
   { label: "Admin", items: [
     { label: "Users", to: "/users", show: has("users.write") },
     { label: "Import from Excel", to: "/import", show: has("import.write") },
+    { label: "Company settings", to: "/settings", show: has("company.settings") },
   ] },
 ];
 

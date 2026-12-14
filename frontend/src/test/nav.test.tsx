@@ -25,11 +25,11 @@ describe("the menu", () => {
     ["admin", ME.admin, [["home", ["Home"]],
       ["purchasing", ["Purchase orders", "Receive goods", "Supplier bills", "Bills to approve", "Goods to bill", "Suppliers"]],
       ["sales", ["Sales orders", "Customers"]], ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]],
-      ["finance", ["Reports"]],
-      ["admin", ["Users", "Import from Excel"]]]],
+      ["finance", ["Reports", "Periods"]],
+      ["admin", ["Users", "Import from Excel", "Company settings"]]]],
     ["accountant", ME.accountant, [["home", ["Home"]],
       ["purchasing", ["Purchase orders", "Supplier bills", "Goods to bill", "Suppliers"]], ["sales", ["Sales orders", "Customers"]],
-      ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]], ["finance", ["Reports"]]]],
+      ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]], ["finance", ["Reports", "Periods"]]]],
     ["approver", ME.approver, [["home", ["Home"]],
       ["purchasing", ["Purchase orders", "Supplier bills", "Bills to approve", "Suppliers"]], ["inventory", ["Items", "Warehouses"]]]],
     ["warehouse", ME.warehouse, [["home", ["Home"]], ["purchasing", ["Purchase orders", "Receive goods", "Supplier bills", "Suppliers"]],
@@ -51,7 +51,8 @@ describe("the menu", () => {
 
   it("puts breadcrumbs on detail pages, not on a menu entry's own page", async () => {
     await openAt("#/purchase/7/bill", ME.accountant);
-    const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    await screen.findByRole("heading", { name: "Supplier bill for PO-00007" });           // loaded: the PO's number is known
+    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(within(crumbs).getAllByRole("listitem").map((li) => li.textContent))
       .toEqual(["Purchasing", "Purchase orders", "PO-00007", "Supplier bill for PO-00007"]);
     expect(within(crumbs).getByRole("link", { name: "Purchase orders" })).toHaveAttribute("href", "#/purchase");

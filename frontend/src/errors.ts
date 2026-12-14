@@ -72,6 +72,10 @@ const KNOWN: Record<string, string> = {
   "You cannot reset your own two-factor authentication": "You can't reset your own two-factor authentication. Ask another administrator.",
   "Two-factor authentication is required for your role": "Your role requires two-factor authentication, so it can't be turned off.",
   "Two-factor authentication is not on": "Two-factor authentication is already off.",
+  "That month has not ended yet": "That month hasn't ended yet, so it can't be closed.",
+  "That month is already closed": "That month is already closed. Reload the page to see where the books stand.",
+  "Pre-close checks failed": "The checks did not pass, so nothing was closed. See what failed below.",
+  "That month is not closed": "That month isn't closed, so there is nothing to reopen. Reload the page to see where the books stand.",
 };
 
 /** A 409 "Insufficient stock" as a sentence naming the item and how much is short; null for any other error. */

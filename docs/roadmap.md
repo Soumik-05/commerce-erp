@@ -382,7 +382,8 @@ payable moves from the receipt to the bill:
   the formats on every screen (commit "Formats on every screen: rupees, quantities, dd-mm-yyyy, Dr/Cr"); the app shell
   (commit "App shell: menu by role, breadcrumbs, company name goes Home"); the PO page and list (commit "PO page: bill
   before payment, Fully paid, the cycle shown and filtered; Enter bill on goods to bill"); the master-data pages and the
-  bills list (commit "Items, warehouses, suppliers and customers pages; the supplier bills list").
+  bills list (commit "Items, warehouses, suppliers and customers pages; the supplier bills list"); Periods and Company
+  settings (commit "Periods and Company settings screens").
 
 **0.2.9 Real Docker build.** CI builds the image, runs the compose stack, applies `db/roles.sql`, runs the API as
 `erp_app` (compose has no owner default after R3 in 0.1b) and runs the smoke test. Pinned base images and the
