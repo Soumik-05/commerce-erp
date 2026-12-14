@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import mail
@@ -18,7 +19,7 @@ from app.core.audit import audit
 from app.core.context import Ctx
 from app.core.config import settings
 from app.core.db import SessionLocal, utcnow
-from app.core.errors import DomainError
+from app.core.errors import DomainError, unique_violation
 from app.core.security import hash_password
 from app.modules.finance import service as finance
 
@@ -133,21 +134,49 @@ def user_by_email(db: Session, email: str) -> User | None:
     return db.scalar(select(User).where(User.email == email))
 
 
+class EmailTaken(DomainError):
+    """409: a user has this address already. Addresses are unique across every company."""
+    def __init__(self):
+        super().__init__(409, "Email already registered")
+
+
+def _insert_user(db: Session, user: User) -> User:
+    """Adds user. The check for the address before it locks nothing across companies, so a request that took the
+    address meanwhile (a signup, another company's invitation) makes this insert break the unique email: that
+    answers EmailTaken, as the check would have, never a 500 (R8)."""
+    try:
+        with db.begin_nested():
+            db.add(user)
+            db.flush()
+    except IntegrityError as e:
+        if unique_violation(e, "users_email_key", "users.email"):
+            raise EmailTaken() from None
+        raise
+    return user
+
+
 def create_company(db: Session, company: str, email: str, password: str) -> tuple[Tenant, User]:
-    """A new tenant with its chart of accounts and its first admin. The caller commits."""
+    """A new tenant with its chart of accounts and its first admin. EmailTaken if the address has a user. The caller
+    commits."""
+    if user_by_email(db, email):
+        raise EmailTaken()
     tenant = Tenant(name=company)
     db.add(tenant)
     db.flush()
     finance.open_books(db, tenant.id)
-    user = User(tenant_id=tenant.id, email=email, role="admin", password_hash=hash_password(password))
-    db.add(user)
+    user = _insert_user(db, User(tenant_id=tenant.id, email=email, role="admin", password_hash=hash_password(password)))
     return tenant, user
 
 
 def create_user(db: Session, ctx: Ctx, email: str, role: str, password: str) -> User:
-    user = User(tenant_id=ctx.tenant_id, email=email, role=role, password_hash=hash_password(password))
-    db.add(user)
-    db.flush()
+    """A new user of the company with this password. Under the company lock, like every user change and invitation,
+    so two of them for one address queue there and the second finds it taken (EmailTaken). Audited; the caller
+    commits."""
+    password_hash = hash_password(password)   # slow (bcrypt): before the lock
+    _lock_for_change(db, ctx, None)
+    if user_by_email(db, email):
+        raise EmailTaken()
+    user = _insert_user(db, User(tenant_id=ctx.tenant_id, email=email, role=role, password_hash=password_hash))
     audit(db, ctx, "user", user.id, "create", {"role": role})
     return user
 
@@ -266,10 +295,9 @@ def invite_user(db: Session, ctx: Ctx, email: str, role: str) -> tuple[User, mai
     _lock_for_change(db, ctx, None)
     _still_may_manage_users(db, ctx)
     if user_by_email(db, email):
-        raise DomainError(409, "Email already registered")
-    user = User(tenant_id=ctx.tenant_id, email=email, role=role, password_hash=unusable, invited_at=utcnow())
-    db.add(user)
-    db.flush()
+        raise EmailTaken()
+    user = _insert_user(db, User(tenant_id=ctx.tenant_id, email=email, role=role, password_hash=unusable,
+                                 invited_at=utcnow()))
     audit(db, ctx, "user", user.id, "invite", {"role": role})
     return user, _invite_link(db, ctx, user)
 

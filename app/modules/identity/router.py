@@ -48,9 +48,10 @@ def register_tenant(body: RegisterTenant, request: Request, db: Session = Depend
         raise HTTPException(403, "Signup is disabled; ask an administrator")
     with ratelimit.attempt({f"reg:{_ip(request)}": settings.rate_register_ip}, REGISTER_WINDOW,
                            "Too many signups from this address", every=True):
-        if service.user_by_email(db, body.email):
-            raise HTTPException(409, "Email already registered")
-        tenant, user = service.create_company(db, body.company, body.email, body.password)
+        try:
+            tenant, user = service.create_company(db, body.company, body.email, body.password)
+        except service.EmailTaken:
+            raise HTTPException(409, "Email already registered") from None   # this endpoint's shape: {"detail": ...}
         db.commit()
     return {"tenant_id": tenant.id, "user_id": user.id}
 
@@ -334,9 +335,10 @@ def change_user_role(user_id: int, body: RoleIn, ctx: Ctx = Depends(require("use
 def create_user(body: NewUser, ctx: Ctx = Depends(require("users.write")), db: Session = Depends(get_db)):
     if body.role not in service.role_names():
         raise HTTPException(422, f"Role must be one of {service.role_names()}")
-    if service.user_by_email(db, body.email):
-        raise HTTPException(409, "Email already registered")
-    user = service.create_user(db, ctx, body.email, body.role, body.password)
+    try:
+        user = service.create_user(db, ctx, body.email, body.role, body.password)
+    except service.EmailTaken:
+        raise HTTPException(409, "Email already registered") from None   # this endpoint's shape: {"detail": ...}
     db.commit()
     return {"id": user.id, "email": user.email, "role": user.role}
 
