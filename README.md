@@ -1,7 +1,8 @@
 # Manufacturing ERP (production-style core)
 
 Multi-tenant ERP for a small manufacturer: **buy -> make -> sell -> books**.
-FastAPI + SQLAlchemy 2 + PostgreSQL. Tests run on SQLite.
+FastAPI + SQLAlchemy 2 + PostgreSQL. The full test suite runs on PostgreSQL, with every trigger and constraint live
+(locally and in CI); SQLite runs a quick local subset without triggers.
 
 ## Flow
 PO (draft -> approved -> received) -> stock ledger + `Dr Inventory / Cr GRNI`; supplier bill against received lines
@@ -193,7 +194,8 @@ supplier bill against the PO's received lines moves it to payables, and only bil
   codes are rate limited per user and per IP.
 
 ## Database (PostgreSQL 16 in production; SQLite only for fast tests/dev)
-Verified on real PostgreSQL 16 (77 tests, incl. an 8-thread double-ship race and a concurrent-approval race):
+Verified on real PostgreSQL 16: the whole suite runs there (CI too), incl. an 8-thread double-ship race and a
+concurrent-approval race:
 - **Tenant-safe keys:** every reference is a composite FK `(tenant_id, id)`, so the database itself refuses
   a row that points at another tenant's data.
 - **Append-only tables** (stock ledger, journal, audit log): triggers reject UPDATE/DELETE/TRUNCATE, even for the owner.
@@ -574,7 +576,8 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   renewing a real one (and the key's permissions for uid 101) is the operator's job. CI's own test databases
   (`postgres:16` in the `test`, `pitr` and `ui` jobs) are not pinned. No Content-Security-Policy yet (R14). Use
   `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
-- No point-in-time recovery / WAL archiving, connection pooler, or replica. Backups are logical dumps.
+- No connection pooler or replica. Backups are nightly logical dumps plus WAL archiving for point-in-time recovery
+  ("Operations": `db/postgresql.archiving.conf`, drilled by `scripts/pitr_drill.sh`, which CI runs).
 - No SSO.
 - No return documents (stock that may already have been used is not reversed: a return to vendor, roadmap 1.9; an
   invoiced order needs a credit note, 1.7), partial shipments, reservations, multi-currency;

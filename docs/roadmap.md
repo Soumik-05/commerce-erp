@@ -413,7 +413,7 @@ R15-R17, and R23 if nothing recurred. One commit per risk, each with its tests a
   report. R15 (a): on PostgreSQL the API refuses to start, in production as in dev, unless the database is at the
   Alembic head, and says to run `alembic upgrade head`. R11 (b): `ref_type` gets a CHECK of its current values too; a
   new document type adds its value through a migration. Each migration checks existing data first.
-- Status: in progress. Done: R9 and R13 (register only), R16.
+- Status: in progress. Done: R9 and R13 (register only), R16, R17.
 
 ## Phase 1: order to cash
 
