@@ -2,6 +2,8 @@
 filtered, so any other warning in a run is new."""
 import configparser
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,3 +35,21 @@ def test_only_fastapis_import_of_the_deprecated_opentelemetry_module_is_filtered
     cfg.read(ROOT / "pytest.ini", encoding="utf-8")
     filters = [f.strip() for f in cfg["pytest"].get("filterwarnings", "").splitlines() if f.strip()]
     assert filters == [OTEL]          # that message, from that module only: any other warning still shows
+
+
+def test_a_failed_assertion_shows_a_processs_whole_output(tmp_path):
+    """R23: tests of a fresh process (maintenance commands, alembic, the API's startup) assert on its exit code and a
+    message in its output. When one fails, the report must show all of that output, the traceback saying why, not the
+    first and last few dozen characters pytest keeps by default: on 2026-12-15 a maintenance test failed with a database
+    error whose text was cut, and the cause was lost. A failing test run here under the project's pytest.ini."""
+    cause = "the reason it failed is here " * 40 + "END"
+    (tmp_path / "test_shown.py").write_text(
+        f"import subprocess, sys\nCAUSE = {cause!r}\n"
+        "def test_fails():\n"
+        "    r = subprocess.run([sys.executable, '-c', 'import sys; sys.exit(sys.argv[1])', CAUSE], capture_output=True,\n"
+        "                       text=True)\n"
+        "    assert r.returncode == 1 and 'the expected message' in r.stderr\n", encoding="utf-8")
+    r = subprocess.run([sys.executable, "-m", "pytest", "-c", str(ROOT / "pytest.ini"), "--rootdir", str(tmp_path),
+                        "-p", "no:cacheprovider", "-q", "test_shown.py"], cwd=tmp_path, capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert cause in r.stdout, r.stdout[-3000:]
