@@ -43,7 +43,7 @@ export function Items() {
       )}
       <ErrorBox error={list.error} />
       {list.loading && !list.data && <p>Loading…</p>}
-      {list.data?.length === 0 && <p className="muted">No items yet.{can("master.write") && " Add the first one above."}</p>}
+      {list.data?.length === 0 && <p className="empty">No items yet.{can("master.write") && " Add the first one above."}</p>}
       {!!list.data?.length && (
         <div className="table-wrap"><table aria-label="Items">
           <thead><tr><th>SKU</th><th>Name</th><th>Type</th><th>Unit</th><th className="num">Reorder level</th><th className="num">Sale price</th></tr></thead>
@@ -89,7 +89,7 @@ function PartnerList({ kind }: { kind: "vendor" | "customer" }) {
       )}
       <ErrorBox error={list.error} />
       {list.loading && !list.data && <p>Loading…</p>}
-      {list.data?.length === 0 && <p className="muted">No {one}s yet.{can("master.write") && " Add the first one above."}</p>}
+      {list.data?.length === 0 && <p className="empty">No {one}s yet.{can("master.write") && " Add the first one above."}</p>}
       {!!list.data?.length && (
         <div className="table-wrap"><table aria-label={kind === "vendor" ? "Suppliers" : "Customers"}>
           <thead><tr><th>Name</th><th>GSTIN</th><th className="num">Payment terms</th></tr></thead>
@@ -126,7 +126,7 @@ export function Warehouses() {
       )}
       <ErrorBox error={list.error} />
       {list.loading && !list.data && <p>Loading…</p>}
-      {list.data?.length === 0 && <p className="muted">No warehouses yet.{can("master.write") && " Add the first one above."}</p>}
+      {list.data?.length === 0 && <p className="empty">No warehouses yet.{can("master.write") && " Add the first one above."}</p>}
       {!!list.data?.length && (
         <div className="table-wrap"><table aria-label="Warehouses">
           <thead><tr><th>Code</th><th>Name</th></tr></thead>

@@ -29,7 +29,7 @@ export function MOList() {
     <Page title="Production orders">
       <div className="chips" role="group" aria-label="Filter by status">
         {["", ...Object.keys(MO_STATUS_LABEL)].map((s) => (
-          <button key={s} className={`chip ${s === status ? "on" : ""}`} onClick={() => setParams(s ? { status: s } : {})}>
+          <button key={s} className={`chip ${s === status ? "on" : ""}`} aria-pressed={s === status} onClick={() => setParams(s ? { status: s } : {})}>
             {s ? MO_STATUS_LABEL[s as MOStatus] : "All"}
           </button>
         ))}
@@ -37,16 +37,18 @@ export function MOList() {
       {can("production.write") && <Link className="primary button" to="/production/new">New production order</Link>}
       <ErrorBox error={list.error} />
       {list.loading && <p>Loading…</p>}
-      {list.data?.length === 0 && <p className="muted">No production orders here.</p>}
+      {list.data?.length === 0 && (status
+        ? <p className="empty">No production orders with this status. <button className="link" onClick={() => setParams({})}>Show all</button></p>
+        : <p className="empty">No production orders yet.{can("production.write") && <> <Link to="/production/new">Plan the first one</Link>.</>}</p>)}
       {!!list.data?.length && (
-        <table aria-label="Production orders">
+        <div className="table-wrap"><table aria-label="Production orders">
           <thead><tr><th>Order</th><th>Makes</th><th className="num">Quantity</th><th>Warehouse</th><th>Status</th><th className="num">Cost</th></tr></thead>
           <tbody>{list.data.map((o) => (
             <tr key={o.id}><td><Link to={`/production/${o.id}`}>{o.number}</Link></td><td>{itemName(o.item_id)}</td>
               <td className="num">{qty(o.qty)}</td><td>{whName(o.warehouse_id)}</td><td><MOBadge status={o.status} /></td>
               <td className="num">{o.status === "completed" ? inr(o.cost) : ""}</td></tr>
           ))}</tbody>
-        </table>
+        </table></div>
       )}
     </Page>
   );
@@ -54,7 +56,7 @@ export function MOList() {
 
 /** A new production order: a finished item (one with a bill of materials), the warehouse, and how many. */
 export function NewMO() {
-  const nav = useNavigate();
+  const nav = useNavigate(), { can } = useAuth();
   const { items, wh } = useNames();
   const [item, setItem] = useState(""), [warehouse, setWarehouse] = useState(""), [qty, setQty] = useState("");
   const act = useAction();
@@ -77,7 +79,9 @@ export function NewMO() {
             {finished.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
           </select>
         </label>
-        {items.data && finished.length === 0 && <p className="muted">No finished items yet. An administrator adds them, with a bill of materials.</p>}
+        {items.data && finished.length === 0 && <p className="empty">No finished items yet. {can("import.write")
+          ? <>Add them with their bills of materials in <Link to="/import">Import from Excel</Link>.</>
+          : "An administrator adds them, with a bill of materials."}</p>}
         <label>At warehouse
           <select value={warehouse} onChange={(e) => setWarehouse(e.target.value)} required>
             <option value="">Choose…</option>
@@ -121,13 +125,13 @@ export function MODetail() {
       </dl>
       <ErrorBox error={act.error ?? needs.error} />
       {needs.data && (
-        <table aria-label="Materials">
+        <div className="table-wrap"><table aria-label="Materials">
           <thead><tr><th>Material</th><th className="num">Needed</th><th className="num">On hand</th><th /></tr></thead>
           <tbody>{needs.data.map((r) => (
             <tr key={r.item_id}><td>{itemName(r.item_id)}</td><td className="num">{qty(r.required)}</td><td className="num">{qty(r.on_hand)}</td>
               <td>{isZero(r.shortage) ? <span className="muted">Enough</span> : <span className="overdue">{qty(r.shortage)} short</span>}</td></tr>
           ))}</tbody>
-        </table>
+        </table></div>
       )}
       {writer && (
         <div className="actions">

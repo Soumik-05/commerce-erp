@@ -8,14 +8,14 @@ import { compare, isMoney, isPositive, isQty, isZero, orderTotal, remaining } fr
 import { inr, qty } from "../format";
 import { toId } from "../ids";
 import type { Bill, BillStatus, PO } from "../types";
-import { ErrorBox, Page, useAction, useLoad } from "../ui";
+import { ErrorBox, Page, StatusBadge, type Tone, useAction, useLoad } from "../ui";
 
 export const BILL_STATUS_LABEL: Record<BillStatus, string> = {
   held: "Held for approval", posted: "Posted", rejected: "Rejected", reversed: "Reversed",
 };
-const BILL_TONE: Record<BillStatus, string> = { held: "due", posted: "done", rejected: "refused", reversed: "refused" };
+const BILL_TONE: Record<BillStatus, Tone> = { held: "due", posted: "done", rejected: "refused", reversed: "refused" };
 export const BillBadge = ({ status }: { status: BillStatus }) =>
-  <span className={`badge tone-${BILL_TONE[status] ?? "waiting"}`}>{BILL_STATUS_LABEL[status] ?? status}</span>;
+  <StatusBadge label={BILL_STATUS_LABEL[status] ?? status} tone={BILL_TONE[status] ?? "waiting"} />;
 
 /** Supplier bills of every PO, newest first, filtered by status; bills held for approval are pointed out first. */
 export function BillList() {
@@ -41,7 +41,7 @@ export function BillList() {
       <ErrorBox error={list.error} />
       {list.loading && !list.data && <p>Loading…</p>}
       {list.data?.length === 0 && (
-        <p className="muted">No supplier bills here.{" "}
+        <p className="empty">No supplier bills here.{" "}
           {can("finance.write") && can("reports.read") && <>Bills are entered against received goods: see <Link to="/reports/grni">Goods to bill</Link>.</>}</p>
       )}
       {!!list.data?.length && (

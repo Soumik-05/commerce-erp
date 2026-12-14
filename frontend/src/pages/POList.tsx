@@ -26,15 +26,20 @@ export default function POList() {
       {can("purchase.write") && <Link className="primary button" to="/purchase/new">+ New purchase order</Link>}
       <ErrorBox error={list.error} />
       {list.loading && <p>Loading…</p>}
-      {list.data?.length === 0 && <p className="muted">No purchase orders here.</p>}
-      <ul className="cards">
-        {list.data?.map((p) => (
-          <li key={p.id}><Link to={`/purchase/${p.id}`} className="card">
-            <b>{p.number}</b> <CycleBadge cycle={p.cycle} />
-            <span>{vendorName(p.vendor_id)}</span><span className="amount">{inr(p.total)}</span>
-          </Link></li>
-        ))}
-      </ul>
+      {list.data?.length === 0 && (cycle || status
+        ? <p className="empty">No purchase orders at this stage. <button className="link" onClick={() => setParams({})}>Show all</button></p>
+        : <p className="empty">No purchase orders yet.{can("purchase.write") && <> <Link to="/purchase/new">Create the first one</Link>.</>}</p>)}
+      {!!list.data?.length && (
+        <div className="table-wrap"><table aria-label="Purchase orders">
+          <thead><tr><th>Order</th><th>Supplier</th><th>Stage</th><th className="num">Total</th><th className="num">Billed</th>
+            <th className="num">Paid</th></tr></thead>
+          <tbody>{list.data.map((p) => (
+            <tr key={p.id}><td><Link to={`/purchase/${p.id}`}>{p.number}</Link></td><td>{vendorName(p.vendor_id)}</td>
+              <td><CycleBadge cycle={p.cycle} /></td><td className="num">{inr(p.total)}</td><td className="num">{inr(p.billed)}</td>
+              <td className="num">{inr(p.paid)}</td></tr>
+          ))}</tbody>
+        </table></div>
+      )}
     </Page>
   );
 }

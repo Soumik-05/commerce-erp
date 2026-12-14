@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api, newIdempotencyKey } from "../api";
+import { useAuth } from "../auth";
 import { toId } from "../ids";
 import { isPositive, isMoney, orderTotal } from "../decimal";
 import { inr } from "../format";
@@ -10,7 +11,7 @@ interface Row { item_id: string; qty: string; price: string }
 const blank = (): Row => ({ item_id: "", qty: "", price: "" });
 
 export default function NewPO() {
-  const nav = useNavigate();
+  const nav = useNavigate(), { can } = useAuth();
   const vendors = useLoad(api.vendors, []), items = useLoad(api.items, []);
   const [vendor, setVendor] = useState(""), [rows, setRows] = useState<Row[]>([blank()]);
   const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
@@ -34,7 +35,8 @@ export default function NewPO() {
             {vendors.data?.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
           </select>
         </label>
-        {vendors.data?.length === 0 && <p className="muted">No vendors yet. An administrator needs to add one first.</p>}
+        {vendors.data?.length === 0 && <p className="empty">No suppliers yet. {can("master.write")
+          ? <><Link to="/partners?kind=vendor">Add one</Link> first.</> : "An administrator needs to add one first."}</p>}
         {rows.map((r, i) => (
           <fieldset key={i} className="row">
             <legend>Item {i + 1}</legend>

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "./auth";
 
@@ -58,8 +59,8 @@ export function placeOf(pathname: string, search = ""): { group: string; item: N
 export const isEntryPage = (item: NavItem, pathname: string) => split(item.to).path === pathname;
 
 /** The sidebar (or, on a narrow screen, the panel under the header): the groups the role may use, the current
- *  page's entry marked. */
-export function Menu({ open, onNavigate }: { open: boolean; onNavigate: () => void }) {
+ *  page's entry marked; account, while open as a panel (the header has no room for it there). */
+export function Menu({ open, onNavigate, account }: { open: boolean; onNavigate: () => void; account?: ReactNode }) {
   const { can } = useAuth();
   const { pathname, search } = useLocation();
   const here = placeOf(pathname, search)?.item;
@@ -78,6 +79,7 @@ export function Menu({ open, onNavigate }: { open: boolean; onNavigate: () => vo
           </div>
         );
       })}
+      {open && account}
     </nav>
   );
 }

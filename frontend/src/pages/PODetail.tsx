@@ -29,11 +29,11 @@ export default function PODetail() {
   return (
     <Page title={p.number}>
       <p><CycleBadge cycle={p.cycle} /> {vendors.data?.find((v) => v.id === p.vendor_id)?.name}</p>
-      <table>
+      <div className="table-wrap"><table>
         <thead><tr><th>Item</th><th className="num">Ordered</th><th className="num">Received</th><th className="num">Billed</th><th className="num">Price</th></tr></thead>
         <tbody>{p.lines.map((l) => <tr key={l.id}><td>{itemName(l.item_id)}</td><td className="num">{qty(l.qty)}</td><td className="num">{qty(l.received_qty)}</td>
           <td className="num">{qty(l.billed_qty)}</td><td className="num">{inr(l.unit_price)}</td></tr>)}</tbody>
-      </table>
+      </table></div>
       <p className="total">Total <b>{inr(p.total)}</b> · Billed <b>{inr(p.billed)}</b> · Paid <b>{inr(p.paid)}</b>
         {owing && <> · Due <b>{inr(due)}</b></>}</p>
       <ErrorBox error={act.error} />
@@ -85,13 +85,13 @@ export default function PODetail() {
       <ErrorBox error={bills.error} />
       {bills.data && bills.data.length > 0 && <>
         <h2>Supplier bills</h2>
-        <table aria-label="Supplier bills">
+        <div className="table-wrap"><table aria-label="Supplier bills">
           <thead><tr><th>Bill</th><th>Supplier's invoice</th><th>Dated</th><th>Due</th><th className="num">Amount</th><th>Status</th></tr></thead>
           <tbody>{bills.data.map((b) => (
             <tr key={b.id}><td>{b.number}</td><td>{b.vendor_ref}</td><td>{day(b.bill_date)}</td><td>{day(b.due_date)}</td><td className="num">{inr(b.value)}</td>
               <td><BillBadge status={b.status} /></td></tr>
           ))}</tbody>
-        </table>
+        </table></div>
         {bills.data.filter((b) => b.status === "held").map((b) => (
           <div className="inline" key={b.id}>
             <p><b>{b.number}</b> is held for approval because:</p>

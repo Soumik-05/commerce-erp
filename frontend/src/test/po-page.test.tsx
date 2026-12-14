@@ -56,8 +56,11 @@ describe("the purchase order list", () => {
     const calls = mockApi({ ...session(ME.accountant), "GET /partners": partners, "GET /purchase-orders": [
       { ...PO, id: 7, number: "PO-00007", cycle: "partly_paid" }, { ...PO, id: 8, number: "PO-00008", cycle: "ordered" }] });
     renderAt("/purchase", { "/purchase": <POList /> });
-    expect(within(await screen.findByRole("link", { name: /PO-00007/ })).getByText("Partly paid")).toHaveClass("tone-progress");
-    expect(within(screen.getByRole("link", { name: /PO-00008/ })).getByText("Waiting for approval")).toHaveClass("tone-waiting");
+    const row = await screen.findByRole("row", { name: /PO-00007/ });
+    expect([...row.querySelectorAll("td")].map((c) => c.textContent)).toEqual(["PO-00007", "SteelCo", "Partly paid", "₹ 100.00", "₹ 0.00", "₹ 0.00"]);
+    expect(within(row).getByRole("link", { name: "PO-00007" })).toHaveAttribute("href", "/purchase/7");
+    expect(within(row).getByText("Partly paid")).toHaveClass("tone-progress");
+    expect(within(screen.getByRole("row", { name: /PO-00008/ })).getByText("Waiting for approval")).toHaveClass("tone-waiting");
     const filters = screen.getByRole("group", { name: "Filter by stage" });
     expect(within(filters).getAllByRole("button").map((b) => b.textContent)).toEqual(["All", "Waiting for approval",
       "Approved, goods awaited", "Partly received", "Received, to bill", "Partly billed", "Billed, to pay", "Partly paid", "Paid",
@@ -70,8 +73,10 @@ describe("the purchase order list", () => {
   it("still takes the status links the home page uses", async () => {
     const calls = mockApi({ ...session(ME.approver), "GET /partners": partners, "GET /purchase-orders": [] });
     renderAt("/purchase?status=draft", { "/purchase": <POList /> });
-    expect(await screen.findByText("No purchase orders here.")).toBeInTheDocument();
+    expect(await screen.findByText(/No purchase orders at this stage/)).toBeInTheDocument();
     expect(calls.some((c) => c.url === "/purchase-orders?status=draft")).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(calls.some((c) => c.url === "/purchase-orders")).toBe(true);
   });
 });
 

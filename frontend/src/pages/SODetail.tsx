@@ -32,10 +32,10 @@ export default function SODetail() {
     <Page title={s.number}>
       <p><SOBadge status={s.status} /> {customers.data?.find((c) => c.id === s.customer_id)?.name}
         {warehouse && <span className="muted"> · ships from {warehouse.code}</span>}</p>
-      <table>
+      <div className="table-wrap"><table>
         <thead><tr><th>Item</th><th className="num">Quantity</th><th className="num">Price</th></tr></thead>
         <tbody>{s.lines.map((l, i) => <tr key={i}><td>{itemName(l.item_id)}</td><td className="num">{qty(l.qty)}</td><td className="num">{inr(l.unit_price)}</td></tr>)}</tbody>
-      </table>
+      </table></div>
       <p className="total">Before GST {inr(s.net_total)} · GST {inr(s.tax_total)} · Total <b>{inr(s.total)}</b> · Paid <b>{inr(s.paid)}</b></p>
       <ErrorBox error={act.error} />
 
@@ -56,10 +56,10 @@ export default function SODetail() {
       ) : <p className="muted">{inr(s.due)} is still to be paid. Accounts records the customer's payment.</p>)}
 
       {!!payments.data?.length && (
-        <table aria-label="Payments">
+        <div className="table-wrap"><table aria-label="Payments">
           <thead><tr><th>Date</th><th className="num">Amount</th><th></th></tr></thead>
           <tbody>{payments.data.map((p) => <tr key={p.id}><td>{day(p.posting_date)}</td><td className="num">{inr(p.amount)}</td><td>{p.reversed ? "Reversed" : ""}</td></tr>)}</tbody>
-        </table>
+        </table></div>
       )}
     </Page>
   );

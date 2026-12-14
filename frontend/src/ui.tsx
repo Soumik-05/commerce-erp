@@ -10,19 +10,28 @@ export const STATUS_LABEL: Record<POStatus, string> = {
   draft: "Waiting for approval", approved: "Approved, goods awaited", partially_received: "Partly received",
   received: "Fully received", rejected: "Rejected", cancelled: "Cancelled",
 };
-export const Badge = ({ status }: { status: POStatus }) => <span className={`badge badge-${status}`}>{STATUS_LABEL[status]}</span>;
+/** What a status colour means: waiting (grey), in progress (blue), someone has a step to take (amber), done (green),
+ *  refused or cancelled (red). */
+export type Tone = "waiting" | "progress" | "due" | "done" | "refused";
+export const StatusBadge = ({ label, tone }: { label: string; tone: Tone }) => <span className={`badge tone-${tone}`}>{label}</span>;
+const PO_TONE: Record<POStatus, Tone> = {
+  draft: "waiting", approved: "due", partially_received: "progress", received: "done", rejected: "refused", cancelled: "refused",
+};
+/** A PO's receiving status (the stores' view); the rest of the app shows its cycle. */
+export const Badge = ({ status }: { status: POStatus }) =>
+  <StatusBadge label={STATUS_LABEL[status] ?? status} tone={PO_TONE[status] ?? "waiting"} />;
 /** A PO's cycle (from the API) in words, and its colour: waiting, in progress, a step due, done, refused. */
 export const CYCLE_LABEL: Record<POCycle, string> = {
   ordered: "Waiting for approval", approved: "Approved, goods awaited", partly_received: "Partly received",
   received: "Received, to bill", partly_billed: "Partly billed", billed: "Billed, to pay", partly_paid: "Partly paid",
   paid: "Paid", rejected: "Rejected", cancelled: "Cancelled",
 };
-const CYCLE_TONE: Record<POCycle, string> = {
+const CYCLE_TONE: Record<POCycle, Tone> = {
   ordered: "waiting", approved: "progress", partly_received: "progress", received: "due", partly_billed: "progress",
   billed: "due", partly_paid: "progress", paid: "done", rejected: "refused", cancelled: "refused",
 };
 export const CycleBadge = ({ cycle }: { cycle: POCycle }) =>
-  <span className={`badge tone-${CYCLE_TONE[cycle] ?? "waiting"}`}>{CYCLE_LABEL[cycle] ?? cycle}</span>;
+  <StatusBadge label={CYCLE_LABEL[cycle] ?? cycle} tone={CYCLE_TONE[cycle] ?? "waiting"} />;
 /** The roles, in the order a person picks one, and their plain names. */
 export const ROLES = ["admin", "approver", "purchaser", "warehouse", "sales", "accountant"];
 export const ROLE_LABEL: Record<string, string> = {
@@ -39,8 +48,12 @@ export const SO_STATUS_LABEL: Record<SOStatus, string> = {
 export const MO_STATUS_LABEL: Record<MOStatus, string> = {
   draft: "Draft, to release", released: "Released, to complete", completed: "Completed",
 };
-export const MOBadge = ({ status }: { status: MOStatus }) => <span className={`badge badge-mo-${status}`}>{MO_STATUS_LABEL[status]}</span>;
-export const SOBadge = ({ status }: { status: SOStatus }) => <span className={`badge badge-so-${status}`}>{SO_STATUS_LABEL[status]}</span>;
+const MO_TONE: Record<MOStatus, Tone> = { draft: "waiting", released: "progress", completed: "done" };
+const SO_TONE: Record<SOStatus, Tone> = { draft: "waiting", confirmed: "progress", shipped: "due", invoiced: "progress", paid: "done" };
+export const MOBadge = ({ status }: { status: MOStatus }) =>
+  <StatusBadge label={MO_STATUS_LABEL[status] ?? status} tone={MO_TONE[status] ?? "waiting"} />;
+export const SOBadge = ({ status }: { status: SOStatus }) =>
+  <StatusBadge label={SO_STATUS_LABEL[status] ?? status} tone={SO_TONE[status] ?? "waiting"} />;
 export interface Crumb { label: string; to: string }
 /** A screen: breadcrumbs from the menu (its group, its entry, any steps between: trail) unless it is a menu entry's own
  *  page, then its heading. */

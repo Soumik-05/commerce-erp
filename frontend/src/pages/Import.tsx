@@ -41,8 +41,8 @@ export default function Import() {
           <h2>{report.ok ? "The file looks good" : "Please fix these problems first"}</h2>
           <SheetTable report={report} />
           {report.errors.length > 0 && (
-            <table className="errors"><thead><tr><th>Sheet</th><th>Row</th><th>Problem</th></tr></thead>
-              <tbody>{report.errors.map((e, i) => <tr key={i}><td>{LABEL[e.sheet] ?? e.sheet}</td><td>{e.row || "—"}</td><td>{e.message}</td></tr>)}</tbody></table>
+            <div className="table-wrap"><table className="errors"><thead><tr><th>Sheet</th><th>Row</th><th>Problem</th></tr></thead>
+              <tbody>{report.errors.map((e, i) => <tr key={i}><td>{LABEL[e.sheet] ?? e.sheet}</td><td>{e.row || "—"}</td><td>{e.message}</td></tr>)}</tbody></table></div>
           )}
           {report.errors_truncated && <p className="muted">More problems exist than are shown. Fix these and check again.</p>}
           {report.ok && toCreate === 0 && <p className="muted">Everything in this file is already loaded. There is nothing new to import.</p>}
@@ -61,9 +61,9 @@ export default function Import() {
           <SheetTable report={report} />
           <h2>Reconciliation</h2>
           <p>Stock value <b>{inr(report.reconciliation.stock_value)}</b> {report.reconciliation.matches ? "matches" : "DOES NOT match"} the inventory in the books <b>{inr(report.reconciliation.gl_inventory)}</b>.</p>
-          <table><thead><tr><th>Warehouse</th><th className="num">Items</th><th className="num">Quantity</th><th className="num">Value</th></tr></thead>
+          <div className="table-wrap"><table><thead><tr><th>Warehouse</th><th className="num">Items</th><th className="num">Quantity</th><th className="num">Value</th></tr></thead>
             <tbody>{report.reconciliation.by_warehouse.map((w) => <tr key={w.warehouse}><td>{w.warehouse}</td><td className="num">{w.items}</td>
-              <td className="num">{qty(w.qty)}</td><td className="num">{inr(w.value)}</td></tr>)}</tbody></table>
+              <td className="num">{qty(w.qty)}</td><td className="num">{inr(w.value)}</td></tr>)}</tbody></table></div>
         </>
       )}
     </Page>
@@ -74,7 +74,7 @@ function SheetTable({ report }: { report: ImportReport }) {
   const rows = Object.entries(report.sheets).filter(([, s]) => s.rows > 0);
   if (rows.length === 0) return <p className="muted">The file has no rows to import.</p>;
   return (
-    <table><thead><tr><th>Sheet</th><th>Rows</th><th>New</th><th>Already there</th></tr></thead>
-      <tbody>{rows.map(([k, s]) => <tr key={k}><td>{LABEL[k] ?? k}</td><td>{s.rows}</td><td>{s.create}</td><td>{s.unchanged}</td></tr>)}</tbody></table>
+    <div className="table-wrap"><table><thead><tr><th>Sheet</th><th>Rows</th><th>New</th><th>Already there</th></tr></thead>
+      <tbody>{rows.map(([k, s]) => <tr key={k}><td>{LABEL[k] ?? k}</td><td>{s.rows}</td><td>{s.create}</td><td>{s.unchanged}</td></tr>)}</tbody></table></div>
   );
 }

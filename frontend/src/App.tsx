@@ -63,11 +63,19 @@ function Shell() {
           {collapsed ? "Show menu" : "Hide menu"}</button>
         <Link to="/" className="brand" title="Home">{me.company}</Link>
         <span className="who">{me.email} · {ROLE_LABEL[me.role] ?? me.role}</span>
-        <Link to="/security">Security</Link>
-        <button onClick={signOut}>Sign out</button>
+        <Link className="account" to="/security">Security</Link>
+        <button className="account" onClick={signOut}>Sign out</button>
       </header>
       <div className="frame">
-      <Menu open={menuOpen} onNavigate={() => setMenuOpen(false)} />
+      <Menu open={menuOpen} onNavigate={() => setMenuOpen(false)} account={
+        <div className="nav-group nav-account" role="group" aria-labelledby="nav-account">
+          <span id="nav-account" className="nav-heading">Account</span>
+          <p className="who">{me.email} · {ROLE_LABEL[me.role] ?? me.role}</p>
+          <ul>
+            <li><Link to="/security" onClick={() => setMenuOpen(false)}>Security</Link></li>
+            <li><button className="link-like" onClick={signOut}>Sign out</button></li>
+          </ul>
+        </div>} />
       <main>
         <Routes>
           <Route path="/" element={<Home />} />

@@ -90,7 +90,7 @@ export default function Users() {
 
       {list.loading && !list.data && <p>Loading…</p>}
       {list.data && (
-        <table aria-label="Users">
+        <div className="table-wrap"><table aria-label="Users">
           <thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Two-factor</th><th /></tr></thead>
           <tbody>{list.data.map((u) => {
             const self = u.id === me?.id;
@@ -111,7 +111,7 @@ export default function Users() {
               </tr>
             );
           })}</tbody>
-        </table>
+        </table></div>
       )}
     </Page>
   );

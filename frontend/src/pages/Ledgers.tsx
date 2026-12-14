@@ -54,11 +54,11 @@ export function Journals() {
           <p className="muted">by {e.posted_by ?? "someone before authors were recorded"} · entry {e.id}</p>
           {e.reverses_id && <p className="muted">Reverses entry {e.reverses_id}</p>}
           {e.reversed_by_id && <p className="muted">Reversed by entry {e.reversed_by_id}</p>}
-          <table aria-label={`Entry ${e.id}`}>
+          <div className="table-wrap"><table aria-label={`Entry ${e.id}`}>
             <thead><tr><th>Account</th><th className="num">Debit</th><th className="num">Credit</th></tr></thead>
             <tbody>{e.lines.map((l, i) => <tr key={i}><td>{l.account} {l.name}</td>
               <td className="num">{isZero(l.debit, 2) ? "" : inr(l.debit)}</td><td className="num">{isZero(l.credit, 2) ? "" : inr(l.credit)}</td></tr>)}</tbody>
-          </table>
+          </table></div>
         </article>
       ))}
       <div className="actions">
@@ -77,14 +77,14 @@ export function Receivables() {
       {r.loading && <p>Loading…</p>}
       {r.data && <>
         {r.data.lines.length === 0 && <p className="muted">No customer owes anything.</p>}
-        <table aria-label="Receivables">
+        <div className="table-wrap"><table aria-label="Receivables">
           <thead><tr><th>Customer</th><th>Order</th><th>Invoiced</th><th>Due</th><th /><th className="num">Total</th><th className="num">Paid</th><th className="num">Open</th></tr></thead>
           <tbody>{r.data.lines.map((l) => (
             <tr key={l.so_id}><td>{l.customer}</td><td><Link to={`/sales/${l.so_id}`}>{l.so_number}</Link></td>
               <td>{day(l.invoice_date)}</td><td>{day(l.due_date)}</td><td><Overdue days={l.days_overdue} /></td>
               <td className="num">{inr(l.total)}</td><td className="num">{inr(l.paid)}</td><td className="num"><b>{inr(l.open)}</b></td></tr>
           ))}</tbody>
-        </table>
+        </table></div>
         <AccountCheck ledger={r.data} account="receivables account (1100)" />
       </>}
     </Page>
@@ -99,7 +99,7 @@ export function Payables() {
       {r.loading && <p>Loading…</p>}
       {r.data && <>
         {r.data.lines.length === 0 && <p className="muted">Nothing is owed to suppliers.</p>}
-        <table aria-label="Payables">
+        <div className="table-wrap"><table aria-label="Payables">
           <thead><tr><th>Supplier</th><th>Order</th><th>Document</th><th>Dated</th><th>Due</th><th /><th className="num">Amount</th><th className="num">Paid</th><th className="num">Open</th></tr></thead>
           <tbody>{r.data.lines.map((l) => (
             <tr key={`${l.po_id}-${l.bill_id ?? "before"}`}><td>{l.vendor}</td><td><Link to={`/purchase/${l.po_id}`}>{l.po_number}</Link></td>
@@ -107,7 +107,7 @@ export function Payables() {
               <td>{day(l.date)}</td><td>{day(l.due_date)}</td><td><Overdue days={l.days_overdue} /></td>
               <td className="num">{inr(l.amount)}</td><td className="num">{inr(l.paid)}</td><td className="num"><b>{inr(l.open)}</b></td></tr>
           ))}</tbody>
-        </table>
+        </table></div>
         <p className="muted">A payment is recorded against its purchase order, so it counts against that order's oldest-due bills first.</p>
         <AccountCheck ledger={r.data} account="payables account (2000)" />
       </>}
@@ -125,14 +125,14 @@ export function Grni() {
       {r.loading && <p>Loading…</p>}
       {r.data && <>
         {r.data.lines.length === 0 && <p className="muted">Every receipt has its bill.</p>}
-        <table aria-label="Goods received, not billed">
+        <div className="table-wrap"><table aria-label="Goods received, not billed">
           <thead><tr><th>Supplier</th><th>Order</th><th>Item</th><th className="num">Quantity</th><th className="num">Value</th><th /></tr></thead>
           <tbody>{r.data.lines.map((l) => (
             <tr key={l.po_line_id}><td>{l.vendor}</td><td><Link to={`/purchase/${l.po_id}`}>{l.po_number}</Link></td>
               <td>{itemName(l.item_id)}</td><td className="num">{qty(l.qty)}</td><td className="num">{inr(l.value)}</td>
               <td>{can("finance.write") && <Link className="button small" to={`/purchase/${l.po_id}/bill`}>Enter bill</Link>}</td></tr>
           ))}</tbody>
-        </table>
+        </table></div>
         <AccountCheck ledger={r.data} account="GRNI account (2200)" />
       </>}
     </Page>

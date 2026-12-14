@@ -16,7 +16,7 @@ export function ReceiveList() {
     <Page title="Receive goods">
       <ErrorBox error={approved.error ?? partial.error} />
       {(approved.loading || partial.loading) && <p>Loading…</p>}
-      {!approved.loading && !partial.loading && rows.length === 0 && <p className="muted">Nothing is waiting to be received.</p>}
+      {!approved.loading && !partial.loading && rows.length === 0 && <p className="empty">Nothing is waiting to be received.</p>}
       <ul className="cards">
         {rows.map((p) => (
           <li key={p.id}><Link className="card big" to={`/receive/${p.id}`}>

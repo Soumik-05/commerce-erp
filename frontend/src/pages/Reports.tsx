@@ -46,12 +46,12 @@ export function TrialBalance() {
       <ErrorBox error={tb.error} />
       {tb.loading && <p>Loading…</p>}
       {t && <>
-        <table aria-label="Trial balance">
+        <div className="table-wrap"><table aria-label="Trial balance">
           <thead><tr><th>Account</th><th>Name</th><th className="num">Debit</th><th className="num">Credit</th><th className="num">Balance</th></tr></thead>
           <tbody>{t.accounts.map((a) => <tr key={a.code}><td>{a.code}</td><td>{a.name}</td><td className="num">{inr(a.debit)}</td>
             <td className="num">{inr(a.credit)}</td><td className="num">{drcr(a.balance)}</td></tr>)}</tbody>
           <tfoot><tr><th colSpan={2}>Total</th><th className="num">{inr(t.total_debit)}</th><th className="num">{inr(t.total_credit)}</th><th /></tr></tfoot>
-        </table>
+        </table></div>
         {sameMoney(t.total_debit, t.total_credit)
           ? <p className="success" role="status">Debits equal credits.</p>
           : <p className="error" role="alert">Debits and credits differ. Tell your administrator.</p>}
@@ -91,13 +91,13 @@ export function StockValuation() {
       <ErrorBox error={stock.error ?? tb.error} />
       {stock.loading && <p>Loading…</p>}
       {stock.data && <>
-        <table aria-label="Stock">
+        <div className="table-wrap"><table aria-label="Stock">
           <thead><tr><th>SKU</th><th>Item</th><th className="num">Quantity</th><th className="num">Value</th><th /></tr></thead>
           <tbody>{stock.data.map((r) => (
             <tr key={r.item_id}><td>{r.sku}</td><td>{r.name}</td><td className="num">{qty(r.qty)}</td><td className="num">{inr(r.value)}</td>
               <td>{r.below_reorder && <span className="overdue">Below reorder level</span>}</td></tr>
           ))}</tbody>
-        </table>
+        </table></div>
         <p className="total">Total stock value <b>{total ? inr(total) : "—"}</b></p>
         {total && gl !== undefined && (sameMoney(total, gl)
           ? <p className="success" role="status">Equals the inventory account (1200): {drcr(gl)}.</p>

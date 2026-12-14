@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
+import { useAuth } from "../auth";
 import { isMoney, isPositive, orderTotal } from "../decimal";
 import { inr } from "../format";
 import { toId } from "../ids";
@@ -11,7 +12,7 @@ const blank = (): Row => ({ item_id: "", qty: "", price: "" });
 
 /** A new sales order: each line starts at the item's sale price; the server adds GST when it is saved. */
 export default function NewSO() {
-  const nav = useNavigate();
+  const nav = useNavigate(), { can } = useAuth();
   const customers = useLoad(api.customers, []), items = useLoad(api.items, []), wh = useLoad(api.warehouses, []);
   const [customer, setCustomer] = useState(""), [warehouse, setWarehouse] = useState(""), [rows, setRows] = useState<Row[]>([blank()]);
   const act = useAction();
@@ -37,7 +38,8 @@ export default function NewSO() {
             {customers.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </label>
-        {customers.data?.length === 0 && <p className="muted">No customers yet. An administrator needs to add one first.</p>}
+        {customers.data?.length === 0 && <p className="empty">No customers yet. {can("master.write")
+          ? <><Link to="/partners?kind=customer">Add one</Link> first.</> : "An administrator needs to add one first."}</p>}
         <label>Ship from
           <select value={warehouse} onChange={(e) => setWarehouse(e.target.value)} required>
             <option value="">Choose a warehouse…</option>
