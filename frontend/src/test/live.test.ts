@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { vi } from "vitest";
 import { api, newIdempotencyKey, token } from "../api";
+import { addDays, addMonths, daysIn, fromIso, toIso } from "../dates";
 import { sameMoney, sumMoney } from "../decimal";
 
 const BASE = process.env.LIVE_API;
@@ -169,6 +170,49 @@ live("UI client against the live backend", () => {
     await expect(api.changeRole(me.id, "sales", newIdempotencyKey())).rejects.toMatchObject({ status: 409 });
     await expect(api.mfaDisable("000000")).rejects.toMatchObject({ status: 403 });   // required for admins
     expect(token.get()).toBeTruthy();                                                // still signed in
+  });
+
+  it("0.2.8b's calls: the PO cycle and its filter, the bills list, company settings, a month's checks, close and reopen", async () => {
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (u: string, i?: RequestInit) => realFetch(u.startsWith("/") ? BASE + u : u, i));
+    const tag = Math.random().toString(36).slice(2, 8), email = `polish-${tag}@example.com`;
+    await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: `Polish ${tag}`, email, password: "supersecret1" }) });
+    await enrol(email);
+    const k = newIdempotencyKey;
+    const steel = await post("/items", { sku: "STEEL", name: "Steel rod", kind: "raw" });
+    const vendor = await post("/partners", { kind: "vendor", name: "SteelCo" });
+    const wh = await post("/warehouses", { code: "MAIN", name: "Main" });
+    const { today, closed_through } = await api.periods();
+    expect(closed_through).toBeNull();
+
+    const po = await api.createPO(vendor.id, [{ item_id: steel.id, qty: "20", unit_price: "10" }], k());
+    expect(po.cycle).toBe("ordered");
+    await api.approvePO(po.id, k());
+    await api.receivePO(po.id, wh.id, [{ line_id: po.lines[0].id, qty: "20" }], k());
+    expect((await api.getPO(po.id)).cycle).toBe("received");
+    const bill = await api.createBill(po.id, { vendor_ref: `INV-${tag}`, bill_date: today, lines: [{ line_id: po.lines[0].id, qty: "20", unit_price: "10" }] }, k());
+    expect((await api.listPOs(undefined, "billed")).map((p) => p.id)).toEqual([po.id]);
+    await api.payPO(po.id, "200", k());
+    expect((await api.listPOs(undefined, "paid")).map((p) => [p.id, p.cycle])).toEqual([[po.id, "paid"]]);
+    expect(await api.listPOs("received", "ordered")).toEqual([]);
+    expect((await api.bills()).map((b) => [b.number, b.po_number, b.vendor, b.status])).toEqual([[bill.number, po.number, "SteelCo", "posted"]]);
+    expect(await api.bills("held")).toEqual([]);
+
+    expect(await api.companySettings()).toMatchObject({ bill_price_tolerance_pct: "2.00", bill_price_tolerance_amount: "500.00" });
+    expect((await api.changeCompanySettings({ bill_price_tolerance_pct: "3" }, k())).bill_price_tolerance_pct).toBe("3.00");
+    expect((await api.companySettings()).bill_price_tolerance_pct).toBe("3.00");
+
+    // Last month has ended and holds nothing of this company's: its checks pass; close it, then reopen it.
+    const t = fromIso(today)!, last = addMonths({ ...t, d: 1 }, -1), month = toIso(last).slice(0, 7);
+    const monthEnd = toIso({ ...last, d: daysIn(last.y, last.m) }), dayBefore = toIso(addDays(last, -1));
+    const check = await api.closeCheck(month);
+    expect([check.ok, check.as_of, check.checks.map((c) => c.check)]).toEqual([true, monthEnd,
+      ["trial_balance_balances", "gl_inventory_equals_stock_valuation", "stock_ledger_reconciles_to_balances"]]);
+    expect((await api.closePeriod(month, k())).closed_through).toBe(monthEnd);
+    expect((await api.periods()).closed_through).toBe(monthEnd);
+    await expect(api.closeCheck(toIso({ ...t, d: 1 }).slice(0, 7))).rejects.toMatchObject({ status: 409 });   // this month: not ended
+    expect(await api.reopenPeriod(month, "live test: reopen", k())).toEqual({ reopened_from: month, closed_through: dayBefore });
+    expect((await api.periods()).closed_through).toBe(dayBefore);                   // the books stay closed before it
   });
 
   const XLSX = process.env.LIVE_XLSX;
