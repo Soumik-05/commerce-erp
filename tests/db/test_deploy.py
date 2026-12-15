@@ -159,11 +159,13 @@ def test_the_proxy_answers_503_like_the_app_while_the_api_is_down():
 
 
 def test_answers_made_by_the_proxy_carry_the_apps_security_headers():
+    from app.main import CONTENT_SECURITY_POLICY
     s = https_server()
     for name in ("@too_large", "@unavailable"):
         b = block(s, "location " + name)
         for header in ('X-Content-Type-Options "nosniff"', 'X-Frame-Options "DENY"', 'Cache-Control "no-store"',
-                       'Referrer-Policy "no-referrer"', "Strict-Transport-Security", "X-Request-ID $request_id"):
+                       'Referrer-Policy "no-referrer"', f'Content-Security-Policy "{CONTENT_SECURITY_POLICY}"',
+                       "Strict-Transport-Security", "X-Request-ID $request_id"):
             assert f"add_header {header}" in b, (name, header)
 
 

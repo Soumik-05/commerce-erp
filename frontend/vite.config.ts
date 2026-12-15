@@ -9,6 +9,7 @@ const paths = ["/auth", "/me", "/company", "/users", "/items", "/partners", "/wa
 // Served by the backend at /app (same origin as the API), so there is no CORS in production.
 export default defineConfig({
   base: "/app/",
+  build: { assetsInlineLimit: 0 },   // every asset a file: the API's Content-Security-Policy refuses data: URLs (R14)
   plugins: [react()],
   server: { port: 5173, proxy: Object.fromEntries(paths.map((p) => [p, API])) },
   test: { environment: "jsdom", globals: true, setupFiles: ["./src/test/setup.ts"], css: false },

@@ -86,6 +86,14 @@ if settings.cors_origins:  # only when a browser UI on another origin needs the 
 
 
 _RID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+# R14 (c): the browser runs and styles the UI only with this origin's own files (no inline or third-party script or
+# style, no eval, no data: images), it talks only to this origin, nothing frames it, no plugins, no <base>, and forms
+# post only here. Dev's Swagger UI (/docs; none in production) loads from a CDN with an inline script, so it goes
+# without. The proxy's own answers carry the same policy (deploy/nginx.conf.template).
+CONTENT_SECURITY_POLICY = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
+                           "font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; "
+                           "frame-ancestors 'none'")
+_WITHOUT_POLICY = set() if prod else {app.docs_url, app.swagger_ui_oauth2_redirect_url}
 
 
 @app.middleware("http")
@@ -104,6 +112,8 @@ async def request_context(request: Request, call_next):
              (time.perf_counter() - start) * 1000)
     resp.headers.update({"X-Request-ID": rid, "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
                          "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    if request.url.path not in _WITHOUT_POLICY:
+        resp.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
     return resp
 
 

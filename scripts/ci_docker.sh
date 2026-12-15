@@ -93,19 +93,36 @@ test "$(header strict-transport-security)" = "max-age=31536000" || fail "no HSTS
 test "$(header x-content-type-options)" = nosniff || fail "the API's nosniff header is lost"
 test "$(header x-frame-options)" = DENY || fail "the API's X-Frame-Options is lost"
 test "$(header x-frame-options | wc -l)" -eq 1 || fail "X-Frame-Options is sent twice"
+CSP=$(sed -n 's/.*add_header Content-Security-Policy "\([^"]*\)" always;.*/\1/p' deploy/nginx.conf.template | sort -u)
+[[ "$CSP" == "default-src 'self'; "* && "$CSP" != *$'\n'* ]] || fail "the proxy's template has no single policy: $CSP"
+test "$(header content-security-policy)" = "$CSP" || fail "the API's Content-Security-Policy is lost"
+test "$(header content-security-policy | wc -l)" -eq 1 || fail "Content-Security-Policy is sent twice"
 RID=$(header x-request-id)
 [[ "$RID" =~ ^[0-9a-f]{32}$ ]] || fail "X-Request-ID is not the proxy's id: $RID"
 sleep 1
 api_log | grep -q "rid=$RID GET /health -> 200" || fail "the API's log has no rid=$RID"
 docker compose logs --no-color proxy | grep -q "rid=$RID" || fail "the proxy's log has no rid=$RID"
-ok "HSTS added, the API's security headers kept, one request id in both logs"
+ok "HSTS added, the API's security headers kept (its Content-Security-Policy too), one request id in both logs"
+
+echo "== the UI under its Content-Security-Policy (R14)"
+test "$(code "$BASE/app/")" = 200 || fail "GET /app/"
+test "$(header content-security-policy)" = "$CSP" || fail "the UI page lacks the Content-Security-Policy"
+grep -q '<div id="root"></div>' "$work/answer" || fail "/app/ is not the UI"
+grep -o '<script[^>]*>' "$work/answer" > "$work/scripts" || true
+if [ ! -s "$work/scripts" ] || grep -qv ' src="/app/assets/' "$work/scripts"; then
+  fail "the UI's scripts are not all its own files: $(cat "$work/scripts")"
+fi
+if grep -qiE '<style|[[:space:]](style|on[a-z]+)=' "$work/answer"; then fail "the UI page has inline style or a handler"; fi
+js=$(grep -o 'src="/app/assets/[^"]*\.js"' "$work/answer" | head -1 | cut -d'"' -f2)
+test "$(code "$BASE$js")" = 200 && test "$(header content-security-policy)" = "$CSP" || fail "the UI's script $js"
+ok "the UI page and its script carry the policy; the page has no inline script, style or handler"
 
 echo "== request bodies over the app's limits are refused by the proxy, before the API"
 head -c 2097152 /dev/zero | code -H 'Content-Type: application/json' --data-binary @- "$BASE/auth/login" > "$work/status"
 test "$(cat "$work/status")" = 413 || fail "2 MiB to /auth/login: $(cat "$work/status")"
 test "$(cat "$work/answer")" = '{"detail":"Request body is too large"}' || fail "the 413 answer is not the app's"
 test "$(header strict-transport-security)" = "max-age=31536000" && test "$(header x-content-type-options)" = nosniff \
-  || fail "the proxy's 413 lacks the security headers"
+  && test "$(header content-security-policy)" = "$CSP" || fail "the proxy's 413 lacks the security headers"
 RID413=$(header x-request-id)
 [[ "$RID413" =~ ^[0-9a-f]{32}$ ]] || fail "the proxy's 413 has no request id"
 head -c 2097152 /dev/zero | code --http1.1 -H 'Content-Type: application/json' -H 'Transfer-Encoding: chunked' \
@@ -166,6 +183,7 @@ docker compose stop api > /dev/null 2>&1
 test "$(code "$BASE/health")" = 503 || fail "with the API stopped"
 test "$(cat "$work/answer")" = '{"detail":"Temporarily unavailable; try again shortly"}' || fail "the proxy's 503 answer"
 test "$(header strict-transport-security)" = "max-age=31536000" || fail "the proxy's 503 lacks HSTS"
+test "$(header content-security-policy)" = "$CSP" || fail "the proxy's 503 lacks the Content-Security-Policy"
 docker compose start api > /dev/null 2>&1
 wait_healthy
 ok "503 with the app's message while the API is down; back once it is up"

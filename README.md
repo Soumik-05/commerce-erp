@@ -165,7 +165,8 @@ supplier bill against the PO's received lines moves it to payables, and only bil
   invoice number is recorded once (compared without case, spaces or punctuation); suppliers are paid only what they
   billed.
 - Stock value is kept at 2 dp, so the GL inventory account always equals the stock valuation.
-- Size limits on lines, zero-price control, security headers, API docs off in production.
+- Size limits on lines, zero-price control, security headers (a strict Content-Security-Policy among them: the UI
+  runs only its own script and style files, R14), API docs off in production.
 - Request bodies: at most `MAX_BODY_BYTES` (default 1 MiB; 6 MiB under `/imports/`), refused with 413 before they
   are read. A request without a valid token gets 401 before its body is read or parsed.
 - Password reset by email (`POST /auth/password-reset/request`, then `/confirm` with the token and the new password):
@@ -248,7 +249,8 @@ Compose publishes only the proxy (nginx, unprivileged image); the API, PostgreSQ
   made for it. TLS 1.2 and 1.3 only. `HTTPS_PORT` (default 443) and `HTTP_PORT` (default 80) are the host ports.
 - HTTP only redirects to HTTPS (301, same path and query). The proxy adds `Strict-Transport-Security: max-age=31536000`
   (a year; not `includeSubDomains` or preload, which would bind other hosts of the domain) and passes the API's own
-  security headers through unchanged (nosniff, `X-Frame-Options: DENY`, `no-store`, `no-referrer`).
+  security headers through unchanged (nosniff, `X-Frame-Options: DENY`, `no-store`, `no-referrer`, the
+  Content-Security-Policy); its own 413 and 503 answers carry the same.
 - Request bodies: the same limits as the app (R2), refused by the proxy before the API sees the request, with the app's
   answer `413 {"detail": "Request body is too large"}`: `MAX_BODY_BYTES` (default 1 MiB; compose gives the same value
   to the proxy and the API) and 6 MiB under `/imports/` (the 5 MB Excel file plus form overhead). Bodies are read whole
@@ -576,7 +578,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   grouped per ecosystem). The compose stack behind its proxy is checked end to end by `scripts/ci_docker.sh` in CI on
   every push (passed from a clean clone on the dev machine, 2026-12-14), with a self-signed certificate: getting and
   renewing a real one (and the key's permissions for uid 101) is the operator's job. CI's own test databases
-  (`postgres:16` in the `test`, `pitr` and `ui` jobs) are not pinned. No Content-Security-Policy yet (R14). Use
+  (`postgres:16` in the `test`, `pitr` and `ui` jobs) are not pinned. Use
   `psycopg2` (the `psycopg` v3 driver failed in the build sandbox).
 - No connection pooler or replica. Backups are nightly logical dumps plus WAL archiving for point-in-time recovery
   ("Operations": `db/postgresql.archiving.conf`, drilled by `scripts/pitr_drill.sh`, which CI runs).

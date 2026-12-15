@@ -25,7 +25,7 @@ server {
     ssl_session_tickets off;
 
     # Browsers keep to HTTPS for a year. Only answers made here add it: the API's own security headers
-    # (nosniff, DENY, no-store, no-referrer, X-Request-ID) pass through as the app sets them.
+    # (nosniff, DENY, no-store, no-referrer, Content-Security-Policy, X-Request-ID) pass through as the app sets them.
     add_header Strict-Transport-Security "max-age=31536000" always;
 
     # The app's own request body limits (R2), so an oversized body never reaches it: MAX_BODY_BYTES (1 MiB by
@@ -71,6 +71,7 @@ server {
         add_header X-Frame-Options "DENY" always;
         add_header Cache-Control "no-store" always;
         add_header Referrer-Policy "no-referrer" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
         add_header Strict-Transport-Security "max-age=31536000" always;
         add_header X-Request-ID $request_id always;
         return 413 '{"detail":"Request body is too large"}';
@@ -81,6 +82,7 @@ server {
         add_header X-Frame-Options "DENY" always;
         add_header Cache-Control "no-store" always;
         add_header Referrer-Policy "no-referrer" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
         add_header Strict-Transport-Security "max-age=31536000" always;
         add_header X-Request-ID $request_id always;
         return 503 '{"detail":"Temporarily unavailable; try again shortly"}';      # the app's own answer when Redis is down
