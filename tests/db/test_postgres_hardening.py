@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from decimal import Decimal
 from http.cookies import SimpleCookie
 
 import pytest
@@ -188,6 +189,7 @@ def test_migration_refuses_data_that_crosses_tenants_and_rolls_back(scratch):
 
 
 BEFORE_RESERVATIONS = "3b57f85e781f"   # the last revision before stock reservations (roadmap 1.1)
+RESERVATIONS = "4c2d9e7a1b30"          # stock reservations
 
 
 def seed_orders(c, orders, on_hand="10"):
@@ -218,7 +220,7 @@ def test_migration_reserves_the_stock_of_every_confirmed_order(scratch):
                         (2, "confirmed", [(2, "3"), (3, "2")], {"create": 1}),
                         (3, "shipped", [(4, "5")], {"create": 1, "confirm": 1, "ship": 1}),
                         (4, "draft", [(5, "50")], {"create": 3})])
-    r = alembic(scratch, "upgrade", HEAD)
+    r = alembic(scratch, "upgrade", RESERVATIONS)   # its shipped order has no postings: 1.3's migration refuses that
     assert r.returncode == 0, r.stderr
     with conn(scratch) as c:
         q = lambda sql: [tuple(row) for row in c.execute(sa.text(sql)).all()]
@@ -250,6 +252,181 @@ def test_migration_refuses_confirmed_orders_it_cannot_reserve_and_changes_nothin
     with conn(scratch) as c:
         assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == BEFORE_RESERVATIONS
         assert c.execute(sa.text("SELECT to_regclass('stock_reservations')")).scalar() is None
+
+
+BEFORE_SHIPMENTS = "8f3a6b2c5d71"   # the last revision before shipment documents (roadmap 1.3)
+
+
+class Seq:
+    """Ids for rows written by hand, above any the seed uses."""
+    def __init__(self):
+        self.n = 100
+
+    def __call__(self):
+        self.n += 1
+        return self.n
+
+
+def seed_shipped(c, ids, tenant, so, status, lines, runs):
+    """A sales order of company `tenant` (its customer, warehouse and item 10 * tenant, user tenant) with its shipments
+    posted as the code before 1.3 posted them: per run, one SO_SHIP movement per line (qty, value 2.50 a unit) and one
+    entry Dr 5000 / Cr 1200 for their value (none when it is 0: an entry with no lines, R10), and when the run is
+    reversed, their exact opposites. lines: [(line id, qty)]; runs: [{"day", "reversed", optional "qtys" (what each
+    movement ships), "cogs" (the entry's amount), "entry" (False: no entry)}]."""
+    t, item, wh = tenant, 10 * tenant, 10 * tenant
+    c.execute(sa.text("INSERT INTO sales_orders(id,tenant_id,number,customer_id,warehouse_id,status,net_total,tax_total,"
+                      "paid,created_at) VALUES (:so,:t,:n,:c,:wh,:s,0,0,0,now())"),
+              {"so": so, "t": t, "n": f"SO-{so}", "c": 5 + t, "wh": wh, "s": status})
+    for line, qty in lines:
+        c.execute(sa.text("INSERT INTO so_lines(id,tenant_id,so_id,item_id,qty,unit_price) VALUES (:l,:t,:so,:i,:q,1)"),
+                  {"l": line, "t": t, "so": so, "i": item, "q": qty})
+    for run in runs:
+        qtys = run.get("qtys") or [q for _, q in lines]
+        values = [Decimal(q) * Decimal("2.50") for q in qtys]
+        moves = []
+        for q, v in zip(qtys, values):
+            moves.append(ids())
+            c.execute(sa.text("INSERT INTO stock_ledger(id,tenant_id,item_id,warehouse_id,qty_delta,value_delta,ref_type,"
+                              "ref_id,user_id,created_at,entry_date) VALUES (:id,:t,:i,:wh,:q,:v,'SO_SHIP',:so,:t,now(),:d)"),
+                      {"id": moves[-1], "t": t, "i": item, "wh": wh, "q": -Decimal(q), "v": -v, "so": so, "d": run["day"]})
+        cogs = Decimal(run.get("cogs", sum(values, Decimal("0"))))
+        entries = []
+        if run.get("entry", True):
+            entries.append(ids())
+            post_entry(c, entries[-1], t, so, run["day"], cogs)
+        if run.get("reversed"):
+            for m, q, v in zip(moves, qtys, values):
+                c.execute(sa.text("INSERT INTO stock_ledger(id,tenant_id,item_id,warehouse_id,qty_delta,value_delta,"
+                                  "ref_type,ref_id,user_id,created_at,entry_date,reverses_id) VALUES "
+                                  "(:id,:t,:i,:wh,:q,:v,'SO_SHIP',:so,:t,now(),:d,:m)"),
+                          {"id": ids(), "t": t, "i": item, "wh": wh, "q": Decimal(q), "v": v, "so": so, "d": run["day"],
+                           "m": m})
+            for e in entries:
+                post_entry(c, ids(), t, so, run["day"], cogs, reverses=e)
+
+
+def post_entry(c, entry_id, t, so, day, cogs, reverses=None):
+    c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id,"
+                      "reverses_id) VALUES (:id,:t,'SO_SHIP',:so,'',now(),:d,:t,:r)"),
+              {"id": entry_id, "t": t, "so": so, "d": day, "r": reverses})
+    if cogs:
+        dr, cr = ("5000", "1200") if reverses is None else ("1200", "5000")
+        c.execute(sa.text("INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) "
+                          "SELECT :t, :e, id, CASE WHEN code = :dr THEN :v ELSE 0 END, CASE WHEN code = :cr THEN :v ELSE 0 END "
+                          "FROM accounts WHERE tenant_id = :t AND code IN ('5000', '1200')"),
+                  {"t": t, "e": entry_id, "dr": dr, "cr": cr, "v": cogs})
+
+
+def seed_customers(c):
+    for t in (1, 2):
+        c.execute(sa.text("INSERT INTO partners(id,tenant_id,kind,name) VALUES (:i,:t,'customer','c')"), {"i": 5 + t, "t": t})
+        c.execute(sa.text("INSERT INTO accounts(id,tenant_id,code,name,type) VALUES (:i,:t,'5000','cogs','expense')"),
+                  {"i": 10 * t + 2, "t": t})
+
+
+def test_migration_backfill_of_shipments(scratch):
+    """Roadmap 1.3: each SO_SHIP posting made before shipment documents becomes one, reversed ones included, numbered
+    per company and financial year (April to March) in date order, the counters continuing from them; shipped_qty is
+    what the order's posted shipment holds. A zero-value shipment (an entry with no lines, R10) is one too."""
+    assert alembic(scratch, "upgrade", BEFORE_SHIPMENTS).returncode == 0
+    ids = Seq()
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        seed_shipped(c, ids, 1, 1, "invoiced", [(1, "4")], [{"day": "2026-03-31"}])
+        seed_shipped(c, ids, 1, 2, "shipped", [(2, "3"), (3, "2")],   # two lines of one item; shipped, reversed, shipped
+                     [{"day": "2026-11-01", "reversed": True}, {"day": "2026-11-03"}])
+        seed_shipped(c, ids, 1, 3, "confirmed", [(4, "1")], [{"day": "2026-11-02", "reversed": True}])
+        seed_shipped(c, ids, 1, 4, "draft", [(5, "9")], [])
+        seed_shipped(c, ids, 2, 6, "paid", [(7, "6")], [{"day": "2026-11-01"}])
+        c.commit()
+    with conn(scratch) as c:   # a zero-value shipment: a movement at no cost, an entry with no lines
+        c.execute(sa.text("INSERT INTO sales_orders(id,tenant_id,number,customer_id,warehouse_id,status,net_total,"
+                          "tax_total,paid,created_at) VALUES (5,1,'SO-5',6,10,'shipped',0,0,0,now())"))
+        c.execute(sa.text("INSERT INTO so_lines(id,tenant_id,so_id,item_id,qty,unit_price) VALUES (6,1,5,10,1,0)"))
+        c.execute(sa.text("INSERT INTO stock_ledger(id,tenant_id,item_id,warehouse_id,qty_delta,value_delta,ref_type,"
+                          "ref_id,user_id,created_at,entry_date) VALUES (900,1,10,10,-1,0,'SO_SHIP',5,1,now(),'2026-11-04')"))
+        post_entry(c, 901, 1, 5, "2026-11-04", Decimal("0"))
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode == 0, r.stderr
+    with conn(scratch) as c:
+        q = lambda sql: [tuple(row) for row in c.execute(sa.text(sql)).all()]
+        got = q("SELECT tenant_id, number, so_id, warehouse_id, entry_date::text, value, status, created_by FROM shipments "
+                "ORDER BY tenant_id, number")
+        assert got == [
+            (1, "SH-2025-26-00001", 1, 10, "2026-03-31", Decimal("10.00"), "posted", 1),
+            (1, "SH-2026-27-00001", 2, 10, "2026-11-01", Decimal("12.50"), "reversed", 1),
+            (1, "SH-2026-27-00002", 3, 10, "2026-11-02", Decimal("2.50"), "reversed", 1),
+            (1, "SH-2026-27-00003", 2, 10, "2026-11-03", Decimal("12.50"), "posted", 1),
+            (1, "SH-2026-27-00004", 5, 10, "2026-11-04", Decimal("0.00"), "posted", 1),
+            (2, "SH-2026-27-00001", 6, 20, "2026-11-01", Decimal("15.00"), "posted", 2)]
+        assert q("SELECT l.so_line_id, l.qty, l.value FROM shipment_lines l JOIN shipments s ON s.id = l.shipment_id "
+                 "WHERE s.number = 'SH-2026-27-00003' AND s.tenant_id = 1 ORDER BY l.so_line_id") == [
+            (2, Decimal("3"), Decimal("7.50")), (3, Decimal("2"), Decimal("5.00"))]
+        assert q("SELECT id, shipped_qty FROM so_lines ORDER BY id") == [
+            (1, 4), (2, 3), (3, 2), (4, 0), (5, 0), (6, 1), (7, 6)]
+        assert q("SELECT tenant_id, prefix, last FROM doc_counters WHERE prefix LIKE 'SH-%' ORDER BY 1, 2") == [
+            (1, "SH-2025-26", 1), (1, "SH-2026-27", 4), (2, "SH-2026-27", 1)]
+        # every SO_SHIP posting that is not a reversal is one shipment's, as the code keeps it from now on
+        assert q("SELECT m.id FROM stock_ledger m WHERE m.ref_type = 'SO_SHIP' AND m.reverses_id IS NULL AND NOT EXISTS "
+                 "(SELECT 1 FROM shipment_lines l WHERE l.ledger_id = m.id)") == []
+        assert q("SELECT e.id FROM journal_entries e WHERE e.ref_type = 'SO_SHIP' AND e.reverses_id IS NULL AND NOT EXISTS "
+                 "(SELECT 1 FROM shipments s WHERE s.entry_id = e.id)") == []
+        with pytest.raises(sa.exc.IntegrityError, match="ck_so_lines_shipped"):
+            c.execute(sa.text("UPDATE so_lines SET shipped_qty = 5 WHERE id = 1"))
+    assert alembic(scratch, "downgrade", BEFORE_SHIPMENTS).returncode == 0
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT to_regclass('shipments')")).scalar() is None
+        assert c.execute(sa.text("SELECT count(*) FROM doc_counters WHERE prefix LIKE 'SH-%'")).scalar() == 0
+
+
+@pytest.mark.parametrize("orders, refusal", [
+    ([(1, "shipped", [(1, "4"), (2, "1")], [{"day": "2026-11-01", "qtys": ["4"]}])],
+     "SO-1 of company 1: 1 shipment movements for 2 lines"),
+    ([(1, "shipped", [(1, "4")], [{"day": "2026-11-01", "entry": False}])],
+     "SO-1 of company 1: 1 shipments of stock but 0 shipment entries"),
+    ([(1, "shipped", [(1, "4")], [{"day": "2026-11-01", "qtys": ["3"]}])],
+     "SO-1 of company 1, shipment 1: items or quantities differ from the order's lines"),
+    ([(1, "shipped", [(1, "4")], [{"day": "2026-11-01", "cogs": "9.00"}])],
+     "SO-1 of company 1, shipment 1: its entry's cost of goods sold 9.00 is not its stock value 10.00"),
+    ([(1, "shipped", [(1, "4")], [])], "SO-1 of company 1 (shipped): 0 shipments not reversed"),
+    ([(1, "confirmed", [(1, "4")], [{"day": "2026-11-01"}])], "SO-1 of company 1 (confirmed): 1 shipments not reversed"),
+    ([(1, "shipped", [(1, "4")], [{"day": "2026-11-01"}, {"day": "2026-11-02", "reversed": True}])],
+     "SO-1 of company 1 (shipped): 1 shipments not reversed, not its last"),
+], ids=["movements per line", "no entry", "quantities", "entry amount", "shipped with none", "confirmed with one",
+        "open run not last"])
+def test_migration_refuses_shipments_it_cannot_map_and_changes_nothing(scratch, orders, refusal):
+    assert alembic(scratch, "upgrade", BEFORE_SHIPMENTS).returncode == 0
+    ids = Seq()
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        for so, status, lines, runs in orders:
+            seed_shipped(c, ids, 1, so, status, lines, runs)
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode != 0 and refusal in r.stderr and "Nothing was changed" in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == BEFORE_SHIPMENTS
+        assert c.execute(sa.text("SELECT to_regclass('shipments')")).scalar() is None
+
+
+def test_migration_downgrade_refuses_an_order_shipped_in_parts_and_changes_nothing(scratch):
+    assert alembic(scratch, "upgrade", BEFORE_SHIPMENTS).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        seed_shipped(c, Seq(), 1, 1, "shipped", [(1, "4")], [{"day": "2026-11-01"}])
+        c.commit()
+    assert alembic(scratch, "upgrade", "f8f4a6ec807e").returncode == 0
+    with conn(scratch) as c:
+        c.execute(sa.text("UPDATE so_lines SET shipped_qty = 1 WHERE id = 1"))   # as a partial shipment leaves it
+        c.commit()
+    r = alembic(scratch, "downgrade", BEFORE_SHIPMENTS)
+    assert r.returncode != 0 and "sales orders shipped in parts: SO-1 of company 1" in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == "f8f4a6ec807e"
 
 
 # ---------------------------------------------------------------- DB-enforced guarantees

@@ -84,7 +84,11 @@ books end where they were before it.
   if the PO would then be paid more than it owes; 409 for a held or rejected bill.
 - `POST /sales-orders/{id}/shipment/reverse`: the stock comes back at the cost it left with and the COGS entry is
   reversed; the order is `confirmed` again, its stock reserved again, and can ship again. Only a `shipped` order: once invoiced it needs a
-  credit note (roadmap 1.7); 409 "Order is invoiced, expected shipped".
+  credit note (roadmap 1.7); 409 "Order is invoiced, expected shipped". Every shipment is recorded (roadmap 1.3;
+  `GET /sales-orders/{id}/shipments`: number, warehouse, posting_date, value (its cost of goods sold), status `posted`
+  or `reversed`, who posted it, and per line the order line, item, qty and value); shipments posted before these
+  records existed were recorded by the migration. Shipment numbers run per company and Indian financial year (April
+  to March): `SH-2026-27-00001`, at most 16 characters, without gaps (a refused posting uses no number).
 - `POST /production-orders/{id}/completion/reverse`: the components come back at the cost they left with, the finished
   goods go back out at the cost they came in with (same rule as a receipt: none of them may have left that warehouse
   since, else 409), and the order is `released` again and can be completed again.

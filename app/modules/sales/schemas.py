@@ -28,3 +28,12 @@ def so_dict(so):
             "status": so.status, "net_total": so.net_total, "tax_total": so.tax_total, "total": total, "paid": paid,
             "due": total - paid,
             "lines": [{"item_id": l.item_id, "qty": l.qty, "unit_price": l.unit_price} for l in so.lines]}
+
+
+def shipment_dict(s):
+    """A shipment: number, warehouse, posting date, cost of goods sold (value), status (posted or reversed), who posted
+    it, and its lines (the order line each ships, qty and the cost it left stock with)."""
+    return {"id": s.id, "number": s.number, "so_id": s.so_id, "warehouse_id": s.warehouse_id,
+            "posting_date": s.entry_date, "value": s.value, "status": s.status, "created_by": s.created_by,
+            "lines": [{"id": l.id, "so_line_id": l.so_line_id, "item_id": l.item_id, "qty": l.qty, "value": l.value}
+                      for l in s.lines]}

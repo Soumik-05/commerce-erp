@@ -1,4 +1,7 @@
-"""Document numbers per tenant and prefix (PO-00001, MO-00001, SO-00001)."""
+"""Document numbers per tenant and prefix (PO-00001, MO-00001, SO-00001), or per tenant, prefix and financial year
+(SH-2026-27-00001: shipments, roadmap 1.3)."""
+from datetime import date
+
 from sqlalchemy import ForeignKey, Integer, String, UniqueConstraint, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -12,14 +15,24 @@ class DocCounter(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "prefix"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
-    prefix: Mapped[str] = mapped_column(String(10))
+    prefix: Mapped[str] = mapped_column(String(20))   # the series: "SO", or "SH-2026-27" for a yearly one
     last: Mapped[int] = mapped_column(Integer, default=0)
 
 
-def next_number(db: Session, tenant_id: int, prefix: str) -> str:
-    """The next number of prefix in the company, its counter row locked until the transaction ends. The first one:
+def fy_label(day: date) -> str:
+    """The Indian financial year (April to March) that day falls in: "2026-27" for 2026-04-01 to 2027-03-31. GST wants
+    invoice and delivery challan numbers in a series unique per financial year (rules 46 and 55)."""
+    start = day.year if day.month >= 4 else day.year - 1
+    return f"{start}-{(start + 1) % 100:02d}"
+
+
+def next_number(db: Session, tenant_id: int, prefix: str, year: str | None = None) -> str:
+    """The next number of prefix in the company, its counter row locked until the transaction ends; with year (a
+    fy_label), of that year's own series: SH-2026-27-00001, at most 16 characters up to 99 999 a year. The number
+    belongs to the posting's transaction, so a refused posting rolls it back and a series has no gaps. The first one:
     two requests at once both find no counter; the losing insert waits for the winner and does nothing, then both
     take the one row in turn (R8), so neither answers 500."""
+    prefix = f"{prefix}-{year}" if year else prefix
     counter = select(DocCounter).where(DocCounter.tenant_id == tenant_id, DocCounter.prefix == prefix).with_for_update()
     row = db.scalar(counter)
     if row is None:

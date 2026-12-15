@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.audit import audit
 from app.core.context import Ctx
 from app.core.errors import DomainError
-from app.core.numbering import next_number
+from app.core.numbering import fy_label, next_number
 from app.core.types import MAX_DOC_TOTAL
 from app.modules.catalog import service as catalog
 from app.modules.finance import service as finance
@@ -16,7 +16,7 @@ from app.modules.identity import service as identity
 from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
 
-from .models import SalesOrder, SOLine
+from .models import SalesOrder, Shipment, ShipmentLine, SOLine
 
 CENT = Decimal("0.01")
 log = logging.getLogger("erp.sales")
@@ -117,6 +117,7 @@ def cancel(db: Session, ctx: Ctx, so_id: int, reason: str):
 
 
 def ship(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None):
+    """Ships the whole order from its warehouse: one shipment document (roadmap 1.3)."""
     so = get_so(db, ctx, so_id)
     _move(so, "confirmed", "shipped")
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
@@ -128,13 +129,32 @@ def ship(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None):
                     missing)
         raise DomainError(409, "This order's stock is not reserved", {"code": "reservation_missing", "line_ids": missing})
     inventory.unreserve(db, ctx, "SO", so.id, "CONSUME")   # frees exactly what the issues below take
-    cogs = Decimal("0")
-    for ln in sorted(so.lines, key=lambda l: l.item_id):  # rows locked above; ledger in item order
-        cogs += inventory.issue(db, ctx, ln.item_id, so.warehouse_id, ln.qty, "SO_SHIP", so.id, entry_date=day).value
-    finance.post_journal(db, ctx.tenant_id, "SO_SHIP", so.id, f"Shipped {so.number}",
-                         [("5000", cogs, 0), ("1200", 0, cogs)], entry_date=day, user_id=ctx.user_id)
-    audit(db, ctx, "sales_order", so.id, "ship", {"cogs": str(cogs), "posting_date": day.isoformat()})
+    shipment = _post_shipment(db, ctx, so, so.warehouse_id, [(ln, ln.qty) for ln in so.lines], day)
+    audit(db, ctx, "sales_order", so.id, "ship", {"shipment_id": shipment.id, "number": shipment.number,
+          "cogs": str(shipment.value), "posting_date": day.isoformat()})
     return so
+
+
+def _post_shipment(db: Session, ctx: Ctx, so: SalesOrder, wh_id: int, lines: list[tuple[SOLine, Decimal]],
+                   day: date) -> Shipment:
+    """Issues each (order line, qty) from wh_id at its moving-average cost, posts the cost of goods sold (Dr 5000 /
+    Cr 1200, SO_SHIP of the order) and records the shipment; the lines' shipped_qty grows by what shipped. The stock
+    rows are locked and the reservation consumed already. The number comes last (its counter row is the last lock)."""
+    cogs, rows = Decimal("0"), []
+    for ln, qty in sorted(lines, key=lambda x: (x[0].item_id, x[0].id)):   # rows locked; ledger in item order
+        moved = inventory.issue(db, ctx, ln.item_id, wh_id, qty, "SO_SHIP", so.id, entry_date=day)
+        cogs += moved.value
+        rows.append(ShipmentLine(tenant_id=ctx.tenant_id, so_line_id=ln.id, item_id=ln.item_id, qty=qty,
+                                 value=moved.value, ledger_id=moved.ledger_id))
+        ln.shipped_qty += qty
+    number = next_number(db, ctx.tenant_id, "SH", fy_label(day))
+    entry = finance.post_journal(db, ctx.tenant_id, "SO_SHIP", so.id, f"Shipped {so.number} ({number})",
+                                 [("5000", cogs, 0), ("1200", 0, cogs)], entry_date=day, user_id=ctx.user_id)
+    shipment = Shipment(tenant_id=ctx.tenant_id, number=number, so_id=so.id, warehouse_id=wh_id, entry_date=day,
+                        value=cogs, entry_id=entry.id, created_by=ctx.user_id, lines=rows)
+    db.add(shipment)
+    db.flush()
+    return shipment
 
 
 def invoice(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None):
@@ -167,6 +187,18 @@ def receive_payment(db: Session, ctx: Ctx, so_id: int, amount: Decimal, posting_
     return so
 
 
+def shipments(db: Session, tenant_id: int, so_id: int) -> list[Shipment]:
+    """The order's shipments, oldest first, lines loaded."""
+    so = find_so(db, tenant_id, so_id)
+    return list(db.scalars(select(Shipment).where(Shipment.tenant_id == tenant_id, Shipment.so_id == so.id)
+                           .options(selectinload(Shipment.lines)).order_by(Shipment.id)))
+
+
+def _posted_shipments(db: Session, tenant_id: int, so_id: int) -> list[Shipment]:
+    return list(db.scalars(select(Shipment).where(Shipment.tenant_id == tenant_id, Shipment.so_id == so_id,
+                                                  Shipment.status == "posted").order_by(Shipment.id)))
+
+
 def reverse_shipment(db: Session, ctx: Ctx, so_id: int, reason: str, posting_date: date | None = None):
     """Undoes the order's shipment: the stock comes back at the cost it left with, the COGS entry is reversed, and the
     order is confirmed again, its stock reserved again (it can ship again). Only before it is invoiced: an invoice needs
@@ -174,18 +206,40 @@ def reverse_shipment(db: Session, ctx: Ctx, so_id: int, reason: str, posting_dat
     so = get_so(db, ctx, so_id)
     if so.status != "shipped":
         raise DomainError(409, f"Order is {so.status}, expected shipped")
-    moves = inventory.open_movements(db, ctx.tenant_id, ["SO_SHIP"], so.id)
-    identity.ensure_may_reverse(ctx, {m.user_id for m in moves})
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
-    value = inventory.reverse(db, ctx, [m.id for m in moves], entry_date=day)
-    inventory.reserve(db, ctx, "SO", so.id, _reservation(so))   # the stock that came back covers it
-    for p in finance.postings(db, ctx.tenant_id, "SO_SHIP", so.id):
-        if not p["reversed"]:
-            finance.reverse_entry(db, ctx, p["id"], f"Reversal of shipment {so.number}", entry_date=day)
+    posted = _posted_shipments(db, ctx.tenant_id, so.id)
+    if len(posted) != 1:   # only data written by hand: an order shipped whole has one shipment
+        raise RuntimeError(f"sales order {so.id} has {len(posted)} posted shipments")
+    _reverse(db, ctx, so, posted[0].id, reason, posting_date)
     so.status = "confirmed"
-    audit(db, ctx, "sales_order", so.id, "reverse_shipment",
-          {"reason": reason, "value": str(value), "posting_date": day.isoformat()})
     return so
+
+
+def _reverse(db: Session, ctx: Ctx, so: SalesOrder, shipment_id: int, reason: str, posting_date: date | None):
+    """Reverses one posted shipment of the order (locked already): its movements come back at the value they left with,
+    its entry is reversed, its quantities are reserved again at its warehouse (the stock that came back covers them)
+    and no longer count as shipped."""
+    shipment = db.scalar(select(Shipment).where(Shipment.tenant_id == ctx.tenant_id, Shipment.id == shipment_id,
+                                                Shipment.so_id == so.id)
+                         .with_for_update().execution_options(populate_existing=True))
+    if shipment is None:
+        raise DomainError(404, "Shipment not found")
+    if shipment.status == "reversed":
+        raise DomainError(409, "Already reversed")
+    identity.ensure_may_reverse(ctx, {shipment.created_by})
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
+    value = inventory.reverse(db, ctx, [ln.ledger_id for ln in shipment.lines], entry_date=day)
+    inventory.reserve(db, ctx, "SO", so.id, [inventory.ReservationLine(ln.so_line_id, ln.item_id,
+                                                                       shipment.warehouse_id, ln.qty)
+                                             for ln in shipment.lines])
+    finance.reverse_entry(db, ctx, shipment.entry_id, f"Reversal of shipment {shipment.number} of {so.number}",
+                          entry_date=day)
+    by_id = {ln.id: ln for ln in so.lines}
+    for ln in shipment.lines:
+        by_id[ln.so_line_id].shipped_qty -= ln.qty
+    shipment.status = "reversed"
+    audit(db, ctx, "sales_order", so.id, "reverse_shipment", {"shipment_id": shipment.id, "number": shipment.number,
+          "reason": reason, "value": str(value), "posting_date": day.isoformat()})
+    return shipment
 
 
 def payments(db: Session, tenant_id: int, so_id: int) -> list[dict]:

@@ -94,6 +94,8 @@ tests/
 | po_lines | procurement | |
 | sales_orders | sales | |
 | so_lines | sales | |
+| shipments | sales | a sales order's shipments (roadmap 1.3) |
+| shipment_lines | sales | |
 | accounts | finance | |
 | journal_entries | finance | append-only; only finance writes it |
 | journal_lines | finance | append-only; only finance writes it |

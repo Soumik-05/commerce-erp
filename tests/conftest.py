@@ -521,6 +521,29 @@ def one_of_each(client, w, day) -> dict[str, tuple[str, dict]]:
             "customer payment": (f"/sales-orders/{sold('ship', 'invoice')}/payments", {"amount": "100"})}
 
 
+def assert_shipments_match_postings():
+    """Roadmap 1.3, in the test's database: every SO_SHIP stock movement and journal entry that is not a reversal is
+    exactly one shipment's (a line's ledger_id, a shipment's entry_id, of the same order and company); a shipment is
+    reversed exactly when its entry and movements are; and every order line's shipped_qty is what its posted shipments
+    hold."""
+    from app.core.db import engine
+    q = lambda c, sql: c.execute(sa.text(sql)).all()
+    with engine.connect() as c:
+        assert q(c, """SELECT m.id FROM stock_ledger m WHERE m.ref_type = 'SO_SHIP' AND m.reverses_id IS NULL
+                       AND (SELECT count(*) FROM shipment_lines l JOIN shipments s ON s.id = l.shipment_id
+                            WHERE l.ledger_id = m.id AND s.so_id = m.ref_id AND s.tenant_id = m.tenant_id) != 1""") == []
+        assert q(c, """SELECT e.id FROM journal_entries e WHERE e.ref_type = 'SO_SHIP' AND e.reverses_id IS NULL
+                       AND (SELECT count(*) FROM shipments s WHERE s.entry_id = e.id AND s.so_id = e.ref_id
+                            AND s.tenant_id = e.tenant_id) != 1""") == []
+        assert q(c, """SELECT s.id FROM shipments s
+                       WHERE (s.status = 'reversed') != EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_id = s.entry_id)
+                          OR EXISTS (SELECT 1 FROM shipment_lines l WHERE l.shipment_id = s.id AND (s.status = 'reversed')
+                                     != EXISTS (SELECT 1 FROM stock_ledger r WHERE r.reverses_id = l.ledger_id))""") == []
+        assert q(c, """SELECT l.id FROM so_lines l WHERE l.shipped_qty != coalesce((
+                         SELECT sum(sl.qty) FROM shipment_lines sl JOIN shipments s ON s.id = sl.shipment_id
+                         WHERE sl.so_line_id = l.id AND s.status = 'posted'), 0)""") == []
+
+
 def po(client, w, price="10", qty="2", h=None):
     r = client.post("/purchase-orders", headers=h or w["h"], json={"vendor_id": w["vendor"], "lines": [
         {"item_id": w["steel"], "qty": qty, "unit_price": price}]})

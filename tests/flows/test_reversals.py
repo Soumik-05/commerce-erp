@@ -134,8 +134,10 @@ def test_a_reversal_adds_exact_opposites_and_changes_nothing_posted(client, shop
     [a] = audited(client, w["h"], "reverse_shipment")
     assert (a["entity"], a["entity_id"], a["user_id"]) == ("sales_order", so, acct)
     cogs = sum(Decimal(o.debit) for o in entries if o.code == "5000")
+    [shipment] = client.get(f"/sales-orders/{so}/shipments", headers=w["h"]).json()   # the shipment reversed (1.3)
     assert {**a["detail"], "value": Decimal(a["detail"]["value"])} == {
-        "reason": "posted by mistake", "value": cogs, "posting_date": str(reversal[0].entry_date)}
+        "reason": "posted by mistake", "value": cogs, "posting_date": str(reversal[0].entry_date),
+        "shipment_id": shipment["id"], "number": shipment["number"]}
 
 
 def test_a_shipment_is_reversed_once_and_only_before_it_is_invoiced(client, shop):

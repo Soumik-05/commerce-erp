@@ -165,3 +165,48 @@ def test_reservations_are_append_only_even_for_the_owner(client, world):
             c.execute(sa.text(statement))
     with engine.connect() as c:
         assert c.execute(sa.text("SELECT count(*) FROM stock_reservations")).scalar() == 1
+
+
+def test_shipments_hold_only_what_the_code_writes_even_for_the_owner(client, world):
+    """Roadmap 1.3: an order line never counts more shipped than ordered, nor less than nothing; a shipment is posted or
+    reversed, at a value of 0 or more, by a user of its company, for an order of its company, and its entry is no other
+    shipment's; a shipment line ships more than 0 by a stock movement no other line has. The API never reaches these."""
+    from app.core.db import engine
+    w, h = world, world["h"]
+    stock_up(client, w)
+    so = client.post("/sales-orders", headers=h, json={"customer_id": w["cust"], "warehouse_id": w["wh"],
+                     "lines": [{"item_id": w["steel"], "qty": "5", "unit_price": "20"}]}).json()
+    assert client.post(f"/sales-orders/{so['id']}/confirm", headers=h).status_code == 200
+    assert client.post(f"/sales-orders/{so['id']}/ship", headers=h).status_code == 200
+    other = signup(client, "Other Co", "other@other.com")
+    theirs = client.post("/partners", headers=other, json={"kind": "customer", "name": "C"}).json()["id"]
+    wh = client.post("/warehouses", headers=other, json={"code": "W", "name": "W"}).json()["id"]
+    item = client.post("/items", headers=other, json={"sku": "S", "name": "S", "kind": "raw"}).json()["id"]
+    their_so = client.post("/sales-orders", headers=other, json={"customer_id": theirs, "warehouse_id": wh,
+                           "lines": [{"item_id": item, "qty": "1", "unit_price": "1"}]}).json()["id"]
+    with engine.connect() as c:
+        ids = dict(c.execute(sa.text("SELECT email, id FROM users")).all())
+        s, entry, line, ledger = c.execute(sa.text(
+            "SELECT s.id, s.entry_id, l.id, l.ledger_id FROM shipments s JOIN shipment_lines l ON l.shipment_id = s.id")).one()
+        p = {"so": so["id"], "s": s, "entry": entry, "line": line, "ledger": ledger, "stranger": ids["other@other.com"],
+             "their_so": their_so}
+        copy = ("INSERT INTO shipments (tenant_id, number, so_id, warehouse_id, entry_date, value, entry_id, status, "
+                "created_by, created_at) SELECT tenant_id, 'SH-X', {so}, warehouse_id, entry_date, value, {entry}, status, "
+                "created_by, now() FROM shipments WHERE id = :s")
+        receipt_entry = "(SELECT min(id) FROM journal_entries WHERE ref_type = 'PO_RECEIPT')"   # no shipment's
+        copy_line = ("INSERT INTO shipment_lines (tenant_id, shipment_id, so_line_id, item_id, qty, value, ledger_id) "
+                     "SELECT tenant_id, (SELECT id FROM shipments WHERE number = 'SH-X'), so_line_id, item_id, qty, value, "
+                     "ledger_id FROM shipment_lines WHERE id = :line")
+        refused(c, "uq_shipment_lines_ledger_id", copy.format(so="so_id", entry=receipt_entry), copy_line, **p)
+        for constraint, statement in (
+                ("ck_so_lines_shipped", "UPDATE so_lines SET shipped_qty = qty + 1 WHERE so_id = :so"),
+                ("ck_so_lines_shipped", "UPDATE so_lines SET shipped_qty = -1 WHERE so_id = :so"),
+                ("ck_shipments_status", "UPDATE shipments SET status = 'void' WHERE id = :s"),
+                ("ck_shipments_value", "UPDATE shipments SET value = -1 WHERE id = :s"),
+                ("fk_shipments_created_by", "UPDATE shipments SET created_by = :stranger WHERE id = :s"),
+                ("fk_shipments_so_id", "UPDATE shipments SET so_id = :their_so WHERE id = :s"),
+                ("uq_shipments_entry_id", copy.format(so="so_id", entry="entry_id")),
+                ("ck_shipment_lines_qty", "UPDATE shipment_lines SET qty = 0 WHERE id = :line"),
+                ("ck_shipment_lines_value", "UPDATE shipment_lines SET value = -1 WHERE id = :line")):
+            refused(c, constraint, statement, **p)
+        c.rollback()

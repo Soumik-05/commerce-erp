@@ -9,7 +9,7 @@ from app.core.idempotency import _run
 from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
 from . import service as sales
-from .schemas import SOCancelIn, SOIn, so_dict
+from .schemas import SOCancelIn, SOIn, shipment_dict, so_dict
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
@@ -68,6 +68,13 @@ def pay_so(so_id: int, b: PaymentIn, ctx: Ctx = Depends(require("finance.write")
            db: Session = Depends(get_db), key: str | None = Idem):
     return _run(db, ctx, key, f"so.pay.{so_id}", lambda: sales.receive_payment(db, ctx, so_id, b.amount, b.posting_date),
                 so_dict, b.model_dump_json(exclude_none=True))
+
+
+@router.get("/sales-orders/{so_id}/shipments")
+def so_shipments(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
+    """The order's shipments, oldest first: id (to reverse one), number, warehouse, posting_date, value (cost of goods
+    sold), status (posted or reversed), who posted it, and its lines."""
+    return out([shipment_dict(s) for s in sales.shipments(db, ctx.tenant_id, so_id)])
 
 
 @router.post("/sales-orders/{so_id}/shipment/reverse")
