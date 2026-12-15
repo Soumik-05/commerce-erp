@@ -49,6 +49,7 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;     # the connecting address; a value the client sent is dropped
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Request-ID $request_id;         # one id in the proxy's log and the API's
+        proxy_connect_timeout 5s;     # same network: a connect takes ms; a stopped API answers 503 in 5 s, not 60 (R26)
         proxy_read_timeout 120s;
     }
     location /imports/ {
@@ -60,6 +61,7 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Request-ID $request_id;
+        proxy_connect_timeout 5s;
         proxy_read_timeout 120s;
     }
 

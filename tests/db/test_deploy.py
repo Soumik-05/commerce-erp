@@ -191,6 +191,18 @@ def test_the_proxy_answers_503_like_the_app_while_the_api_is_down():
     assert f"""return 503 '{{"detail":"{UNAVAILABLE}"}}';""" in block(s, r"location @unavailable")
 
 
+def test_the_proxy_gives_up_on_a_stopped_api_within_seconds():
+    """The API is on the proxy's Docker network, where a connect takes milliseconds. With nginx's default (60 s), a
+    stopped API kept every request waiting a minute for the 503 (R26); scripts/ci_docker.sh times the 503."""
+    s = https_server()
+    locations = re.findall(r"location\s+(/\S*)\s*\{", s)
+    assert sorted(locations) == ["/", "/imports/"]
+    for loc in locations:
+        b = block(s, r"location\s+" + re.escape(loc))
+        assert "proxy_pass $api;" in b, loc
+        assert re.findall(r"proxy_connect_timeout\s+(\d+)s;", b) == ["5"], loc
+
+
 def test_answers_made_by_the_proxy_carry_the_apps_security_headers():
     from app.main import CONTENT_SECURITY_POLICY
     s = https_server()

@@ -260,7 +260,8 @@ Compose publishes only the proxy (nginx, unprivileged image); the API, PostgreSQ
   compose; the `edge` network gives other containers addresses from a range that excludes it). PostgreSQL and Valkey
   are on an internal network the proxy cannot reach.
 - Each request gets the proxy's `X-Request-ID`, logged as `rid=` by the proxy and the API. While the API is down or
-  restarting, the proxy answers `503 {"detail": "Temporarily unavailable; try again shortly"}`.
+  restarting, the proxy answers `503 {"detail": "Temporarily unavailable; try again shortly"}`, within 5 seconds (its
+  connect timeout to the API).
 - `./scripts/ci_docker.sh` (CI's docker job; locally with Docker and bash, Git Bash on Windows) builds the image, starts
   the stack as a throwaway compose project with secrets and a self-signed certificate made for that run, checks all of
   the above (non-root API and proxy, `SELECT current_user` is `erp_app`, nothing but the proxy published, redirect,

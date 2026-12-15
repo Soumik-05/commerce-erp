@@ -128,9 +128,11 @@ test "$(header strict-transport-security)" = "max-age=31536000" && test "$(heade
   && test "$(header content-security-policy)" = "$CSP" || fail "the proxy's 413 lacks the security headers"
 RID413=$(header x-request-id)
 [[ "$RID413" =~ ^[0-9a-f]{32}$ ]] || fail "the proxy's 413 has no request id"
-head -c 2097152 /dev/zero | code --http1.1 -H 'Content-Type: application/json' -H 'Transfer-Encoding: chunked' \
+# Chunked: 64 KiB over the limit, so the client has sent it all when the 413 comes (R26: with 1 MiB still unsent,
+# Docker Desktop's port forwarding lost the proxy's answer and the request stalled; the proxy had logged its 413).
+head -c 1114112 /dev/zero | code --http1.1 -H 'Content-Type: application/json' -H 'Transfer-Encoding: chunked' \
   --data-binary @- "$BASE/auth/login" > "$work/status"
-test "$(cat "$work/status")" = 413 || fail "a 2 MiB chunked body: $(cat "$work/status")"
+test "$(cat "$work/status")" = 413 || fail "a 1 MiB + 64 KiB chunked body: $(cat "$work/status")"
 head -c 7340032 /dev/zero | code -H 'Content-Type: application/octet-stream' --data-binary @- "$BASE/imports/preview" > "$work/status"
 test "$(cat "$work/status")" = 413 || fail "7 MiB to /imports/preview: $(cat "$work/status")"
 head -c 3145728 /dev/zero | code -H 'Content-Type: application/octet-stream' --data-binary @- "$BASE/imports/preview" > "$work/status"
@@ -183,10 +185,12 @@ ok "sign-in answers 503 while Redis is down (never unlimited), the API stays up,
 
 echo "== the API down: the proxy answers 503 in the app's shape"
 docker compose stop api > /dev/null 2>&1
+t0=$SECONDS
 test "$(code "$BASE/health")" = 503 || fail "with the API stopped"
+[ $((SECONDS - t0)) -le 15 ] || fail "the proxy took $((SECONDS - t0)) s to give up on the stopped API (connect timeout 5 s)"
 test "$(cat "$work/answer")" = '{"detail":"Temporarily unavailable; try again shortly"}' || fail "the proxy's 503 answer"
 test "$(header strict-transport-security)" = "max-age=31536000" || fail "the proxy's 503 lacks HSTS"
 test "$(header content-security-policy)" = "$CSP" || fail "the proxy's 503 lacks the Content-Security-Policy"
 docker compose start api > /dev/null 2>&1
 wait_healthy
-ok "503 with the app's message while the API is down; back once it is up"
+ok "503 with the app's message within seconds while the API is down; back once it is up"
