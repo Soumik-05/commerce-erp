@@ -413,8 +413,18 @@ R15-R17, and R23 if nothing recurred. One commit per risk, each with its tests a
   report. R15 (a): on PostgreSQL the API refuses to start, in production as in dev, unless the database is at the
   Alembic head, and says to run `alembic upgrade head`. R11 (b): `ref_type` gets a CHECK of its current values too; a
   new document type adds its value through a migration. Each migration checks existing data first.
-- Status: in progress. Done: R9 and R13 (register only), R16, R17, R15, R8, R10 (by decision), R11, R14. Found meanwhile:
-  R25 (an order invoiced at 0 never becomes paid), open.
+- Status: done (2026-12-15). R9 and R13 were already fixed (commits "Register: R9 was fixed in 0.2.8; roadmap 0.2.10
+  closes the open risks", "Register: R13 was fixed in 0.2.8"). Fixed, each in one commit with its tests and register
+  status: R16 ("Fix R16: robust login timing test, exact pins, no unused package, one filtered warning"), R17 ("Fix
+  R17: README says where tests run and that PITR exists"), R15 ("Fix R15: Alembic-only schema on PostgreSQL in every
+  mode; requirements need production.read"), R8 ("Fix R8: concurrent first numbers and duplicate emails answer like
+  the checks, never 500"), R10 by decision ("Close R10: a zero-value posting keeps its entry, without lines"), R11
+  ("Fix R11: one-sided journal lines, CHECKs of the values the code writes, user keys") and R14 (c) ("Fix R14: a strict
+  Content-Security-Policy on every answer"). R23 stays open, watching: it recurred on 2026-12-15, a fresh process's
+  error cut short by pytest; a failure now shows its cause whole (commit "Tests show a failed assertion's values whole
+  (R23)"), and none came back in the full runs since. Found meanwhile: R25 (an order invoiced at 0 never becomes
+  paid), open until decided. Full runs on the dev PC (16 GB) use 2 to 4 workers: with 6 or more it ran short of
+  memory.
 
 ## Phase 1: order to cash
 
