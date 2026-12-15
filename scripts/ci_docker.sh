@@ -47,11 +47,14 @@ chmod 644 "$work/key.pem"                       # throwaway: the proxy's user (u
 export TLS_CERT_FILE="$work/cert.pem" TLS_KEY_FILE="$work/key.pem"
 
 BASE="https://localhost:$HTTPS_PORT"
-c() { curl -sS --cacert "$work/cert.pem" "$@"; }
+c() { curl -sS --max-time 60 --cacert "$work/cert.pem" "$@"; }   # a stalled request fails, never hangs the run (R26)
 # The status code; the answer's body and headers are kept in $work/answer and $work/headers.
 code() { c -o "$work/answer" -D "$work/headers" -w '%{http_code}' "$@"; }
 header() { tr -d '\r' < "$work/headers" | grep -i "^$1:" | cut -d' ' -f2- ; }
-api_log() { docker compose logs --no-color api 2> /dev/null; }
+# Is the pattern in a service's log? The log is saved to a file first: `grep -q` reading a pipe stops at the first
+# match, and the writer's SIGPIPE (141) then fails the pipeline under pipefail, at random (R26). No pipe into
+# grep -q, grep -m or head here (tests/db/test_deploy.py checks). Usage: in_log SERVICE [grep options] PATTERN
+in_log() { docker compose logs --no-color "$1" > "$work/log" 2> /dev/null; shift; grep -q "$@" "$work/log"; }
 wait_healthy() {
   for _ in $(seq 60); do c -fs -o /dev/null "$BASE/health" 2> /dev/null && return 0; sleep 3; done
   fail "no healthy API through the proxy at $BASE"
@@ -65,7 +68,7 @@ ok "the API answers through the proxy over HTTPS"
 
 echo "== users, roles and ports"
 for s in api proxy; do
-  image_user=$(docker inspect --format '{{.Config.User}}' "$(docker compose images -q "$s" | head -1)")
+  image_user=$(docker inspect --format '{{.Config.User}}' "$(docker compose images -q "$s" | sed -n 1p)")
   uid=$(in_api "$s" id -u)
   case "$image_user" in ""|root|0|0:*) fail "the $s image has no USER, or root: '$image_user'";; esac
   [[ "$uid" =~ ^[1-9][0-9]*$ ]] || fail "$s runs as uid '$uid'"
@@ -80,7 +83,7 @@ test "$(published proxy)" = "8080/tcp 8443/tcp " || fail "the proxy publishes '$
 ok "only the proxy is published (8443, 8080); the API, PostgreSQL and Valkey are not"
 
 echo "== TLS, redirect and headers"
-test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "http://localhost:$HTTP_PORT/app/?x=1")" \
+test "$(curl -s --max-time 60 -o /dev/null -w '%{http_code} %{redirect_url}' "http://localhost:$HTTP_PORT/app/?x=1")" \
   = "301 https://localhost:$HTTPS_PORT/app/?x=1" || fail "HTTP does not redirect to HTTPS"
 ok "HTTP redirects to HTTPS"
 tls() { openssl s_client -connect "localhost:$HTTPS_PORT" -servername localhost -CAfile "$work/cert.pem" "$@" < /dev/null > "$work/tls" 2>&1; }
@@ -100,8 +103,8 @@ test "$(header content-security-policy | wc -l)" -eq 1 || fail "Content-Security
 RID=$(header x-request-id)
 [[ "$RID" =~ ^[0-9a-f]{32}$ ]] || fail "X-Request-ID is not the proxy's id: $RID"
 sleep 1
-api_log | grep -q "rid=$RID GET /health -> 200" || fail "the API's log has no rid=$RID"
-docker compose logs --no-color proxy | grep -q "rid=$RID" || fail "the proxy's log has no rid=$RID"
+in_log api "rid=$RID GET /health -> 200" || fail "the API's log has no rid=$RID"
+in_log proxy "rid=$RID" || fail "the proxy's log has no rid=$RID"
 ok "HSTS added, the API's security headers kept (its Content-Security-Policy too), one request id in both logs"
 
 echo "== the UI under its Content-Security-Policy (R14)"
@@ -113,7 +116,7 @@ if [ ! -s "$work/scripts" ] || grep -qv ' src="/app/assets/' "$work/scripts"; th
   fail "the UI's scripts are not all its own files: $(cat "$work/scripts")"
 fi
 if grep -qiE '<style|[[:space:]](style|on[a-z]+)=' "$work/answer"; then fail "the UI page has inline style or a handler"; fi
-js=$(grep -o 'src="/app/assets/[^"]*\.js"' "$work/answer" | head -1 | cut -d'"' -f2)
+js=$(grep -o 'src="/app/assets/[^"]*\.js"' "$work/answer" | sed -n 1p | cut -d'"' -f2)
 test "$(code "$BASE$js")" = 200 && test "$(header content-security-policy)" = "$CSP" || fail "the UI's script $js"
 ok "the UI page and its script carry the policy; the page has no inline script, style or handler"
 
@@ -133,8 +136,8 @@ test "$(cat "$work/status")" = 413 || fail "7 MiB to /imports/preview: $(cat "$w
 head -c 3145728 /dev/zero | code -H 'Content-Type: application/octet-stream' --data-binary @- "$BASE/imports/preview" > "$work/status"
 test "$(cat "$work/status")" = 401 || fail "3 MiB to /imports/preview should reach the API (401 without a token): $(cat "$work/status")"
 sleep 1
-api_log | grep -q "POST /imports/preview -> 401" || fail "the API did not see the 3 MiB import"
-if api_log | grep -q -- "-> 413\|rid=$RID413"; then fail "an oversized body reached the API"; fi
+in_log api "POST /imports/preview -> 401" || fail "the API did not see the 3 MiB import"
+if in_log api -- "-> 413\|rid=$RID413"; then fail "an oversized body reached the API"; fi
 ok "1 MiB limit (declared and chunked), 6 MiB under /imports/; the API saw none of the refused bodies"
 
 echo "== the first admin; production settings"
@@ -157,7 +160,7 @@ ok "smoke test passed"
 
 echo "== rate limits: per real client IP (a client's X-Forwarded-For is ignored), kept in Redis, 503 while it is down"
 login() { code -H "X-Forwarded-For: $3" -d "username=$1&password=$2" "$BASE/auth/login"; }
-api_log | grep -q "Rate limits are kept in Redis (maxmemory 134217728 bytes, policy allkeys-lru)" || fail "Redis is not the limiter"
+in_log api "Rate limits are kept in Redis (maxmemory 134217728 bytes, policy allkeys-lru)" || fail "Redis is not the limiter"
 for i in 1 2 3 4 5; do test "$(login nobody@example.com "wrong-password-$i" "203.0.113.$i")" = 401 || fail "failed login $i"; done
 test "$(login nobody@example.com wrong-password-6 198.51.100.7)" = 429 || fail "a spoofed X-Forwarded-For dodged the lockout"
 ok "the lockout holds whatever X-Forwarded-For the client sends"
@@ -169,13 +172,13 @@ docker compose stop redis > /dev/null 2>&1
 test "$(login ci@example.com long-password-123 198.51.100.9)" = 503 || fail "sign-in with Redis down"
 grep -q "Temporarily unavailable; try again shortly" "$work/answer" || fail "the 503 answer"
 sleep 1
-api_log | grep -q "POST /auth/login -> 503" || fail "the 503 did not come from the API"
+in_log api "POST /auth/login -> 503" || fail "the 503 did not come from the API"
 c -fsS -o /dev/null "$BASE/health" || fail "the API went down with Redis"
 docker compose start redis > /dev/null 2>&1
-for _ in $(seq 60); do in_api redis valkey-cli ping 2> /dev/null | grep -q PONG && break; sleep 2; done
+for _ in $(seq 60); do test "$(in_api redis valkey-cli ping 2> /dev/null)" = PONG && break; sleep 2; done
 test "$(login ci@example.com long-password-123 198.51.100.10)" = 200 || fail "sign-in after Redis came back"
-api_log | grep -q "Rate limiter unavailable (Redis: " || fail "no log line for Redis being down"
-if api_log | grep -qF "$REDIS_PASSWORD"; then fail "REDIS_PASSWORD is in the API log"; fi
+in_log api "Rate limiter unavailable (Redis: " || fail "no log line for Redis being down"
+if in_log api -F "$REDIS_PASSWORD"; then fail "REDIS_PASSWORD is in the API log"; fi
 ok "sign-in answers 503 while Redis is down (never unlimited), the API stays up, the password stays out of the log"
 
 echo "== the API down: the proxy answers 503 in the app's shape"

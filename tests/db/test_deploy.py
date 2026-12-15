@@ -187,3 +187,40 @@ def test_the_proxy_runs_unprivileged_with_a_read_only_filesystem():
     # where it writes (the filled-in template, pid, request bodies over the buffer): tmpfs that the image's user owns
     assert sorted(t.split(":")[0] for t in p["tmpfs"]) == ["/etc/nginx/conf.d", "/tmp"]
     assert all("uid=101,gid=101" in t for t in p["tmpfs"])
+
+
+# --- the shell scripts (scripts/*.sh)
+# A reader that stops early (grep -q or -m, head) closes the pipe while the writer may still be writing; the writer
+# dies of SIGPIPE (141) and `set -o pipefail` makes the whole pipeline fail, at random, by how much was left (R26).
+EARLY_READER = re.compile(r"(?<!\|)\|(?!\|)\s*(grep\s+(-\w*[qm]\w*|--quiet|--max-count)|head)\b")
+
+
+def test_the_pattern_finds_a_pipe_into_a_reader_that_stops_early():
+    for bad in ('api_log | grep -q "x"', "logs proxy | grep -qF x", "a |grep -m1 x", "images -q s | head -1",
+                "ping | grep --quiet PONG"):
+        assert EARLY_READER.search(bad), bad
+    for good in ('grep -q "x" "$work/log"', "logs | grep -vF x", "a | grep -o x", "a | sed -n 1p", "x || head",
+                 "[ -s f ] || grep -qv x f"):
+        assert not EARLY_READER.search(good), good
+
+
+def test_no_script_with_pipefail_pipes_into_a_reader_that_stops_early():
+    found = []
+    for script in sorted((ROOT / "scripts").glob("*.sh")):
+        text = script.read_text(encoding="utf-8")
+        if "pipefail" not in text:
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            if not line.lstrip().startswith("#") and EARLY_READER.search(line):
+                found.append(f"{script.name}:{n}: {line.strip()}")
+    assert found == []
+
+
+def test_every_curl_in_the_scripts_has_a_time_limit():
+    """A request that stalls (the proxy, Docker's port forwarding) fails the check instead of hanging the run (R26)."""
+    calls = []
+    for script in sorted((ROOT / "scripts").glob("*.sh")):
+        for n, line in enumerate(script.read_text(encoding="utf-8").splitlines(), 1):
+            if re.search(r"(^|[\s($])curl\s", line) and not line.lstrip().startswith("#"):
+                calls.append((f"{script.name}:{n}", "--max-time " in line))
+    assert calls and [where for where, limited in calls if not limited] == []
