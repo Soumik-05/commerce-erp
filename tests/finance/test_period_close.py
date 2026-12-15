@@ -171,7 +171,7 @@ def entry(day, *lines):
     tenant, ids = account("1000")[1], {code: account(code)[0] for code, _, _ in lines}
     with engine.begin() as c:
         c.execute(sa.text("INSERT INTO journal_entries (id, tenant_id, ref_type, ref_id, memo, entry_date, created_at) "
-                          "VALUES (9001, :t, 'MANUAL', 1, 'by hand', :d, CURRENT_TIMESTAMP)"), {"t": tenant, "d": day})
+                          "VALUES (9001, :t, 'OPENING', 1, 'by hand', :d, CURRENT_TIMESTAMP)"), {"t": tenant, "d": day})
         for code, debit, credit in lines:
             c.execute(sa.text("INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) "
                               "VALUES (:t, 9001, :a, :dr, :cr)"), {"t": tenant, "a": ids[code], "dr": debit, "cr": credit})
@@ -187,7 +187,7 @@ def unbalance_the_books(day="2026-11-15"):
                ) if ON_PG else ("SELECT 1", "SELECT 1")
     owner_sql(off,
               "INSERT INTO journal_entries (id, tenant_id, ref_type, ref_id, memo, entry_date, created_at) "
-              "VALUES (9002, :t, 'MANUAL', 2, 'by hand', :d, CURRENT_TIMESTAMP)",
+              "VALUES (9002, :t, 'OPENING', 2, 'by hand', :d, CURRENT_TIMESTAMP)",
               "INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) VALUES (:t, 9002, :a, 5, 0)",
               on, params={"t": tenant, "d": day, "a": account("1000")[0]})
 

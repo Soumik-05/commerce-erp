@@ -5,7 +5,10 @@ from sqlalchemy import (Boolean, CheckConstraint, Date, DateTime, ForeignKey, In
                         text)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.db import Base, Money, Qty, Value, tenant_unique, tfk, utcnow
+from app.core.db import Base, Money, Qty, Value, one_of, tenant_unique, tfk, utcnow
+
+
+PO_STATUSES = ("draft", "approved", "partially_received", "received", "rejected", "cancelled")
 
 
 class PurchaseOrder(Base):
@@ -13,6 +16,8 @@ class PurchaseOrder(Base):
     (they credited AP; the migration counted them as billed). paid never exceeds it."""
     __tablename__ = "purchase_orders"
     __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("purchase_orders"),
+                      one_of("purchase_orders", "status", PO_STATUSES), tfk("purchase_orders", "created_by", "users"),
+                      tfk("purchase_orders", "approved_by", "users"),
                       tfk("purchase_orders", "vendor_id", "partners"),
                       CheckConstraint("paid >= 0 AND paid <= billed", name="ck_purchase_orders_paid"),
                       Index("ix_po_tenant_status", "tenant_id", "status"),
@@ -57,6 +62,7 @@ class GoodsReceipt(Base):
     as billed); later receipts post Dr Inventory / Cr GRNI and are billed."""
     __tablename__ = "goods_receipts"
     __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("goods_receipts"),
+                      tfk("goods_receipts", "created_by", "users"),
                       tfk("goods_receipts", "po_id", "purchase_orders"), tfk("goods_receipts", "warehouse_id", "warehouses"),
                       tfk("goods_receipts", "entry_id", "journal_entries"),
                       CheckConstraint("status IN ('posted', 'reversed')", name="ck_goods_receipts_status"),
@@ -107,6 +113,7 @@ class SupplierBill(Base):
     entry_id and entry_date (the posting date) are set when it posts; bill_date is the supplier's invoice date."""
     __tablename__ = "supplier_bills"
     __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("supplier_bills"),
+                      tfk("supplier_bills", "created_by", "users"), tfk("supplier_bills", "approved_by", "users"),
                       tfk("supplier_bills", "po_id", "purchase_orders"), tfk("supplier_bills", "vendor_id", "partners"),
                       tfk("supplier_bills", "entry_id", "journal_entries"),
                       CheckConstraint("status IN ('held', 'posted', 'rejected', 'reversed')", name="ck_supplier_bills_status"),

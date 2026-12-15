@@ -4,7 +4,7 @@ from decimal import Decimal
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.db import Base, Qty, Value, tenant_unique, tfk, utcnow
+from app.core.db import Base, Qty, Value, one_of, tenant_unique, tfk, utcnow
 
 
 class BOM(Base):
@@ -28,9 +28,13 @@ class BOMLine(Base):
     qty: Mapped[Decimal] = mapped_column(Qty)
 
 
+MO_STATUSES = ("draft", "released", "completed")
+
+
 class ProductionOrder(Base):
     __tablename__ = "production_orders"
     __table_args__ = (UniqueConstraint("tenant_id", "number"), tfk("production_orders", "item_id", "items"),
+                      one_of("production_orders", "status", MO_STATUSES),
                       tfk("production_orders", "warehouse_id", "warehouses"),
                       Index("ix_mo_tenant_status", "tenant_id", "status"))
     id: Mapped[int] = mapped_column(primary_key=True)

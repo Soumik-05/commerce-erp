@@ -1,0 +1,110 @@
+"""The schema is as strict as the code (R11): a journal line has exactly one side; every status, kind, type, role and
+ref_type has a CHECK listing the values the code writes; every user id names a user of the same company, and every
+audit row a company. Even the owner (erp_app could not get this far) cannot write a row the code never writes. The
+test databases are built by `alembic upgrade head`, so these are the migrations' constraints. PostgreSQL only."""
+import re
+
+import pytest
+import sqlalchemy as sa
+
+from tests.conftest import ON_PG, bill_received, make_widgets, signup, stock_up
+
+pytestmark = pytest.mark.skipif(not ON_PG, reason="needs PostgreSQL (TEST_DATABASE_URL)")
+
+
+def refused(c, constraint: str, *statements: str, **params):
+    """Each statement in one savepoint, which the named constraint must refuse (it is rolled back)."""
+    with pytest.raises(sa.exc.IntegrityError, match=rf'"({constraint})"'):
+        with c.begin_nested():
+            for statement in statements:
+                c.execute(sa.text(statement), params)
+
+
+def quoted(sql: str) -> list[str]:
+    return sorted(re.findall(r"'([^']*)'", sql))
+
+
+def test_rows_the_code_never_writes_are_refused_even_for_the_owner(client, world):
+    from app.core.db import engine
+    w, h = world, world["h"]
+    po = stock_up(client, w)                                       # PO, goods receipt, postings, stock, audit rows
+    bill_received(client, w, po["id"])
+    make_widgets(client, w, "2")
+    so = client.post("/sales-orders", headers=h, json={"customer_id": w["cust"], "warehouse_id": w["wh"],
+                     "lines": [{"item_id": w["widget"], "qty": "1", "unit_price": "500"}]}).json()
+    assert client.post(f"/sales-orders/{so['id']}/confirm", headers=h).status_code == 200
+    assert client.post(f"/sales-orders/{so['id']}/ship", headers={**h, "Idempotency-Key": "ship-1"}).status_code == 200
+    signup(client, "Other Co", "other@other.com")
+    with engine.connect() as c:
+        ids = dict(c.execute(sa.text("SELECT email, id FROM users")).all())
+        t = c.execute(sa.text("SELECT tenant_id FROM users WHERE email = 'admin@acme.com'")).scalar()
+        day = c.execute(sa.text("SELECT max(entry_date) FROM journal_entries")).scalar()
+        p = {"t": t, "admin": ids["admin@acme.com"], "stranger": ids["other@other.com"], "d": day}
+        entry = ("INSERT INTO journal_entries (id, tenant_id, ref_type, ref_id, memo, entry_date, created_at, user_id) "
+                 "VALUES (900001, :t, {ref}, 1, 'by hand', :d, now(), {user})")
+        line = ("INSERT INTO journal_lines (tenant_id, entry_id, account_id, debit, credit) "
+                "SELECT :t, 900001, id, {dr}, {cr} FROM accounts WHERE tenant_id = :t AND code = '1000'")
+        move = ("INSERT INTO stock_ledger (tenant_id, item_id, warehouse_id, qty_delta, value_delta, ref_type, ref_id, "
+                "user_id, entry_date, created_at) SELECT tenant_id, item_id, warehouse_id, qty_delta, value_delta, {ref}, "
+                "ref_id, {user}, entry_date, now() FROM stock_ledger WHERE tenant_id = :t ORDER BY id LIMIT 1")
+        audit = ("INSERT INTO audit_log (tenant_id, user_id, entity, entity_id, action, detail, created_at) "
+                 "VALUES ({tenant}, {user}, 'e', 1, 'a', '{{}}', now())")
+
+        # (a) a journal line has a debit or a credit, never both, never neither
+        refused(c, "ck_journal_lines_one_side", entry.format(ref="'OPENING'", user=":admin"),
+                line.format(dr=5, cr=5), **p)
+        refused(c, "ck_journal_lines_one_side", entry.format(ref="'OPENING'", user=":admin"),
+                line.format(dr=0, cr=0), **p)
+        # (b) only the values the code writes
+        for constraint, statement in (
+                ("ck_items_kind", "UPDATE items SET kind = 'service' WHERE tenant_id = :t"),
+                ("ck_partners_kind", "UPDATE partners SET kind = 'both' WHERE tenant_id = :t"),
+                ("ck_accounts_type", "UPDATE accounts SET type = 'revenue' WHERE tenant_id = :t"),
+                ("ck_users_role", "UPDATE users SET role = 'root' WHERE id = :admin"),
+                ("ck_purchase_orders_status", "UPDATE purchase_orders SET status = 'closed' WHERE tenant_id = :t"),
+                ("ck_production_orders_status", "UPDATE production_orders SET status = 'done' WHERE tenant_id = :t"),
+                ("ck_sales_orders_status", "UPDATE sales_orders SET status = 'returned' WHERE tenant_id = :t"),
+                ("ck_journal_entries_ref_type", entry.format(ref="'MANUAL'", user=":admin")),
+                ("ck_stock_ledger_ref_type", move.format(ref="'ADJUST'", user="user_id"))):
+            refused(c, constraint, statement, **p)
+        # (c) user ids name a user of the same company (another company's user is refused too), audit rows a company
+        for constraint, statement in (
+                ("fk_purchase_orders_created_by", "UPDATE purchase_orders SET created_by = :stranger WHERE tenant_id = :t"),
+                ("fk_purchase_orders_approved_by", "UPDATE purchase_orders SET approved_by = 999999 WHERE tenant_id = :t"),
+                ("fk_goods_receipts_created_by", "UPDATE goods_receipts SET created_by = :stranger WHERE tenant_id = :t"),
+                ("fk_supplier_bills_created_by", "UPDATE supplier_bills SET created_by = :stranger WHERE tenant_id = :t"),
+                ("fk_supplier_bills_approved_by", "UPDATE supplier_bills SET approved_by = :stranger WHERE tenant_id = :t"),
+                ("fk_journal_entries_user_id", entry.format(ref="'OPENING'", user=":stranger")),
+                ("fk_stock_ledger_user_id", move.format(ref="ref_type", user=":stranger")),
+                ("fk_idempotency_keys_user_id", "UPDATE idempotency_keys SET user_id = :stranger WHERE tenant_id = :t"),
+                ("fk_audit_log_user_id", audit.format(tenant=":t", user=":stranger")),
+                # a company that does not exist has no users either: whichever of the two keys is checked first
+                ("fk_audit_log_tenant_id|fk_audit_log_user_id", audit.format(tenant="999999", user=":admin"))):
+            refused(c, constraint, statement, **p)
+        # the rows the code wrote are all there, and each statement above was refused for that one reason
+        assert c.execute(sa.text(entry.format(ref="'OPENING'", user=":admin")), p).rowcount == 1
+        assert c.execute(sa.text(line.format(dr=5, cr=0)), p).rowcount == 1
+        assert c.execute(sa.text(line.replace("'1000'", "'1100'").format(dr=0, cr=5)), p).rowcount == 1
+        assert c.execute(sa.text(audit.format(tenant=":t", user=":admin")), p).rowcount == 1
+        c.rollback()
+
+
+def test_every_check_in_the_models_is_in_the_migrated_database_with_the_same_values(client):
+    """Alembic's check compares tables, columns, keys and indexes but not CHECK constraints: this does. The models'
+    CHECKs (the value lists of R11 among them) and the ones `alembic upgrade head` built must be the same, named alike
+    and listing the same values."""
+    import app.registry  # noqa: F401  every model
+    from app.core.db import Base, engine
+    model = {c.name: (t.name, quoted(str(c.sqltext))) for t in Base.metadata.tables.values()
+             for c in t.constraints if isinstance(c, sa.CheckConstraint)}
+    assert None not in model                                       # every CHECK is named, so migrations can name it
+    with engine.connect() as c:
+        rows = c.execute(sa.text("SELECT conname, conrelid::regclass::text, pg_get_constraintdef(oid) FROM pg_constraint "
+                                 "WHERE contype = 'c' AND connamespace = 'public'::regnamespace")).all()
+    assert {name: (table, quoted(definition)) for name, table, definition in rows} == model
+
+
+def test_the_roles_the_database_takes_are_the_roles_with_permissions():
+    from app.modules.identity.models import ROLES
+    from app.modules.identity.service import PERMISSIONS
+    assert sorted(ROLES) == sorted(PERMISSIONS)

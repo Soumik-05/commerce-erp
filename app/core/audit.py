@@ -1,19 +1,19 @@
 """Audit trail: who did what to which record. Append-only: database triggers reject UPDATE, DELETE and TRUNCATE."""
 from datetime import datetime
 
-from sqlalchemy import DateTime, Index, Integer, String, select
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .context import Ctx
-from .db import Base, Json, utcnow
+from .db import Base, Json, tfk, utcnow
 
 
 class AuditLog(Base):
     __tablename__ = "audit_log"
-    __table_args__ = (Index("ix_audit_entity", "tenant_id", "entity", "entity_id"),)
+    __table_args__ = (Index("ix_audit_entity", "tenant_id", "entity", "entity_id"), tfk("audit_log", "user_id", "users"))
     id: Mapped[int] = mapped_column(primary_key=True)
-    tenant_id: Mapped[int] = mapped_column(Integer, index=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", name="fk_audit_log_tenant_id"), index=True)
     user_id: Mapped[int] = mapped_column(Integer)
     entity: Mapped[str] = mapped_column(String(30))
     entity_id: Mapped[int] = mapped_column(Integer)

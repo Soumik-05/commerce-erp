@@ -4,7 +4,11 @@ from decimal import Decimal
 from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base, Qty, Value, tenant_unique, tfk, utcnow
+from app.core.db import Base, Qty, Value, one_of, tenant_unique, tfk, utcnow
+
+
+# What a stock movement records (ref_type, with ref_id the document); a new kind adds its value by migration.
+STOCK_REF_TYPES = ("OPENING", "PO_RECEIPT", "MO_CONSUME", "MO_OUTPUT", "SO_SHIP")
 
 
 class Warehouse(Base):
@@ -35,6 +39,7 @@ class StockLedger(Base):
     the row it reverses (reverses_id), at most one per row, never of another reversal (database triggers check it)."""
     __tablename__ = "stock_ledger"
     __table_args__ = (Index("ix_ledger_item", "tenant_id", "item_id", "warehouse_id", "entry_date"),
+                      one_of("stock_ledger", "ref_type", STOCK_REF_TYPES), tfk("stock_ledger", "user_id", "users"),
                       Index("ix_ledger_ref", "tenant_id", "ref_type", "ref_id"), tenant_unique("stock_ledger"),
                       tfk("stock_ledger", "item_id", "items"), tfk("stock_ledger", "warehouse_id", "warehouses"),
                       tfk("stock_ledger", "reverses_id", "stock_ledger"),

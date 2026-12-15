@@ -76,10 +76,10 @@ def test_the_date_order_rule_compares_dates_in_india(client, world, books_at):
         assert finance.today(db, ctx.tenant_id) == date(2026, 12, 14)
         inventory.lock_balances(db, ctx.tenant_id, issues=[(w["bolt"], w["wh"])])
         with pytest.raises(DomainError, match="already moved at this warehouse on a later date"):
-            inventory.issue(db, ctx, w["bolt"], w["wh"], Decimal("1"), "TEST", 1, entry_date=date(2026, 12, 13))
+            inventory.issue(db, ctx, w["bolt"], w["wh"], Decimal("1"), "SO_SHIP", 1, entry_date=date(2026, 12, 13))
         db.rollback()
         inventory.lock_balances(db, ctx.tenant_id, issues=[(w["bolt"], w["wh"])])
-        moved = inventory.issue(db, ctx, w["bolt"], w["wh"], Decimal("1"), "TEST", 1, entry_date=finance.today(db, ctx.tenant_id))
+        moved = inventory.issue(db, ctx, w["bolt"], w["wh"], Decimal("1"), "SO_SHIP", 1, entry_date=finance.today(db, ctx.tenant_id))
         row = db.get(StockLedger, moved.ledger_id)
         assert (row.entry_date, moved.value) == (date(2026, 12, 14), Decimal("1.00"))
         db.rollback()

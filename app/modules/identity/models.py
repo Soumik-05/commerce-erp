@@ -4,7 +4,7 @@ from decimal import Decimal
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base, Money, tenant_unique, tfk, utcnow
+from app.core.db import Base, Money, one_of, tenant_unique, tfk, utcnow
 
 
 class Tenant(Base):
@@ -21,9 +21,12 @@ class Tenant(Base):
     bill_price_tolerance_amount: Mapped[Decimal] = mapped_column(Money, default=Decimal("500"), server_default="500")
 
 
+ROLES = ("admin", "purchaser", "approver", "warehouse", "sales", "accountant")   # service.PERMISSIONS has one each
+
+
 class User(Base):
     __tablename__ = "users"
-    __table_args__ = (tenant_unique("users"),)
+    __table_args__ = (tenant_unique("users"), one_of("users", "role", ROLES))
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
     email: Mapped[str] = mapped_column(String(200), unique=True)

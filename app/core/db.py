@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import JSON, ForeignKeyConstraint, Numeric, UniqueConstraint, create_engine, text
+from sqlalchemy import JSON, CheckConstraint, ForeignKeyConstraint, Numeric, UniqueConstraint, create_engine, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
@@ -90,6 +90,13 @@ def tfk(table, col, parent):
     a row that points at another tenant's data."""
     return ForeignKeyConstraint(["tenant_id", col], [f"{parent}.tenant_id", f"{parent}.id"],
                                 name=f"fk_{table}_{col}")
+
+
+def one_of(table: str, column: str, values: tuple[str, ...]) -> CheckConstraint:
+    """CHECK that column holds one of values, the ones the code writes, named ck_{table}_{column} (R11). A new value
+    comes with a migration that replaces the CHECK."""
+    listed = ", ".join(f"'{v}'" for v in values)
+    return CheckConstraint(f"{column} IN ({listed})", name=f"ck_{table}_{column}")
 
 
 def tenant_unique(table):

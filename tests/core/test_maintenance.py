@@ -19,11 +19,12 @@ from app.modules.identity.models import LoginSession, MfaFactor, RefreshToken
 from tests.conftest import APP_DB_URL, ROOT, enable_mfa, login, login_response, user
 
 
-def test_purge_removes_only_old_idempotency_keys(client):
+def test_purge_removes_only_old_idempotency_keys(client, world):
     old = datetime.now(timezone.utc) - timedelta(days=30)
     with SessionLocal() as db:
-        db.add_all([IdempotencyKey(tenant_id=1, scope="s", key="old", user_id=1, request_hash="h", response={}, created_at=old),
-                    IdempotencyKey(tenant_id=1, scope="s", key="new", user_id=1, request_hash="h", response={})])
+        admin = identity.user_by_email(db, "admin@acme.com")        # a key names a user of its company (R11)
+        key = dict(tenant_id=admin.tenant_id, scope="s", user_id=admin.id, request_hash="h", response={})
+        db.add_all([IdempotencyKey(key="old", created_at=old, **key), IdempotencyKey(key="new", **key)])
         db.commit()
         assert purge_idempotency(db, days=7) == 1
         assert [k.key for k in db.query(IdempotencyKey)] == ["new"]
@@ -115,11 +116,13 @@ def test_purge_sessions_command(client, world, sessions):
     assert len(left()) == 4
 
 
-def test_purge_idempotency_refuses_a_negative_number_of_days(client):
+def test_purge_idempotency_refuses_a_negative_number_of_days(client, world):
     """A negative number would put the cutoff in the future: every key would go, even those clients may still retry
     with. The same rule and usage as purge-sessions; left out, the number of days is still 7."""
     with SessionLocal() as db:
-        db.add(IdempotencyKey(tenant_id=1, scope="s", key="new", user_id=1, request_hash="h", response={}))
+        admin = identity.user_by_email(db, "admin@acme.com")
+        db.add(IdempotencyKey(tenant_id=admin.tenant_id, scope="s", key="new", user_id=admin.id, request_hash="h",
+                              response={}))
         db.commit()
         with pytest.raises(ValueError, match="days must be 0 or more"):
             purge_idempotency(db, days=-1)

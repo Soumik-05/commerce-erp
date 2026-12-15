@@ -7,14 +7,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .context import Ctx
-from .db import Base, Json, utcnow
+from .db import Base, Json, tfk, utcnow
 from .errors import DomainError
 from .http import out
 
 
 class IdempotencyKey(Base):
     __tablename__ = "idempotency_keys"
-    __table_args__ = (UniqueConstraint("tenant_id", "scope", "key"),)
+    __table_args__ = (UniqueConstraint("tenant_id", "scope", "key"), tfk("idempotency_keys", "user_id", "users"))
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(Integer)
     scope: Mapped[str] = mapped_column(String(60))

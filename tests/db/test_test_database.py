@@ -64,11 +64,11 @@ def test_posting_an_unbalanced_journal_entry_fails(client, world):
         today = finance.today(db, tenant_id)                     # the company's date (R24), not the machine's
         # the service refuses it ...
         with pytest.raises(DomainError, match="Unbalanced journal entry"):
-            finance.post_journal(db, tenant_id, "TEST", 1, "", [("1200", Decimal("100"), Decimal("0")),
+            finance.post_journal(db, tenant_id, "OPENING", 1, "", [("1200", Decimal("100"), Decimal("0")),
                                                                 ("2000", Decimal("0"), Decimal("60"))],
                                  entry_date=today, user_id=1)
         # ... and the database refuses it at commit even when code bypasses the service
-        entry = JournalEntry(tenant_id=tenant_id, ref_type="TEST", ref_id=1, memo="", entry_date=today)
+        entry = JournalEntry(tenant_id=tenant_id, ref_type="OPENING", ref_id=1, memo="", entry_date=today)
         entry.lines += [JournalLine(account_id=accounts["1200"].id, debit=Decimal("100"), credit=Decimal("0")),
                         JournalLine(account_id=accounts["2000"].id, debit=Decimal("0"), credit=Decimal("60"))]
         db.add(entry)
@@ -77,7 +77,7 @@ def test_posting_an_unbalanced_journal_entry_fails(client, world):
             db.commit()
     with SessionLocal() as db:
         assert db.scalar(sa.select(sa.func.count()).select_from(JournalEntry)
-                         .where(JournalEntry.ref_type == "TEST")) == 0
+                         .where(JournalEntry.ref_type == "OPENING")) == 0
 
 
 def test_rows_dated_in_a_closed_period_are_refused_by_the_database(client, world, books_at):
@@ -88,9 +88,9 @@ def test_rows_dated_in_a_closed_period_are_refused_by_the_database(client, world
     with engine.connect() as c:
         tenant, item, wh = c.execute(sa.text("SELECT tenant_id, item_id, warehouse_id FROM stock_ledger LIMIT 1")).one()
         rows = {"journal_entries": "INSERT INTO journal_entries (tenant_id, ref_type, ref_id, memo, entry_date, created_at) "
-                                   "VALUES (:t, 'MANUAL', 1, '', :d, now())",
+                                   "VALUES (:t, 'OPENING', 1, '', :d, now())",
                 "stock_ledger": "INSERT INTO stock_ledger (tenant_id, item_id, warehouse_id, qty_delta, value_delta, "
-                                "ref_type, ref_id, user_id, entry_date, created_at) VALUES (:t, :i, :w, 1, 1, 'MANUAL', 1, 1, :d, now())"}
+                                "ref_type, ref_id, user_id, entry_date, created_at) VALUES (:t, :i, :w, 1, 1, 'OPENING', 1, 1, :d, now())"}
         for table, insert in rows.items():
             with pytest.raises(sa.exc.DBAPIError, match=rf"{table} row dated 2026-11-30 is in a closed period "
                                                         r"\(the books are closed through 2026-11-30\)"):

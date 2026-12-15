@@ -4,12 +4,16 @@ from decimal import Decimal
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.db import Base, Money, Qty, tenant_unique, tfk, utcnow
+from app.core.db import Base, Money, Qty, one_of, tenant_unique, tfk, utcnow
+
+
+SO_STATUSES = ("draft", "confirmed", "shipped", "invoiced", "paid")
 
 
 class SalesOrder(Base):
     __tablename__ = "sales_orders"
     __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("sales_orders"),
+                      one_of("sales_orders", "status", SO_STATUSES),
                       tfk("sales_orders", "customer_id", "partners"), tfk("sales_orders", "warehouse_id", "warehouses"),
                       Index("ix_so_tenant_status", "tenant_id", "status"))
     id: Mapped[int] = mapped_column(primary_key=True)

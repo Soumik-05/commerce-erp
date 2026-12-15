@@ -55,8 +55,11 @@ def conn(url):
 
 
 def seed_two_tenants(c):
+    """Tenants 1 and 2, each with user, item, warehouse 10 * t (user t) and accounts 1200, 2000 (ids 10 * t, + 1)."""
     for t in (1, 2):
         c.execute(sa.text("INSERT INTO tenants(id,name,po_approval_threshold,gst_rate) VALUES (:i,'t',100000,18)"), {"i": t})
+        c.execute(sa.text("INSERT INTO users(id,tenant_id,email,password_hash,role,active) VALUES (:i,:i,:e,'x','admin',true)"),
+                  {"i": t, "e": f"admin{t}@t.example"})
         c.execute(sa.text("INSERT INTO items(id,tenant_id,sku,name,kind,uom,reorder_level,sale_price) VALUES (:i,:t,'S','s','raw','pcs',0,0)"), {"i": t * 10, "t": t})
         c.execute(sa.text("INSERT INTO warehouses(id,tenant_id,code,name) VALUES (:i,:t,'W','w')"), {"i": t * 10, "t": t})
         c.execute(sa.text("INSERT INTO accounts(id,tenant_id,code,name,type) VALUES (:i,:t,'1200','inv','asset'),(:j,:t,'2000','ap','liability')"), {"i": t * 10, "j": t * 10 + 1, "t": t})
@@ -93,10 +96,10 @@ def test_migration_dates_existing_postings_in_india_time_and_leaves_the_append_o
     with conn(scratch) as c:
         seed_two_tenants(c)
         c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at) VALUES "
-                          "(1,1,'T',1,'','2026-11-30 18:29:59+00'),(2,2,'T',2,'','2026-11-30 18:30:00+00')"))
+                          "(1,1,'OPENING',1,'','2026-11-30 18:29:59+00'),(2,2,'OPENING',2,'','2026-11-30 18:30:00+00')"))
         c.execute(sa.text("INSERT INTO stock_ledger(id,tenant_id,item_id,warehouse_id,qty_delta,value_delta,ref_type,"
-                          "ref_id,user_id,created_at) VALUES (1,1,10,10,1,1,'T',1,1,'2026-11-30 18:29:59+00'),"
-                          "(2,2,20,20,1,1,'T',2,1,'2026-11-30 18:30:00+00')"))
+                          "ref_id,user_id,created_at) VALUES (1,1,10,10,1,1,'OPENING',1,1,'2026-11-30 18:29:59+00'),"
+                          "(2,2,20,20,1,1,'OPENING',2,2,'2026-11-30 18:30:00+00')"))
         c.commit()
     r = alembic(scratch, "upgrade", HEAD)
     assert r.returncode == 0, r.stderr
@@ -184,6 +187,38 @@ def test_migration_refuses_data_that_crosses_tenants_and_rolls_back(scratch):
 
 
 # ---------------------------------------------------------------- DB-enforced guarantees
+BEFORE_CHECKS = "9baa26e9dbe6"   # the head before R11's three migrations
+
+
+@pytest.mark.parametrize("bad, refusal", [
+    (["INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id) VALUES "
+      "(1,1,'OPENING',1,'',now(),'2026-12-01',1)",
+      "INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES (1,1,10,5,5)"],
+     "journal entry 1 has a line with both a debit and a credit, or with neither"),
+    (["UPDATE items SET kind = 'service' WHERE id = 10",
+      "INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date) VALUES "
+      "(1,1,'MANUAL',1,'',now(),'2026-12-01')"],
+     "values the code does not write: items.kind 'service' (1 row), journal_entries.ref_type 'MANUAL' (1 row)"),
+    (["INSERT INTO audit_log(tenant_id,user_id,entity,entity_id,action,detail,created_at) VALUES "
+      "(1,2,'e',1,'a','{}',now()),(3,1,'e',1,'a','{}',now())"],
+     "rows naming a user who is not a user of their company: audit_log.user_id (2 rows); "
+     "audit rows of a company that does not exist: 1"),
+], ids=["one-sided journal lines", "allowed values", "user and company keys"])
+def test_r11_migrations_refuse_data_the_stricter_schema_cannot_hold_and_change_nothing(scratch, bad, refusal):
+    """R11: each migration counts the rows its constraints would refuse first, and stops with a clear message,
+    changing nothing (append-only rows cannot be edited; someone must find out who wrote them)."""
+    assert alembic(scratch, "upgrade", BEFORE_CHECKS).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        for statement in bad:
+            c.execute(sa.text(statement))
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode != 0 and refusal in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == BEFORE_CHECKS
+
+
 @pytest.fixture
 def migrated(scratch):
     assert alembic(scratch, "upgrade", HEAD).returncode == 0
@@ -200,7 +235,7 @@ def test_database_rejects_cross_tenant_reference(migrated):
 
 def test_append_only_tables_cannot_be_changed_even_by_the_owner(migrated):
     with conn(migrated) as c:
-        c.execute(sa.text("INSERT INTO stock_ledger(tenant_id,item_id,warehouse_id,qty_delta,value_delta,ref_type,ref_id,user_id,created_at,entry_date) VALUES (1,10,10,1,1,'X',1,1,now(),CURRENT_DATE)"))
+        c.execute(sa.text("INSERT INTO stock_ledger(tenant_id,item_id,warehouse_id,qty_delta,value_delta,ref_type,ref_id,user_id,created_at,entry_date) VALUES (1,10,10,1,1,'OPENING',1,1,now(),CURRENT_DATE)"))
         c.execute(sa.text("INSERT INTO audit_log(tenant_id,user_id,entity,entity_id,action,detail,created_at) VALUES (1,1,'e',1,'a','{}',now())"))
         c.commit()
     # goods_receipt_lines (0.2.6) references stock_ledger, so a plain TRUNCATE is refused by that foreign key first;
@@ -218,12 +253,12 @@ def test_append_only_tables_cannot_be_changed_even_by_the_owner(migrated):
 
 def test_unbalanced_journal_cannot_be_committed(migrated):
     with conn(migrated) as c:
-        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date) VALUES (1,1,'T',1,'',now(),CURRENT_DATE)"))
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date) VALUES (1,1,'OPENING',1,'',now(),CURRENT_DATE)"))
         c.execute(sa.text("INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES (1,1,10,100,0),(1,1,11,0,60)"))
         with pytest.raises(sa.exc.DBAPIError, match="unbalanced"):
             c.commit()
     with conn(migrated) as c:  # balanced entry commits fine
-        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date) VALUES (2,1,'T',2,'',now(),CURRENT_DATE)"))
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date) VALUES (2,1,'OPENING',2,'',now(),CURRENT_DATE)"))
         c.execute(sa.text("INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES (1,2,10,100,0),(1,2,11,0,100)"))
         c.commit()
         assert c.execute(sa.text("SELECT count(*) FROM journal_lines")).scalar() == 2
