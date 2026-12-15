@@ -1,29 +1,44 @@
 # Weekly update PRs for every dependency kind (roadmap 0.2.9). Minor and patch updates of an ecosystem come as one
-# grouped PR; a major update comes alone, to be read on its own. Every PR runs CI like any other change.
+# grouped PR. Major updates are not proposed: each one is done on purpose, as a step of its own (CI, local tools and
+# docs move with it). Two images name a big release as a minor, so their minors wait too: Python (3.13 to 3.14 is a
+# new language release) and the nginx proxy (an odd minor such as 1.31 is the mainline branch; we run stable).
+# Every PR runs CI like any other change.
 version: 2
 updates:
   - package-ecosystem: docker            # Dockerfile base images: version tag and digest
     directory: /
     schedule: {interval: weekly}
+    ignore:
+      - {dependency-name: "*", update-types: [version-update:semver-major]}
+      - {dependency-name: python, update-types: [version-update:semver-minor]}
     groups:
       docker-minor-and-patch: {update-types: [minor, patch]}
   - package-ecosystem: docker-compose    # images in docker-compose.yml (postgres, valkey, the proxy)
     directory: /
     schedule: {interval: weekly}
+    ignore:
+      - {dependency-name: "*", update-types: [version-update:semver-major]}
+      - {dependency-name: nginxinc/nginx-unprivileged, update-types: [version-update:semver-minor]}
     groups:
       compose-minor-and-patch: {update-types: [minor, patch]}
   - package-ecosystem: pip               # requirements.txt and requirements-dev.txt
     directory: /
     schedule: {interval: weekly}
+    ignore:
+      - {dependency-name: "*", update-types: [version-update:semver-major]}
     groups:
       pip-minor-and-patch: {update-types: [minor, patch]}
   - package-ecosystem: npm
     directory: /frontend
     schedule: {interval: weekly}
+    ignore:
+      - {dependency-name: "*", update-types: [version-update:semver-major]}
     groups:
       npm-minor-and-patch: {update-types: [minor, patch]}
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: weekly}
+    ignore:
+      - {dependency-name: "*", update-types: [version-update:semver-major]}
     groups:
       actions-minor-and-patch: {update-types: [minor, patch]}

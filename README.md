@@ -575,7 +575,8 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   (1.11).
 - Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version. Base images are pinned
   by exact version and digest, and Dependabot proposes updates weekly (`.github/dependabot.yml`; minor and patch
-  grouped per ecosystem). The compose stack behind its proxy is checked end to end by `scripts/ci_docker.sh` in CI on
+  grouped per ecosystem). It proposes no major upgrade, nor a minor one of Python (a new language release) or of the
+  nginx proxy (odd minors are its mainline branch): those are done on purpose, as steps of their own. The compose stack behind its proxy is checked end to end by `scripts/ci_docker.sh` in CI on
   every push (passed from a clean clone on the dev machine, 2026-12-14), with a self-signed certificate: getting and
   renewing a real one (and the key's permissions for uid 101) is the operator's job. CI's own test databases
   (`postgres:16` in the `test`, `pitr` and `ui` jobs) are not pinned. Use

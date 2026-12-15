@@ -50,16 +50,49 @@ def test_services_built_from_the_dockerfile_do_not_override_the_user():
         assert str(s.get("user", "")).split(":")[0] not in ("root", "0"), name
 
 
-def test_dependabot_updates_every_ecosystem_weekly_with_minor_and_patch_grouped():
+def dependabot() -> dict[tuple[str, str], dict]:
     cfg = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
     assert cfg["version"] == 2
-    updates = {(u["package-ecosystem"], u["directory"]): u for u in cfg["updates"]}
+    return {(u["package-ecosystem"], u["directory"]): u for u in cfg["updates"]}
+
+
+def test_dependabot_updates_every_ecosystem_weekly_with_minor_and_patch_grouped():
+    updates = dependabot()
     assert set(updates) == {("docker", "/"), ("docker-compose", "/"), ("pip", "/"), ("npm", "/frontend"),
                             ("github-actions", "/")}
     for key, u in updates.items():
         assert u["schedule"]["interval"] == "weekly", key
         groups = list(u.get("groups", {}).values())
         assert any(sorted(g.get("update-types", [])) == ["minor", "patch"] for g in groups), key
+
+
+def test_dependabot_never_proposes_a_major_upgrade():
+    """Majors are steps of their own, done on purpose. Python and the nginx proxy name big releases as minors (3.15 is
+    a new language release; an odd nginx minor is the mainline branch, we run stable), so their minors wait too."""
+    held = {}
+    for key, u in dependabot().items():
+        for rule in u.get("ignore", []):
+            assert set(rule) == {"dependency-name", "update-types"}, (key, rule)   # never whole versions, silently
+            held[key[0], rule["dependency-name"]] = sorted(rule["update-types"])
+    assert held == {
+        **{(eco, "*"): ["version-update:semver-major"] for eco in ("docker", "docker-compose", "pip", "npm",
+                                                                    "github-actions")},
+        ("docker", "python"): ["version-update:semver-minor"],
+        ("docker-compose", "nginxinc/nginx-unprivileged"): ["version-update:semver-minor"],
+    }
+    assert any(f.startswith("python:") for f in dockerfile_froms())
+    assert compose()["services"]["proxy"]["image"].startswith("nginxinc/nginx-unprivileged:")
+
+
+def test_the_types_for_node_match_the_node_that_builds_the_ui():
+    """@types/node describes one Node release: the one in the Dockerfile's UI stage and CI's ui job."""
+    import json
+    node = next(f for f in dockerfile_froms() if f.startswith("node:"))
+    major = PINNED.match(node)["tag"].split(".")[0]
+    pkg = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
+    assert re.fullmatch(rf"\^{major}\.\d+\.\d+", pkg["devDependencies"]["@types/node"])
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert re.findall(r"node-version:\s*\"?(\d+)", ci) == [major]
 
 
 # --- the reverse proxy in front of the API (deploy/nginx.conf.template)
