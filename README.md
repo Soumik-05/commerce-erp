@@ -13,7 +13,9 @@ Sales order (draft -> confirmed -> shipped -> invoiced -> paid): confirming rese
 warehouse (409 "Insufficient stock" when what is available, on hand less reserved, is short); shipping consumes the
 reservation, `Dr COGS / Cr Inventory`; then `Dr AR / Cr Sales + GST`, `Dr Cash / Cr AR`. `GET /reports/stock` shows
 each item's on hand (`qty`), `reserved` and `available`; production, receipt reversals and every other movement that
-takes stock out use only what is available (409).
+takes stock out use only what is available (409). `POST /sales-orders/{id}/cancel` with a `reason` (audited,
+`Idempotency-Key`) cancels a draft or confirmed order and releases its reservation; a shipped order is not cancelled
+(409): its goods come back by a return.
 
 ## Business dates
 Every journal entry and stock movement has a business date, `entry_date`: the company's own date when it was posted,

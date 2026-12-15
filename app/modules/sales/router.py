@@ -9,7 +9,7 @@ from app.core.idempotency import _run
 from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
 from . import service as sales
-from .schemas import SOIn, so_dict
+from .schemas import SOCancelIn, SOIn, so_dict
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
@@ -39,6 +39,14 @@ def confirm_so(so_id: int, ctx: Ctx = Depends(require("sales.write")), db: Sessi
     so = sales.confirm(db, ctx, so_id)
     db.commit()
     return out(so_dict(so))
+
+
+@router.post("/sales-orders/{so_id}/cancel")
+def cancel_so(so_id: int, b: SOCancelIn, ctx: Ctx = Depends(require("sales.write")), db: Session = Depends(get_db),
+              key: str | None = Idem):
+    """A draft or confirmed order, with a reason (audited); a confirmed order's stock reservation is released."""
+    return _run(db, ctx, key, f"so.cancel.{so_id}", lambda: sales.cancel(db, ctx, so_id, b.reason), so_dict,
+                b.model_dump_json())
 
 
 @router.post("/sales-orders/{so_id}/ship")

@@ -42,7 +42,7 @@ export default function SODetail() {
       {s.status === "draft" && sells && <button className="primary" disabled={act.busy} onClick={() => step("confirm", api.confirmSO)}>Confirm order</button>}
       {s.status === "confirmed" && sells && <button className="primary" disabled={act.busy} onClick={() => step("ship", api.shipSO)}>Ship order</button>}
       {s.status === "shipped" && sells && <button className="primary" disabled={act.busy} onClick={() => step("invoice", api.invoiceSO)}>Create invoice</button>}
-      {s.status !== "paid" && s.status !== "invoiced" && !sells && <p className="muted">The sales team takes this order to its next step.</p>}
+      {!["paid", "invoiced", "cancelled"].includes(s.status) && !sells && <p className="muted">The sales team takes this order to its next step.</p>}
 
       {s.status === "invoiced" && (can("finance.write") ? (
         <form className="inline" onSubmit={async (e) => {

@@ -17,7 +17,7 @@ export interface ImportReport {
   reconciliation?: { stock_value: string; gl_inventory: string; matches: boolean;
     by_warehouse: { warehouse: string; items: number; qty: string; value: string }[] };
 }
-export type SOStatus = "draft" | "confirmed" | "shipped" | "invoiced" | "paid";
+export type SOStatus = "draft" | "confirmed" | "shipped" | "invoiced" | "paid" | "cancelled";
 export interface SOLine { item_id: number; qty: string; unit_price: string }
 /** total: net plus GST; due: total less paid. */
 export interface SO {

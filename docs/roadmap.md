@@ -443,12 +443,20 @@ and warehouse; available = on hand - reserved. Cancel releases the reservation a
   migration reserves every order already confirmed, by the user who confirmed it (else who created it, from the audit
   log), and stops, changing nothing, if stock does not cover them. Order lines cannot be edited (no such route; a
   test keeps it so). Cancel lands with 1.2, as its own commit.
-- Status: reservations done (commit "Stock reservation: confirm reserves, ship consumes, available = on hand -
-  reserved"); "cancel restores availability" lands with 1.2's cancel.
+- Status: done (2026-12-16). Reservations (commit "Stock reservation: confirm reserves, ship consumes, available = on
+  hand - reserved"); "cancel restores availability" with 1.2's cancel (commit "Sales order cancel with a reason
+  releases the reservation (1.2)"). Once a shipment is reversed, the order holds its stock again: reversing the
+  production that made it needs the order cancelled first.
 
 **1.2 Sales order cancel.** Draft and confirmed orders can be cancelled with a reason (audited), which releases
 reservations. Shipped orders cannot be cancelled; they use returns.
 - Acceptance: state machine tests for every status; the reason is in the audit log; idempotent.
+- Decided 2026-12-16 (with 1.1): `POST /sales-orders/{id}/cancel`, `sales.write`, a reason of 3 to 500 characters
+  and an `Idempotency-Key`, like a PO's cancel; status `cancelled` (a migration adds it to the CHECK). A draft or
+  confirmed order only, its order row locked first; nothing was posted, so nothing is reversed. Every other status,
+  `cancelled` included, is a 409 "Cannot cancel an order in status ..."; a cancelled order takes no further step. The
+  UI shows the status, with no cancel button yet.
+- Status: done (2026-12-16), commit "Sales order cancel with a reason releases the reservation (1.2)".
 
 **1.3 Partial shipments.** Shipment documents with lines; `shipped_qty` per sales order line; statuses
 `partially_shipped` and `shipped`; COGS posted per shipment; each shipment names its warehouse (today one per

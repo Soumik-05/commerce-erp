@@ -7,7 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.db import Base, Money, Qty, one_of, tenant_unique, tfk, utcnow
 
 
-SO_STATUSES = ("draft", "confirmed", "shipped", "invoiced", "paid")
+SO_STATUSES = ("draft", "confirmed", "shipped", "invoiced", "paid", "cancelled")
 
 
 class SalesOrder(Base):

@@ -90,6 +90,17 @@ describe("sales orders", () => {
     expect(screen.queryByRole("button", { name: "Ship order" })).toBeNull();
   });
 
+  it("shows a cancelled order with no step to take, for sales or anyone else", async () => {
+    for (const me of [ME.sales, ME.accountant]) {
+      mockApi({ ...session(me), ...master, "GET /sales-orders/9": { ...SO, status: "cancelled" }, "GET /sales-orders/9/payments": [] });
+      const { unmount } = renderAt("/sales/9", detail);
+      expect(await screen.findByText("Cancelled")).toBeInTheDocument();
+      expect(screen.queryAllByRole("button")).toHaveLength(0);
+      expect(screen.queryByText(/next step/)).toBeNull();
+      unmount();
+    }
+  });
+
   it("lists orders by status with their customer and total", async () => {
     const calls = mockApi({ ...session(ME.sales), ...master, "GET /sales-orders": [{ ...SO, status: "invoiced" }] });
     renderAt("/sales", { "/sales": <SOList /> });
@@ -97,6 +108,8 @@ describe("sales orders", () => {
     expect(await screen.findByText(CUSTOMERS[0].name)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Invoiced, awaiting payment" }));
     expect(calls.some((c) => c.url === "/sales-orders?status=invoiced")).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Cancelled" }));
+    expect(calls.some((c) => c.url === "/sales-orders?status=cancelled")).toBe(true);
     expect(screen.getByRole("link", { name: "+ New sales order" })).toBeInTheDocument();
   });
 

@@ -43,13 +43,13 @@ export const MFA_REQUIRED_ROLES = ["admin", "approver"];
 export const grouped = (secret: string) => secret.match(/.{1,4}/g)?.join(" ") ?? secret;
 export const SO_STATUS_LABEL: Record<SOStatus, string> = {
   draft: "Draft, to confirm", confirmed: "Confirmed, to ship", shipped: "Shipped, to invoice",
-  invoiced: "Invoiced, awaiting payment", paid: "Paid",
+  invoiced: "Invoiced, awaiting payment", paid: "Paid", cancelled: "Cancelled",
 };
 export const MO_STATUS_LABEL: Record<MOStatus, string> = {
   draft: "Draft, to release", released: "Released, to complete", completed: "Completed",
 };
 const MO_TONE: Record<MOStatus, Tone> = { draft: "waiting", released: "progress", completed: "done" };
-const SO_TONE: Record<SOStatus, Tone> = { draft: "waiting", confirmed: "progress", shipped: "due", invoiced: "progress", paid: "done" };
+const SO_TONE: Record<SOStatus, Tone> = { draft: "waiting", confirmed: "progress", shipped: "due", invoiced: "progress", paid: "done", cancelled: "refused" };
 export const MOBadge = ({ status }: { status: MOStatus }) =>
   <StatusBadge label={MO_STATUS_LABEL[status] ?? status} tone={MO_TONE[status] ?? "waiting"} />;
 export const SOBadge = ({ status }: { status: SOStatus }) =>

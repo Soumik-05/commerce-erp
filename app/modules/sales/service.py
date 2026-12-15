@@ -102,6 +102,20 @@ def confirm(db: Session, ctx: Ctx, so_id: int):
     return so
 
 
+def cancel(db: Session, ctx: Ctx, so_id: int, reason: str):
+    """Cancels a draft or confirmed order (roadmap 1.2), the reason in the audit log; a confirmed order's stock
+    reservation is released. Nothing was posted yet, so nothing is reversed. A shipped order is not cancelled: its goods
+    come back by a return (1.7); a cancelled order takes no further step."""
+    so = get_so(db, ctx, so_id)
+    if so.status not in ("draft", "confirmed"):
+        raise DomainError(409, f"Cannot cancel an order in status {so.status}")
+    if so.status == "confirmed":
+        inventory.unreserve(db, ctx, "SO", so.id, "RELEASE")
+    so.status = "cancelled"
+    audit(db, ctx, "sales_order", so.id, "cancel", {"reason": reason})
+    return so
+
+
 def ship(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None):
     so = get_so(db, ctx, so_id)
     _move(so, "confirmed", "shipped")

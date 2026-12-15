@@ -12,6 +12,11 @@ class SOIn(BaseModel):
     lines: list[Line] = Field(min_length=1, max_length=settings.max_lines)
 
 
+class SOCancelIn(BaseModel):
+    """Why the order is cancelled (kept in the audit log)."""
+    reason: str = Field(min_length=3, max_length=500)
+
+
 CENT = Decimal("0.01")
 
 

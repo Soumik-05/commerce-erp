@@ -181,5 +181,5 @@ def test_a_sales_order_has_no_route_that_edits_it_after_creation():
     assert not {m for m, _ in routes} - {"GET", "POST"}
     assert {p for m, p in routes if m == "POST"} == {
         "/sales-orders", "/sales-orders/{so_id}/confirm", "/sales-orders/{so_id}/ship", "/sales-orders/{so_id}/invoice",
-        "/sales-orders/{so_id}/payments", "/sales-orders/{so_id}/shipment/reverse",
+        "/sales-orders/{so_id}/payments", "/sales-orders/{so_id}/shipment/reverse", "/sales-orders/{so_id}/cancel",
         "/sales-orders/{so_id}/payments/{payment_id}/reverse"}
