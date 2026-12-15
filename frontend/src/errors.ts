@@ -6,6 +6,8 @@ const KNOWN: Record<string, string> = {
   "Session ended; sign in again": "Your session has ended. Please sign in again.",
   "Receipt exceeds ordered quantity": "You can't receive more than was ordered on this line.",
   "Insufficient stock": "There isn't enough stock for this.",
+  "This order's stock is not reserved": "This order's stock was never reserved, so it can't ship. Please ask an administrator to check it.",
+  "Stock from this posting is reserved for sales orders": "Some of this stock is reserved for confirmed sales orders, so this can't be reversed now.",
   "You cannot approve your own PO": "You can't approve a purchase order you created. Ask another approver.",
   "Approval limit exceeded for this vendor (24h cumulative); needs an admin":
     "This vendor's approval limit for the last 24 hours would be exceeded. An admin needs to approve it.",
@@ -88,9 +90,9 @@ export function stockShortage(e: unknown, itemName: (id: number) => string): str
 
 /** A 409 "Material shortage" as a sentence naming each material that is short; null for any other error. */
 export function materialShortage(e: unknown, itemName: (id: number) => string): string | null {
-  const raw = e instanceof ApiError ? (e.raw as { error?: string; detail?: { item_id?: string; required?: string; on_hand?: string; shortage?: string }[] } | null) : null;
+  const raw = e instanceof ApiError ? (e.raw as { error?: string; detail?: { item_id?: string; required?: string; available?: string; shortage?: string }[] } | null) : null;
   if (raw?.error !== "Material shortage" || !Array.isArray(raw.detail) || raw.detail.length === 0) return null;
-  const parts = raw.detail.map((d) => `${itemName(toId(d.item_id))}: ${shownQty(d.required ?? "")} needed, ${shownQty(d.on_hand ?? "")} on hand (${shownQty(d.shortage ?? "")} short)`);
+  const parts = raw.detail.map((d) => `${itemName(toId(d.item_id))}: ${shownQty(d.required ?? "")} needed, ${shownQty(d.available ?? "")} available (${shownQty(d.shortage ?? "")} short)`);
   return `Not enough materials to make this: ${parts.join("; ")}.`;
 }
 

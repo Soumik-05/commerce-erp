@@ -108,3 +108,60 @@ def test_the_roles_the_database_takes_are_the_roles_with_permissions():
     from app.modules.identity.models import ROLES
     from app.modules.identity.service import PERMISSIONS
     assert sorted(ROLES) == sorted(PERMISSIONS)
+
+
+RESERVATION = ("INSERT INTO stock_reservations (tenant_id, item_id, warehouse_id, qty_delta, kind, ref_type, ref_id, "
+               "line_id, user_id, created_at) VALUES (:t, :steel, :wh, {qty}, {kind}, {ref}, :so, :line, {user}, now())")
+
+
+def reserved_steel(client, w):
+    """Five steel reserved by a confirmed order; ids for the statements: tenant, users, the order and its line."""
+    from app.core.db import engine
+    stock_up(client, w)
+    so = client.post("/sales-orders", headers=w["h"], json={"customer_id": w["cust"], "warehouse_id": w["wh"],
+                     "lines": [{"item_id": w["steel"], "qty": "5", "unit_price": "20"}]}).json()
+    assert client.post(f"/sales-orders/{so['id']}/confirm", headers=w["h"]).status_code == 200
+    signup(client, "Other Co", "other@other.com")
+    with engine.connect() as c:
+        ids = dict(c.execute(sa.text("SELECT email, id FROM users")).all())
+        t, ref_id, line = c.execute(sa.text("SELECT tenant_id, ref_id, line_id FROM stock_reservations")).one()
+    return {"t": t, "admin": ids["admin@acme.com"], "stranger": ids["other@other.com"], "so": ref_id, "line": line,
+            "steel": w["steel"], "wh": w["wh"]}
+
+
+def test_reservations_never_go_negative_or_above_stock_even_for_the_owner(client, world):
+    """Roadmap 1.1: an item's reserved total stays between 0 and what is on hand; a reservation row reserves (more
+    than 0) or releases or consumes (less than 0), for a sales order, by a user of the company; no line's reservation
+    goes below 0. The API never reaches these (its own checks answer 409 first)."""
+    from app.core.db import engine
+    p = reserved_steel(client, world)
+    row = lambda qty, kind, ref="'SO'", user=":admin": RESERVATION.format(qty=qty, kind=kind, ref=ref, user=user)
+    balance = "UPDATE stock_balances SET reserved = {} WHERE tenant_id = :t AND item_id = :steel"
+    with engine.connect() as c:
+        for constraint, statement in (
+                ("ck_stock_reserved", balance.format("qty + 1")),
+                ("ck_stock_reserved", balance.format("-1")),
+                ("ck_stock_reservations_kind", row(1, "'HOLD'")),
+                ("ck_stock_reservations_ref_type", row(1, "'RESERVE'", ref="'PO'")),
+                ("ck_stock_reservations_qty", row(0, "'RELEASE'")),
+                ("ck_stock_reservations_sign", row(-1, "'RESERVE'")),
+                ("ck_stock_reservations_sign", row(1, "'CONSUME'")),
+                ("fk_stock_reservations_user_id", row(1, "'RESERVE'", user=":stranger"))):
+            refused(c, constraint, statement, **p)
+        with pytest.raises(sa.exc.DBAPIError, match="would go below 0"):
+            with c.begin_nested():
+                c.execute(sa.text(row(-6, "'RELEASE'")), p)
+        assert c.execute(sa.text(row(-5, "'RELEASE'")), p).rowcount == 1          # exactly what the line holds
+        assert c.execute(sa.text(balance.format("qty")), p).rowcount == 1         # all of it reserved: allowed
+        c.rollback()
+
+
+def test_reservations_are_append_only_even_for_the_owner(client, world):
+    from app.core.db import engine
+    reserved_steel(client, world)
+    for statement in ("UPDATE stock_reservations SET qty_delta = 1", "DELETE FROM stock_reservations",
+                      "TRUNCATE stock_reservations"):
+        with engine.connect() as c, pytest.raises(sa.exc.DBAPIError, match="append-only"):
+            c.execute(sa.text(statement))
+    with engine.connect() as c:
+        assert c.execute(sa.text("SELECT count(*) FROM stock_reservations")).scalar() == 1

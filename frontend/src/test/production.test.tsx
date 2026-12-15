@@ -6,8 +6,8 @@ import { ITEMS, ME, mockApi, renderAt, session, WAREHOUSES, WIDGET } from "./hel
 
 const ALL_ITEMS = [...ITEMS, WIDGET];
 const MO = { id: 5, number: "MO-00005", item_id: 8, warehouse_id: 3, qty: "10.0000", status: "draft", cost: "0.00" };
-const NEEDS = [{ item_id: 5, required: "20.0000", on_hand: "12.0000", shortage: "8.0000" },
-               { item_id: 6, required: "40.0000", on_hand: "400.0000", shortage: "0" }];
+const NEEDS = [{ item_id: 5, required: "20.0000", on_hand: "15.0000", reserved: "3.0000", available: "12.0000", shortage: "8.0000" },
+               { item_id: 6, required: "40.0000", on_hand: "400.0000", reserved: "0.0000", available: "400.0000", shortage: "0" }];
 const base = (me: object, routes: object = {}) => mockApi({ ...session(me), "GET /items": ALL_ITEMS, "GET /warehouses": WAREHOUSES, ...routes });
 const detail = () => renderAt("/production/5", { "/production/:id": <MODetail /> });
 const posts = (calls: { method: string; url: string }[], url: string) =>
@@ -42,7 +42,7 @@ describe("production orders", () => {
     expect(post.headers["Idempotency-Key"]).toBeTruthy();
   });
 
-  it("shows what an order needs against what is on hand, and releases it", async () => {
+  it("shows what an order needs against what is on hand and available, and releases it", async () => {
     let released = false;
     const calls = base(ME.warehouse, { "GET /production-orders/5": () => ({ body: { ...MO, status: released ? "released" : "draft" } }),
       "GET /production-orders/5/requirements": NEEDS, "POST /production-orders/5/release": () => { released = true; return { body: { ...MO, status: "released" } }; } });
@@ -50,6 +50,7 @@ describe("production orders", () => {
     const table = await screen.findByRole("table", { name: "Materials" });
     const steel = within(table).getByRole("row", { name: /Steel rod/ });
     expect(within(steel).getByText("8 short")).toBeInTheDocument();
+    expect(steel).toHaveTextContent(/^Steel rod2015128 short$/);           // needed, on hand, available (3 reserved)
     expect(within(table).getByRole("row", { name: /Bolt/ })).toHaveTextContent("Enough");
     expect(screen.getByText("Main")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Release" }));
@@ -62,11 +63,11 @@ describe("production orders", () => {
     const calls = base(ME.warehouse, { "GET /production-orders/5": () => ({ body: n < 2 ? { ...MO, status: "released" } : { ...MO, status: "completed", cost: "240.00" } }),
       "GET /production-orders/5/requirements": NEEDS,
       "POST /production-orders/5/complete": () => (++n === 1
-        ? { status: 409, body: { error: "Material shortage", detail: [{ item_id: "5", required: "20.0000", on_hand: "12.0000", shortage: "8.0000" }] } }
+        ? { status: 409, body: { error: "Material shortage", detail: [{ item_id: "5", required: "20.0000", on_hand: "15.0000", reserved: "3.0000", available: "12.0000", shortage: "8.0000" }] } }
         : { body: { ...MO, status: "completed", cost: "240.00" } }) });
     detail();
     await userEvent.click(await screen.findByRole("button", { name: "Complete" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Not enough materials to make this: Steel rod: 20 needed, 12 on hand (8 short).");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not enough materials to make this: Steel rod: 20 needed, 12 available (8 short).");
     await userEvent.click(screen.getByRole("button", { name: "Complete" }));
     expect(await screen.findByText("Completed")).toBeInTheDocument();
     expect(screen.getByText("₹ 240.00")).toBeInTheDocument();

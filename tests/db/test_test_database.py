@@ -22,7 +22,9 @@ pytestmark = pytest.mark.skipif(not ON_PG, reason="needs PostgreSQL (TEST_DATABA
 APPEND_ONLY = ("stock_ledger", "journal_entries", "journal_lines", "audit_log")
 TRIGGERS = sorted([f"trg_{kind}_{t}" for t in APPEND_ONLY for kind in ("append_only", "no_truncate")]
                   + ["trg_journal_balanced", "trg_open_period_journal_entries", "trg_open_period_stock_ledger",
-                     "trg_reversal_journal_entries", "trg_reversal_journal_lines", "trg_reversal_stock_ledger"])
+                     "trg_reversal_journal_entries", "trg_reversal_journal_lines", "trg_reversal_stock_ledger",
+                     "trg_append_only_stock_reservations", "trg_no_truncate_stock_reservations",
+                     "trg_reservation_not_negative"])
 
 
 def test_test_database_is_built_by_migrations(client):

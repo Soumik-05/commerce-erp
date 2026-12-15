@@ -1,3 +1,4 @@
+import logging
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -18,6 +19,7 @@ from app.modules.partners import service as partners
 from .models import SalesOrder, SOLine
 
 CENT = Decimal("0.01")
+log = logging.getLogger("erp.sales")
 
 
 def create_so(db: Session, ctx: Ctx, customer_id: int, warehouse_id: int, lines: list[dict]):
@@ -85,9 +87,17 @@ def _move(so: SalesOrder, frm: str, to: str):
     so.status = to
 
 
+def _reservation(so: SalesOrder) -> list:
+    """What a confirmed order holds (roadmap 1.1): each line's quantity at the order's warehouse."""
+    return [inventory.ReservationLine(ln.id, ln.item_id, so.warehouse_id, ln.qty) for ln in so.lines]
+
+
 def confirm(db: Session, ctx: Ctx, so_id: int):
+    """Reserves the order's stock (roadmap 1.1): 409 "Insufficient stock" when a line is short of what is available
+    (on hand - reserved), and the order stays a draft."""
     so = get_so(db, ctx, so_id)
     _move(so, "draft", "confirmed")
+    inventory.reserve(db, ctx, "SO", so.id, _reservation(so))
     audit(db, ctx, "sales_order", so.id, "confirm")
     return so
 
@@ -97,6 +107,13 @@ def ship(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None):
     _move(so, "confirmed", "shipped")
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
     inventory.lock_balances(db, ctx.tenant_id, issues=[(ln.item_id, so.warehouse_id) for ln in so.lines])
+    held = inventory.reserved_for(db, ctx.tenant_id, "SO", so.id)
+    missing = [ln.id for ln in so.lines if held.get(ln.id) != ln.qty]
+    if missing:   # only data written by hand: confirm and the 1.1 migration reserve every confirmed order
+        log.warning("sales order %s of company %s cannot ship: reservation_missing on lines %s", so.id, ctx.tenant_id,
+                    missing)
+        raise DomainError(409, "This order's stock is not reserved", {"code": "reservation_missing", "line_ids": missing})
+    inventory.unreserve(db, ctx, "SO", so.id, "CONSUME")   # frees exactly what the issues below take
     cogs = Decimal("0")
     for ln in sorted(so.lines, key=lambda l: l.item_id):  # rows locked above; ledger in item order
         cogs += inventory.issue(db, ctx, ln.item_id, so.warehouse_id, ln.qty, "SO_SHIP", so.id, entry_date=day).value
@@ -138,7 +155,8 @@ def receive_payment(db: Session, ctx: Ctx, so_id: int, amount: Decimal, posting_
 
 def reverse_shipment(db: Session, ctx: Ctx, so_id: int, reason: str, posting_date: date | None = None):
     """Undoes the order's shipment: the stock comes back at the cost it left with, the COGS entry is reversed, and the
-    order is confirmed again (it can ship again). Only before it is invoiced: an invoice needs a credit note (1.7)."""
+    order is confirmed again, its stock reserved again (it can ship again). Only before it is invoiced: an invoice needs
+    a credit note (1.7)."""
     so = get_so(db, ctx, so_id)
     if so.status != "shipped":
         raise DomainError(409, f"Order is {so.status}, expected shipped")
@@ -146,6 +164,7 @@ def reverse_shipment(db: Session, ctx: Ctx, so_id: int, reason: str, posting_dat
     identity.ensure_may_reverse(ctx, {m.user_id for m in moves})
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
     value = inventory.reverse(db, ctx, [m.id for m in moves], entry_date=day)
+    inventory.reserve(db, ctx, "SO", so.id, _reservation(so))   # the stock that came back covers it
     for p in finance.postings(db, ctx.tenant_id, "SO_SHIP", so.id):
         if not p["reversed"]:
             finance.reverse_entry(db, ctx, p["id"], f"Reversal of shipment {so.number}", entry_date=day)

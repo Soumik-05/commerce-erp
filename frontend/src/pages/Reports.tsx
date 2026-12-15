@@ -11,7 +11,7 @@ const REPORTS = [
   { to: "/reports/trial-balance", name: "Trial balance", note: "Every account's debits, credits and balance", perm: "reports.read" },
   { to: "/reports/profit-and-loss", name: "Profit and loss", note: "Income, expenses and net profit", perm: "reports.read" },
   { to: "/reports/journals", name: "Journals", note: "Every posting, with its lines", perm: "reports.read" },
-  { to: "/reports/stock", name: "Stock valuation", note: "Quantity and value of each item", perm: "inventory.read" },
+  { to: "/reports/stock", name: "Stock valuation", note: "On hand, reserved, available and value of each item", perm: "inventory.read" },
   { to: "/reports/receivables", name: "Receivables", note: "What customers owe, most overdue first", perm: "reports.read" },
   { to: "/reports/payables", name: "Payables", note: "What we owe suppliers, most overdue first", perm: "reports.read" },
   { to: "/reports/grni", name: "Goods received, not billed", note: "Received from suppliers, their bill awaited", perm: "reports.read" },
@@ -92,9 +92,9 @@ export function StockValuation() {
       {stock.loading && <p>Loading…</p>}
       {stock.data && <>
         <div className="table-wrap"><table aria-label="Stock">
-          <thead><tr><th>SKU</th><th>Item</th><th className="num">Quantity</th><th className="num">Value</th><th /></tr></thead>
+          <thead><tr><th>SKU</th><th>Item</th><th className="num">On hand</th><th className="num">Reserved</th><th className="num">Available</th><th className="num">Value</th><th /></tr></thead>
           <tbody>{stock.data.map((r) => (
-            <tr key={r.item_id}><td>{r.sku}</td><td>{r.name}</td><td className="num">{qty(r.qty)}</td><td className="num">{inr(r.value)}</td>
+            <tr key={r.item_id}><td>{r.sku}</td><td>{r.name}</td><td className="num">{qty(r.qty)}</td><td className="num">{qty(r.reserved)}</td><td className="num">{qty(r.available)}</td><td className="num">{inr(r.value)}</td>
               <td>{r.below_reorder && <span className="overdue">Below reorder level</span>}</td></tr>
           ))}</tbody>
         </table></div>

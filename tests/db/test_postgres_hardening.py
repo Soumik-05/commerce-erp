@@ -186,6 +186,72 @@ def test_migration_refuses_data_that_crosses_tenants_and_rolls_back(scratch):
     assert INITIAL in alembic(scratch, "current").stdout + alembic(scratch, "current").stderr  # nothing half-applied
 
 
+
+BEFORE_RESERVATIONS = "3b57f85e781f"   # the last revision before stock reservations (roadmap 1.1)
+
+
+def seed_orders(c, orders, on_hand="10"):
+    """Tenant 1's customer 5, a third user (3) and on_hand of item 10 at warehouse 10; then orders: (id, status,
+    [(line id, qty)], {audit action: user}), each line of item 10, sold from warehouse 10."""
+    c.execute(sa.text("INSERT INTO users(id,tenant_id,email,password_hash,role,active) VALUES (3,1,'s@t.example','x','sales',true)"))
+    c.execute(sa.text("INSERT INTO partners(id,tenant_id,kind,name) VALUES (5,1,'customer','c')"))
+    c.execute(sa.text("INSERT INTO stock_balances(tenant_id,item_id,warehouse_id,qty,value) VALUES (1,10,10,:q,100)"), {"q": on_hand})
+    for so, status, lines, audit in orders:
+        c.execute(sa.text("INSERT INTO sales_orders(id,tenant_id,number,customer_id,warehouse_id,status,net_total,tax_total,"
+                          "paid,created_at) VALUES (:so,1,:n,5,10,:s,0,0,0,now())"), {"so": so, "n": f"SO-{so}", "s": status})
+        for line, qty in lines:
+            c.execute(sa.text("INSERT INTO so_lines(id,tenant_id,so_id,item_id,qty,unit_price) VALUES (:l,1,:so,10,:q,1)"),
+                      {"l": line, "so": so, "q": qty})
+        for action, user in audit.items():
+            c.execute(sa.text("INSERT INTO audit_log(tenant_id,user_id,entity,entity_id,action,detail,created_at) "
+                              "VALUES (1,:u,'sales_order',:so,:a,'{}',now())"), {"u": user, "so": so, "a": action})
+    c.commit()
+
+
+def test_migration_reserves_the_stock_of_every_confirmed_order(scratch):
+    """Roadmap 1.1: orders confirmed before reservations existed get theirs, one row per line, by the user who
+    confirmed the order (the audit log), or who created it when no confirmation was recorded. Others get none."""
+    assert alembic(scratch, "upgrade", BEFORE_RESERVATIONS).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_orders(c, [(1, "confirmed", [(1, "4")], {"create": 1, "confirm": 3}),
+                        (2, "confirmed", [(2, "3"), (3, "2")], {"create": 1}),
+                        (3, "shipped", [(4, "5")], {"create": 1, "confirm": 1, "ship": 1}),
+                        (4, "draft", [(5, "50")], {"create": 3})])
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode == 0, r.stderr
+    with conn(scratch) as c:
+        q = lambda sql: [tuple(row) for row in c.execute(sa.text(sql)).all()]
+        assert q("SELECT tenant_id, item_id, warehouse_id, ref_type, ref_id, line_id, qty_delta, kind, user_id "
+                 "FROM stock_reservations ORDER BY id") == [
+            (1, 10, 10, "SO", 1, 1, 4, "RESERVE", 3), (1, 10, 10, "SO", 2, 2, 3, "RESERVE", 1),
+            (1, 10, 10, "SO", 2, 3, 2, "RESERVE", 1)]
+        assert q("SELECT item_id, warehouse_id, qty, reserved FROM stock_balances ORDER BY id") == [(10, 10, 10, 9)]
+        indexes = {row[0] for row in c.execute(sa.text("SELECT indexname FROM pg_indexes WHERE tablename = 'stock_reservations'"))}
+        assert {"ix_stock_reservations_ref", "ix_stock_reservations_item"} <= indexes
+    assert alembic(scratch, "downgrade", BEFORE_RESERVATIONS).returncode == 0
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT to_regclass('stock_reservations')")).scalar() is None
+
+
+@pytest.mark.parametrize("orders, refusal", [
+    ([(1, "confirmed", [(1, "8")], {"create": 1, "confirm": 1}), (2, "confirmed", [(2, "3")], {"create": 3})],
+     "item 10 at warehouse 10 of company 1: 10.0000 on hand, 11.0000 confirmed (SO-1, SO-2)"),
+    ([(1, "confirmed", [(1, "1")], {})],
+     "confirmed sales orders with no recorded author: SO-1 of company 1"),
+], ids=["more confirmed than on hand", "no author"])
+def test_migration_refuses_confirmed_orders_it_cannot_reserve_and_changes_nothing(scratch, orders, refusal):
+    assert alembic(scratch, "upgrade", BEFORE_RESERVATIONS).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_orders(c, orders)
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode != 0 and refusal in r.stderr and "Nothing was changed" in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == BEFORE_RESERVATIONS
+        assert c.execute(sa.text("SELECT to_regclass('stock_reservations')")).scalar() is None
+
+
 # ---------------------------------------------------------------- DB-enforced guarantees
 BEFORE_CHECKS = "9baa26e9dbe6"   # the head before R11's three migrations
 
@@ -298,6 +364,26 @@ def test_runtime_role_is_least_privilege(migrated):
             with pytest.raises(sa.exc.DBAPIError, match=msg):
                 c.execute(sa.text(stmt))
 
+
+
+@ERP_APP_ROLE
+def test_runtime_role_adds_reservations_but_never_changes_or_deletes_them(migrated):
+    """Roadmap 1.1: stock_reservations is append-only like stock_ledger: erp_app inserts, never updates or deletes."""
+    apply_roles(migrated)
+    with conn(migrated) as c:
+        c.execute(sa.text("INSERT INTO stock_balances(tenant_id,item_id,warehouse_id,qty,value) VALUES (1,10,10,5,50)"))
+        c.commit()
+    app_url = make_url(migrated).set(username="erp_app", password="app-pass-123")
+    with conn(app_url) as c:
+        c.execute(sa.text("INSERT INTO stock_reservations(tenant_id,item_id,warehouse_id,qty_delta,kind,ref_type,ref_id,"
+                          "line_id,user_id,created_at) VALUES (1,10,10,2,'RESERVE','SO',1,1,1,now())"))
+        c.execute(sa.text("UPDATE stock_balances SET reserved = 2"))
+        c.commit()
+        for stmt in ("UPDATE stock_reservations SET qty_delta = 1", "DELETE FROM stock_reservations",
+                     "TRUNCATE stock_reservations"):
+            c.rollback()
+            with pytest.raises(sa.exc.DBAPIError, match="permission denied"):
+                c.execute(sa.text(stmt))
 
 def start_api(url, mode="production") -> subprocess.CompletedProcess:
     """Starts the app (lifespan included) in mode (production or dev) against url and calls /health."""

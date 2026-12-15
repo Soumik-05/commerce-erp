@@ -126,9 +126,9 @@ export function MODetail() {
       <ErrorBox error={act.error ?? needs.error} />
       {needs.data && (
         <div className="table-wrap"><table aria-label="Materials">
-          <thead><tr><th>Material</th><th className="num">Needed</th><th className="num">On hand</th><th /></tr></thead>
+          <thead><tr><th>Material</th><th className="num">Needed</th><th className="num">On hand</th><th className="num">Available</th><th /></tr></thead>
           <tbody>{needs.data.map((r) => (
-            <tr key={r.item_id}><td>{itemName(r.item_id)}</td><td className="num">{qty(r.required)}</td><td className="num">{qty(r.on_hand)}</td>
+            <tr key={r.item_id}><td>{itemName(r.item_id)}</td><td className="num">{qty(r.required)}</td><td className="num">{qty(r.on_hand)}</td><td className="num">{qty(r.available)}</td>
               <td>{isZero(r.shortage) ? <span className="muted">Enough</span> : <span className="overdue">{qty(r.shortage)} short</span>}</td></tr>
           ))}</tbody>
         </table></div>

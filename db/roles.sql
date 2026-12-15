@@ -9,7 +9,7 @@ ALTER ROLE erp_app SET statement_timeout = '30s';
 SELECT format('GRANT CONNECT ON DATABASE %I TO erp_app', current_database()) \gexec
 GRANT USAGE ON SCHEMA public TO erp_app;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO erp_app;
-REVOKE UPDATE ON stock_ledger, journal_entries, journal_lines, audit_log FROM erp_app;
+REVOKE UPDATE ON stock_ledger, stock_reservations, journal_entries, journal_lines, audit_log FROM erp_app;
 REVOKE ALL ON alembic_version FROM erp_app;
 GRANT SELECT ON alembic_version TO erp_app;   -- the API refuses to start unless the database is at its head (R15)
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO erp_app;

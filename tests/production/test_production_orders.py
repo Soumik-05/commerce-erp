@@ -31,8 +31,10 @@ def test_an_order_says_where_it_is_made_and_what_it_needs(client, world):
     assert client.get(f"/production-orders/{mo['id']}", headers=w["h"]).json() == mo
     assert [o["warehouse_id"] for o in client.get("/production-orders", headers=w["h"]).json()] == [w["wh"]]
     need = client.get(f"/production-orders/{mo['id']}/requirements", headers=w["h"]).json()
-    assert need == [{"item_id": w["steel"], "required": "16.0000", "on_hand": "10.0000", "shortage": "6.0000"},
-                    {"item_id": w["bolt"], "required": "32.0000", "on_hand": "400.0000", "shortage": "0"}]
+    assert need == [{"item_id": w["steel"], "required": "16.0000", "on_hand": "10.0000", "reserved": "0.0000",
+                     "available": "10.0000", "shortage": "6.0000"},
+                    {"item_id": w["bolt"], "required": "32.0000", "on_hand": "400.0000", "reserved": "0.0000",
+                     "available": "400.0000", "shortage": "0"}]
 
 
 def test_people_who_read_production_see_what_an_order_needs_but_cannot_change_it(client, world):

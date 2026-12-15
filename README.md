@@ -9,8 +9,11 @@ PO (draft -> approved -> received) -> stock ledger + `Dr Inventory / Cr GRNI`; s
 `Dr GRNI / Cr AP` (price difference to Purchase Price Variance); supplier payment `Dr AP / Cr Cash`.
 Production order (draft -> released -> completed): BOM explosion, shortage check, consume at
 weighted-average cost, output finished goods at rolled-up cost.
-Sales order (draft -> confirmed -> shipped -> invoiced -> paid): `Dr COGS / Cr Inventory`,
-`Dr AR / Cr Sales + GST`, `Dr Cash / Cr AR`.
+Sales order (draft -> confirmed -> shipped -> invoiced -> paid): confirming reserves each line's stock at the order's
+warehouse (409 "Insufficient stock" when what is available, on hand less reserved, is short); shipping consumes the
+reservation, `Dr COGS / Cr Inventory`; then `Dr AR / Cr Sales + GST`, `Dr Cash / Cr AR`. `GET /reports/stock` shows
+each item's on hand (`qty`), `reserved` and `available`; production, receipt reversals and every other movement that
+takes stock out use only what is available (409).
 
 ## Business dates
 Every journal entry and stock movement has a business date, `entry_date`: the company's own date when it was posted,
@@ -78,7 +81,7 @@ books end where they were before it.
   Neither who entered nor who approved it may reverse it (unless an admin). 409 "Reverse the supplier payments first"
   if the PO would then be paid more than it owes; 409 for a held or rejected bill.
 - `POST /sales-orders/{id}/shipment/reverse`: the stock comes back at the cost it left with and the COGS entry is
-  reversed; the order is `confirmed` again and can ship again. Only a `shipped` order: once invoiced it needs a
+  reversed; the order is `confirmed` again, its stock reserved again, and can ship again. Only a `shipped` order: once invoiced it needs a
   credit note (roadmap 1.7); 409 "Order is invoiced, expected shipped".
 - `POST /production-orders/{id}/completion/reverse`: the components come back at the cost they left with, the finished
   goods go back out at the cost they came in with (same rule as a receipt: none of them may have left that warehouse
@@ -140,6 +143,8 @@ supplier bill against the PO's received lines moves it to payables, and only bil
 ## Guarantees (each has a test)
 - Append-only `stock_ledger`; `stock_balances` must reconcile to it (`/reports/stock-ledger/reconcile`).
 - Stock can never go negative (409 + full rollback, plus a DB CHECK constraint).
+- Reserved stock (append-only `stock_reservations`) stays between 0 and what is on hand (a DB CHECK, and a trigger
+  for each order line); confirming two orders for the last unit at once gives one 200 and one 409.
 - Journal entries must balance or the transaction fails; trial balance totals match.
 - `Idempotency-Key` header on posting endpoints: retries do not double-post.
 - Tenant isolation on every query; RBAC; approval threshold; no self-approval of POs.
@@ -199,7 +204,7 @@ Verified on real PostgreSQL 16: the whole suite runs there (CI too), incl. an 8-
 concurrent-approval race:
 - **Tenant-safe keys:** every reference is a composite FK `(tenant_id, id)`, so the database itself refuses
   a row that points at another tenant's data.
-- **Append-only tables** (stock ledger, journal, audit log): triggers reject UPDATE/DELETE/TRUNCATE, even for the owner.
+- **Append-only tables** (stock ledger, stock reservations, journal, audit log): triggers reject UPDATE/DELETE/TRUNCATE, even for the owner.
 - **Balanced books enforced in the DB:** a deferred trigger rejects any journal entry where debits != credits.
 - **Indexes** on all child-table keys and the hot status/vendor/audit filters; JSONB for audit/idempotency payloads.
 - **Least-privilege runtime role** (`db/roles.sql`): the API cannot DELETE, TRUNCATE, alter schema, or UPDATE append-only tables.

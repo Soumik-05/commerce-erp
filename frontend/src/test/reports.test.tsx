@@ -61,14 +61,18 @@ describe("finance reports", () => {
     expect(calls.some((c) => c.url === "/reports/profit-and-loss?as_of=2026-11-30")).toBe(true);
   });
 
-  it("stock valuation adds up exactly and is checked against the inventory account", async () => {
+  it("stock valuation adds up exactly, is checked against the inventory account and shows what is reserved", async () => {
     mockApi({ ...session(ME.accountant), "GET /reports/trial-balance": TB, "GET /reports/stock": [
-      { item_id: 5, sku: "STEEL", name: "Steel rod", reorder_level: "50.0000", qty: "1.0000", value: "0.10", below_reorder: true },
-      { item_id: 6, sku: "BOLT", name: "Bolt", reorder_level: "0.0000", qty: "2.0000", value: "0.20", below_reorder: false }] });
+      { item_id: 5, sku: "STEEL", name: "Steel rod", reorder_level: "50.0000", qty: "1.0000", reserved: "0.0000", available: "1.0000", value: "0.10", below_reorder: true },
+      { item_id: 6, sku: "BOLT", name: "Bolt", reorder_level: "0.0000", qty: "2.0000", reserved: "1.5000", available: "0.5000", value: "0.20", below_reorder: false }] });
     at("/reports/stock", <StockValuation />);
     expect(await screen.findByText("₹ 0.30")).toBeInTheDocument();          // 0.1 + 0.2 is 0.30000000000000004 in floats
     expect(await screen.findByText("Equals the inventory account (1200): ₹ 0.30 Dr.")).toBeInTheDocument();
     expect(screen.getByText("Below reorder level")).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: "Stock" });
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(
+      ["SKU", "Item", "On hand", "Reserved", "Available", "Value", ""]);
+    expect(within(table).getByRole("row", { name: /Bolt/ })).toHaveTextContent(/^BOLTBolt21.50.5₹ 0.20$/);
   });
 
   it("journals: entries with their lines, author and reversal; by date and kind; older pages", async () => {

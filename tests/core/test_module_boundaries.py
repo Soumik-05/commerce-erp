@@ -25,6 +25,7 @@ OWNERS = {  # docs/refactor_plan.md section 3
     "login_sessions": "identity", "refresh_tokens": "identity", "mfa_factors": "identity",
     "mfa_backup_codes": "identity", "items": "catalog", "partners": "partners",
     "warehouses": "inventory", "stock_balances": "inventory", "stock_ledger": "inventory",
+    "stock_reservations": "inventory",
     "boms": "production", "bom_lines": "production", "production_orders": "production",
     "purchase_orders": "procurement", "po_lines": "procurement", "goods_receipts": "procurement",
     "goods_receipt_lines": "procurement", "supplier_bills": "procurement", "supplier_bill_lines": "procurement", "sales_orders": "sales", "so_lines": "sales",

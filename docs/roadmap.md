@@ -433,6 +433,18 @@ and warehouse; available = on hand - reserved. Cancel releases the reservation a
 - Acceptance: confirm fails with 409 when available stock is short, even if on-hand stock would cover it; two
   concurrent confirms for the last unit give one 200 and one 409; cancel restores availability; the stock
   report shows on hand, reserved and available; reservations never go negative.
+- Decided 2026-12-16, before coding: reservations are an append-only ledger (`stock_reservations`: RESERVE, RELEASE,
+  CONSUME per document line) with `stock_balances.reserved` its running total, between 0 and on hand
+  (`ck_stock_reserved`); a trigger keeps each line's reservation at 0 or more. Confirm, ship, a shipment reversal
+  (which reserves again) and, with 1.2, cancel lock stock rows through `lock_balances` in its one sorted pass. Every movement that
+  takes stock out (shipping, production consumption, every reversal) uses only available stock and answers 409, so
+  the database's checks are never what stops it. Shipping a confirmed order without its reservation (only possible in
+  data written by hand) is a logged 409 with detail code `reservation_missing`, never free stock taken instead. The
+  migration reserves every order already confirmed, by the user who confirmed it (else who created it, from the audit
+  log), and stops, changing nothing, if stock does not cover them. Order lines cannot be edited (no such route; a
+  test keeps it so). Cancel lands with 1.2, as its own commit.
+- Status: reservations done (commit "Stock reservation: confirm reserves, ship consumes, available = on hand -
+  reserved"); "cancel restores availability" lands with 1.2's cancel.
 
 **1.2 Sales order cancel.** Draft and confirmed orders can be cancelled with a reason (audited), which releases
 reservations. Shipped orders cannot be cancelled; they use returns.

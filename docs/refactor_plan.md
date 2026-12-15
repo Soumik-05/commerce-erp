@@ -86,6 +86,7 @@ tests/
 | warehouses | inventory | |
 | stock_balances | inventory | only inventory writes it |
 | stock_ledger | inventory | append-only; only inventory writes it |
+| stock_reservations | inventory | append-only; only inventory writes it (roadmap 1.1) |
 | boms | production | |
 | bom_lines | production | |
 | production_orders | production | |

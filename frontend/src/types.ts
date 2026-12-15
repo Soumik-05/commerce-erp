@@ -31,7 +31,8 @@ export interface TrialBalance {
   total_debit: string; total_credit: string;
 }
 export interface ProfitAndLoss { income: string; expense: string; net_profit: string }
-export interface StockRow { item_id: number; sku: string; name: string; reorder_level: string; qty: string; value: string; below_reorder: boolean }
+/** qty is on hand; available = on hand - reserved for confirmed sales orders. */
+export interface StockRow { item_id: number; sku: string; name: string; reorder_level: string; qty: string; reserved: string; available: string; value: string; below_reorder: boolean }
 export interface JournalEntry {
   id: number; posting_date: string; ref_type: string; ref_id: number; memo: string; posted_by: string | null;
   reverses_id: number | null; reversed_by_id: number | null;
@@ -73,4 +74,4 @@ export interface UserRow {
 export interface MfaStatus { enabled: boolean; required: boolean; backup_codes_left: number }
 export type MOStatus = "draft" | "released" | "completed";
 export interface MO { id: number; number: string; item_id: number; warehouse_id: number; qty: string; status: MOStatus; cost: string }
-export interface Requirement { item_id: number; required: string; on_hand: string; shortage: string }
+export interface Requirement { item_id: number; required: string; on_hand: string; reserved: string; available: string; shortage: string }

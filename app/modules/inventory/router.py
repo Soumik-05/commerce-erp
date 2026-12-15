@@ -28,9 +28,10 @@ def list_warehouses(ctx: Ctx = Depends(require("master.read")), db: Session = De
 
 @reports.get("/stock")
 def stock(ctx: Ctx = Depends(require("inventory.read")), db: Session = Depends(get_db)):
+    """qty is on hand; available = qty - reserved (roadmap 1.1), and an item is below its reorder level on available."""
     rows = service.stock_report(db, ctx.tenant_id)
-    return out([{"item_id": i, "sku": s, "name": n, "reorder_level": r, "qty": q, "value": v,
-                 "below_reorder": q < r} for i, s, n, r, q, v in rows])
+    return out([{"item_id": i, "sku": s, "name": n, "reorder_level": r, "qty": q, "reserved": h, "available": q - h,
+                 "value": v, "below_reorder": q - h < r} for i, s, n, r, q, h, v in rows])
 
 
 @reports.get("/shortages")

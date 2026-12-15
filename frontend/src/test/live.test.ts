@@ -125,7 +125,7 @@ live("UI client against the live backend", () => {
     // Make 5 widgets from 10 steel: cost 100.
     const mo = await api.createMO(widget.id, wh.id, "5", k());
     expect([mo.status, mo.warehouse_id]).toEqual(["draft", wh.id]);
-    expect(await api.moRequirements(mo.id)).toEqual([{ item_id: steel.id, required: "10.0000", on_hand: "20.0000", shortage: "0" }]);
+    expect(await api.moRequirements(mo.id)).toEqual([{ item_id: steel.id, required: "10.0000", on_hand: "20.0000", reserved: "0.0000", available: "20.0000", shortage: "0" }]);
     expect((await api.releaseMO(mo.id, k())).status).toBe("released");
     const made = await api.completeMO(mo.id, k());
     expect([made.status, made.cost]).toEqual(["completed", "100.00"]);

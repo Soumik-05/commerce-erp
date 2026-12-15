@@ -51,7 +51,7 @@ def add_bom(db: Session, tenant_id: int, item_id: int, output_qty: Decimal, line
 
 # ---- production orders
 def requirements(db: Session, ctx: Ctx, order: ProductionOrder) -> list[dict]:
-    """BOM explosion: what this order needs vs what is on hand."""
+    """BOM explosion: what this order needs vs what is available (on hand - reserved for sales orders, roadmap 1.1)."""
     bom = db.scalar(select(BOM).where(BOM.tenant_id == ctx.tenant_id, BOM.item_id == order.item_id))
     if not bom:
         raise DomainError(409, "No BOM defined for this item")
@@ -59,9 +59,9 @@ def requirements(db: Session, ctx: Ctx, order: ProductionOrder) -> list[dict]:
     out = []
     for ln in sorted(bom.lines, key=lambda l: l.component_id):
         need = (ln.qty * factor).quantize(Decimal("0.0001"))
-        have = inventory.on_hand(db, ctx.tenant_id, ln.component_id, order.warehouse_id)
-        out.append({"item_id": ln.component_id, "required": need, "on_hand": have,
-                    "shortage": max(need - have, Decimal("0"))})
+        have, reserved = inventory.stock_at(db, ctx.tenant_id, ln.component_id, order.warehouse_id)
+        out.append({"item_id": ln.component_id, "required": need, "on_hand": have, "reserved": reserved,
+                    "available": have - reserved, "shortage": max(need - (have - reserved), Decimal("0"))})
     return out
 
 

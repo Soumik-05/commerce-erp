@@ -86,6 +86,22 @@ def sold(client, w, qty="4", h=None):
     return so["id"]
 
 
+def release_reservation(so: int) -> None:
+    """Gives up a confirmed order's stock reservation (roadmap 1.1), as cancelling the order will (1.2); until then no
+    endpoint does. The order row is locked first, as by every writer of reservations."""
+    from app.core.context import Ctx
+    from app.core.db import SessionLocal
+    from app.modules.identity import service as identity
+    from app.modules.inventory import service as inventory
+    from app.modules.sales import service as sales
+    with SessionLocal() as db:
+        admin = identity.user_by_email(db, "admin@acme.com")
+        ctx = Ctx(admin.id, admin.tenant_id, admin.role)
+        sales.get_so(db, ctx, so)
+        inventory.unreserve(db, ctx, "SO", so, "RELEASE")
+        db.commit()
+
+
 def shipped(client, w, h=None):
     so = sold(client, w, h=h)
     assert client.post(f"/sales-orders/{so}/ship", headers=h or w["h"]).status_code == 200
@@ -558,6 +574,9 @@ def test_a_completion_is_reversed_once_and_not_after_its_goods_left(client, worl
     assert detail == {"item_id": w["widget"], "warehouse_id": w["wh"]}
     assert posting_counts() == counts
     assert client.post(f"/sales-orders/{so}/shipment/reverse", headers=acct, json=REASON).status_code == 200
+    # the widgets are back, and reserved again for the order (confirmed again): the completion cannot take them (1.1)
+    refused(reverse_completion(client, acct, mo["id"]), 409, "Stock from this posting is reserved for sales orders")
+    release_reservation(so)
     assert reverse_completion(client, acct, mo["id"]).status_code == 200
     refused(reverse_completion(client, acct, mo["id"]), 409, "Cannot reverse the completion of an order in status released")
     draft = client.post("/production-orders", headers=w["h"], json={"item_id": w["widget"], "warehouse_id": w["wh"],
@@ -591,7 +610,7 @@ def test_reversing_every_posting_in_turn_brings_the_company_back_to_where_it_sta
     [payment] = client.get(f"/purchase-orders/{po['id']}/payments", headers=w["h"]).json()
     for undo in (lambda: client.post(f"/purchase-orders/{po['id']}/payments/{payment['id']}/reverse", headers=acct, json=REASON),
                  lambda: client.post(f"/sales-orders/{so}/shipment/reverse", headers=acct, json=REASON),
-                 lambda: reverse_completion(client, acct, mo["id"]),
+                 lambda: release_reservation(so) or reverse_completion(client, acct, mo["id"]),   # the order holds them
                  lambda: client.post(f"/purchase-orders/{po['id']}/bills/{bill['id']}/reverse", headers=acct, json=REASON),
                  lambda: reverse_receipt(client, acct, po, receipt)):
         assert undo().status_code == 200

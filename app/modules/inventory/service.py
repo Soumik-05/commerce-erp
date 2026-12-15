@@ -1,6 +1,7 @@
 """Warehouses and stock: ledger with moving weighted-average cost. All stock changes go through here; only this
 module writes stock_balances and stock_ledger. A posting's movements are undone by reverse() (roadmap 0.2.6): new rows,
-each the exact opposite of one movement, never a change to it."""
+each the exact opposite of one movement, never a change to it. Stock can be reserved for a document's lines (roadmap
+1.1, stock_reservations): available = on hand - reserved, and nothing takes reserved stock but the document holding it."""
 from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal
@@ -16,7 +17,7 @@ from app.core.context import Ctx
 from app.core.errors import DomainError
 from app.modules.catalog import service as catalog
 
-from .models import StockBalance, StockLedger, Warehouse
+from .models import StockBalance, StockLedger, StockReservation, Warehouse
 
 Q2 = Decimal("0.01")
 
@@ -137,14 +138,19 @@ def receive(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
     return Movement(value, row.id)
 
 
+def _available(bal: StockBalance | None) -> Decimal:
+    return bal.qty - bal.reserved if bal else Decimal("0")
+
+
 def issue(db: Session, ctx: Ctx, item_id: int, wh_id: int, qty: Decimal,
           ref_type: str, ref_id: int, *, entry_date: date) -> Movement:
-    """Returns the cost value issued (positive) and the ledger row. Raises 409 rather than going negative."""
+    """Returns the cost value issued (positive) and the ledger row. Takes only available stock (on hand - reserved: a
+    document shipping its own reservation consumes it first, unreserve()); raises 409 rather than taking more."""
     if qty <= 0:
         raise DomainError(422, "Quantity must be positive")
     bal = _balance(db, ctx.tenant_id, item_id, wh_id)
     _in_date_order(db, ctx.tenant_id, item_id, wh_id, entry_date)
-    have = bal.qty if bal else Decimal("0")
+    have = _available(bal)
     if have < qty:
         raise DomainError(409, "Insufficient stock",
                           {"item_id": item_id, "required": str(qty), "available": str(have)})
@@ -192,7 +198,7 @@ def reverse(db: Session, ctx: Ctx, movement_ids: list[int], *, entry_date: date)
     (a receipt or a production output reversed) goes at the value it came in with, and only if none of that item has
     left that warehouse since, except by movements since reversed: then stock, its value and the item's average cost end
     exactly as if the movement had never been posted. Otherwise 409, as the stock may have been used (a return to the
-    vendor, roadmap phase 1, corrects that)."""
+    vendor, roadmap phase 1, corrects that). Nor does it take stock reserved for documents (roadmap 1.1): 409."""
     rows = db.scalars(select(StockLedger).where(StockLedger.tenant_id == ctx.tenant_id, StockLedger.id.in_(movement_ids))
                       .order_by(StockLedger.id).execution_options(populate_existing=True)).all()
     if not rows or len(rows) != len(set(movement_ids)) or any(r.reverses_id is not None for r in rows):
@@ -209,6 +215,10 @@ def reverse(db: Session, ctx: Ctx, movement_ids: list[int], *, entry_date: date)
         if r.qty_delta > 0 and (_used_since(db, r) or qty < 0 or value < 0 or (qty == 0 and value != 0)):
             raise DomainError(409, "Stock from this posting may already have been used",
                               {"item_id": r.item_id, "warehouse_id": r.warehouse_id})
+        if qty < bal.reserved:
+            raise DomainError(409, "Stock from this posting is reserved for sales orders",
+                              {"item_id": r.item_id, "warehouse_id": r.warehouse_id, "reserved": str(bal.reserved),
+                               "on_hand_after": str(qty)})
         bal.qty, bal.value = qty, value
         db.add(StockLedger(tenant_id=ctx.tenant_id, item_id=r.item_id, warehouse_id=r.warehouse_id,
                            qty_delta=-r.qty_delta, value_delta=-r.value_delta, ref_type=r.ref_type, ref_id=r.ref_id,
@@ -217,12 +227,74 @@ def reverse(db: Session, ctx: Ctx, movement_ids: list[int], *, entry_date: date)
     return moved
 
 
-def on_hand(db: Session, tenant_id: int, item_id: int, wh_id: int | None = None) -> Decimal:
-    q = select(StockBalance.qty).where(StockBalance.tenant_id == tenant_id,
-                                       StockBalance.item_id == item_id)
-    if wh_id:
-        q = q.where(StockBalance.warehouse_id == wh_id)
-    return sum(db.scalars(q), Decimal("0"))
+# ---- reservations (roadmap 1.1): stock held for a document's lines. Each function works on stock rows locked by
+# lock_balances() in the one sorted pass (it locks them itself, which adds nothing to rows its caller locked already).
+class ReservationLine(NamedTuple):
+    line_id: int
+    item_id: int
+    warehouse_id: int
+    qty: Decimal
+
+
+def reserve(db: Session, ctx: Ctx, ref_type: str, ref_id: int, lines: Iterable[ReservationLine]) -> None:
+    """Reserves each line's qty at its warehouse, out of what is available there (on hand - reserved); 409
+    "Insufficient stock" for the first line, in (item, warehouse) order, that is short. Call it with the document row
+    locked."""
+    lines = sorted(lines, key=lambda ln: (ln.item_id, ln.warehouse_id, ln.line_id))
+    lock_balances(db, ctx.tenant_id, issues=[(ln.item_id, ln.warehouse_id) for ln in lines])
+    for ln in lines:
+        if ln.qty <= 0:
+            raise DomainError(422, "Quantity must be positive")
+        bal = _balance(db, ctx.tenant_id, ln.item_id, ln.warehouse_id)
+        free = _available(bal)
+        if free < ln.qty:
+            raise DomainError(409, "Insufficient stock", {"item_id": ln.item_id, "warehouse_id": ln.warehouse_id,
+                                                          "required": str(ln.qty), "available": str(free)})
+        bal.reserved += ln.qty
+        db.add(StockReservation(tenant_id=ctx.tenant_id, item_id=ln.item_id, warehouse_id=ln.warehouse_id,
+                                qty_delta=ln.qty, kind="RESERVE", ref_type=ref_type, ref_id=ref_id, line_id=ln.line_id,
+                                user_id=ctx.user_id))
+    db.flush()
+
+
+def _held(db: Session, tenant_id: int, ref_type: str, ref_id: int) -> list[ReservationLine]:
+    """The document's lines that hold stock now, with what each holds."""
+    rows = db.execute(select(StockReservation.line_id, StockReservation.item_id, StockReservation.warehouse_id,
+                             func.sum(StockReservation.qty_delta))
+                      .where(StockReservation.tenant_id == tenant_id, StockReservation.ref_type == ref_type,
+                             StockReservation.ref_id == ref_id)
+                      .group_by(StockReservation.line_id, StockReservation.item_id, StockReservation.warehouse_id))
+    return [ReservationLine(*r) for r in rows if r[3] > 0]
+
+
+def reserved_for(db: Session, tenant_id: int, ref_type: str, ref_id: int) -> dict[int, Decimal]:
+    """{line_id: qty it holds} for the document's lines that hold stock."""
+    held: dict[int, Decimal] = {}
+    for ln in _held(db, tenant_id, ref_type, ref_id):
+        held[ln.line_id] = held.get(ln.line_id, Decimal("0")) + ln.qty
+    return held
+
+
+def unreserve(db: Session, ctx: Ctx, ref_type: str, ref_id: int, kind: str) -> None:
+    """Gives up everything the document holds: RELEASE (it no longer needs the stock) or CONSUME (it is shipping it:
+    call this before issue(), so the issue takes the stock this frees). Call it with the document row locked."""
+    if kind not in ("RELEASE", "CONSUME"):
+        raise RuntimeError("unreserve() releases or consumes")
+    held = sorted(_held(db, ctx.tenant_id, ref_type, ref_id), key=lambda ln: (ln.item_id, ln.warehouse_id, ln.line_id))
+    lock_balances(db, ctx.tenant_id, issues=[(ln.item_id, ln.warehouse_id) for ln in held])
+    for ln in held:
+        _balance(db, ctx.tenant_id, ln.item_id, ln.warehouse_id).reserved -= ln.qty
+        db.add(StockReservation(tenant_id=ctx.tenant_id, item_id=ln.item_id, warehouse_id=ln.warehouse_id,
+                                qty_delta=-ln.qty, kind=kind, ref_type=ref_type, ref_id=ref_id, line_id=ln.line_id,
+                                user_id=ctx.user_id))
+    db.flush()
+
+
+def stock_at(db: Session, tenant_id: int, item_id: int, wh_id: int) -> tuple[Decimal, Decimal]:
+    """(on hand, reserved) of an item at a warehouse."""
+    row = db.execute(select(StockBalance.qty, StockBalance.reserved).where(
+        StockBalance.tenant_id == tenant_id, StockBalance.item_id == item_id, StockBalance.warehouse_id == wh_id)).first()
+    return (row[0], row[1]) if row else (Decimal("0"), Decimal("0"))
 
 
 # ---- reads for reports and other modules
@@ -266,24 +338,31 @@ def value_by_warehouse(db: Session, tenant_id: int) -> list[dict]:
 
 
 def stock_report(db: Session, tenant_id: int) -> list:
-    """(item_id, sku, name, reorder_level, qty, value) per item of the tenant, ordered by sku: catalog's items
-    outer-joined to the balances, in one statement."""
+    """(item_id, sku, name, reorder_level, qty, reserved, value) per item of the tenant, ordered by sku: catalog's
+    items outer-joined to the balances, in one statement."""
     items = catalog.items_selectable(tenant_id)
     return db.execute(
-        items.add_columns(func.coalesce(func.sum(StockBalance.qty), 0), func.coalesce(func.sum(StockBalance.value), 0))
+        items.add_columns(func.coalesce(func.sum(StockBalance.qty), 0), func.coalesce(func.sum(StockBalance.reserved), 0),
+                          func.coalesce(func.sum(StockBalance.value), 0))
         .outerjoin(StockBalance, catalog.item_join(StockBalance.item_id, StockBalance.tenant_id))
         .group_by(items.selected_columns.id)).all()
 
 
 def reconcile(db: Session, tenant_id: int) -> dict:
-    """Balances must equal the sum of the append-only ledger."""
+    """Balances must equal the sum of the append-only ledger, and their reserved totals the sum of the reservations."""
     led = {(r[0], r[1]): (r[2], r[3]) for r in db.execute(
         select(StockLedger.item_id, StockLedger.warehouse_id, func.sum(StockLedger.qty_delta),
                func.sum(StockLedger.value_delta)).where(StockLedger.tenant_id == tenant_id)
         .group_by(StockLedger.item_id, StockLedger.warehouse_id))}
-    bad = []
+    held = {(r[0], r[1]): r[2] for r in db.execute(
+        select(StockReservation.item_id, StockReservation.warehouse_id, func.sum(StockReservation.qty_delta))
+        .where(StockReservation.tenant_id == tenant_id)
+        .group_by(StockReservation.item_id, StockReservation.warehouse_id))}
+    bad, seen = [], set()
     for b in db.scalars(select(StockBalance).where(StockBalance.tenant_id == tenant_id)):
         q, v = led.get((b.item_id, b.warehouse_id), (0, 0))
-        if b.qty != q or b.value != v:
+        seen.add((b.item_id, b.warehouse_id))
+        if b.qty != q or b.value != v or b.reserved != held.get((b.item_id, b.warehouse_id), 0):
             bad.append({"item_id": b.item_id, "warehouse_id": b.warehouse_id})
+    bad += [{"item_id": i, "warehouse_id": w} for (i, w), q in sorted(held.items()) if (i, w) not in seen and q != 0]
     return {"consistent": not bad, "mismatches": bad}
