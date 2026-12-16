@@ -19,11 +19,12 @@ from app.modules.identity import mfa
 Base.metadata.create_all(engine)
 c = TestClient(app, raise_server_exceptions=False)
 PW = "supersecret1"
+GSTIN = "27AAPFU0939F1ZV"   # every probe company's GSTIN, required at signup since roadmap 1.4 (Maharashtra, 27)
 res = []
 def rec(name, hit, note): res.append((name, hit, note)); print(("VULN  " if hit else "ok    ") + name + " :: " + note)
 
 def signup(co, email):
-    assert c.post("/auth/register-tenant", json={"company": co, "email": email, "password": PW}).status_code == 201
+    assert c.post("/auth/register-tenant", json={"company": co, "email": email, "password": PW, "gstin": GSTIN}).status_code == 201
     return login(email)
 # Two-factor (0.2.3): admins and approvers enrol at their first login, then answer a code. Each code is from a step
 # no login has used yet (the app's TOTP clock moves 30 s on per code, as a later login would be); replays are refused.
@@ -45,10 +46,13 @@ def ticket(email, pw=PW): return c.post("/auth/login", data={"username": email, 
 def code_step(t, value): return c.post("/auth/login/code", json={"mfa_token": t, "code": value}).status_code
 def mk(h, path, body): return c.post(path, json=body, headers=h).json()["id"]
 def tenant(h, tag):
-    return dict(h=h, steel=mk(h, "/items", {"sku": "STEEL", "name": "s", "kind": "raw"}),
-        widget=mk(h, "/items", {"sku": "W", "name": "w", "kind": "finished"}),
+    # roadmap 1.4: items carry a GST rate, partners a GST state (the company's; the vendor has no GSTIN, so its bills
+    # carry no GST and every amount below is what it was before 1.4)
+    return dict(h=h, steel=mk(h, "/items", {"sku": "STEEL", "name": "s", "kind": "raw", "gst_rate": "18"}),
+        widget=mk(h, "/items", {"sku": "W", "name": "w", "kind": "finished", "gst_rate": "18"}),
         wh=mk(h, "/warehouses", {"code": "M", "name": "m"}),
-        vendor=mk(h, "/partners", {"kind": "vendor", "name": "v"}), cust=mk(h, "/partners", {"kind": "customer", "name": "c"}))
+        vendor=mk(h, "/partners", {"kind": "vendor", "name": "v", "state_code": "27"}),
+        cust=mk(h, "/partners", {"kind": "customer", "name": "c", "state_code": "27"}))
 def buy(w, item, qty, price="10", wh=None, h=None):
     h = h or w["h"]
     po = c.post("/purchase-orders", headers=h, json={"vendor_id": w["vendor"], "lines": [{"item_id": item, "qty": qty, "unit_price": price}]}).json()
@@ -104,11 +108,11 @@ r2 = c.post("/purchase-orders", headers=h5, json={"vendor_id": A["vendor"], "lin
 rec("5 idempotency key not bound to request body", r1.json() == r2.json(), f"2nd (different) request got same PO {r2.json().get('number')}, total {r2.json().get('total')}")
 
 # 6 bcrypt >72 bytes
-r = c.post("/auth/register-tenant", json={"company": "Long", "email": "l@l.com", "password": "x" * 100})
+r = c.post("/auth/register-tenant", json={"company": "Long", "email": "l@l.com", "password": "x" * 100, "gstin": GSTIN})
 rec("6 100-char password crashes registration", r.status_code >= 500, f"status={r.status_code}")
 
 # 7 email case duplicates
-r = c.post("/auth/register-tenant", json={"company": "Dup", "email": "A@A.com", "password": PW})
+r = c.post("/auth/register-tenant", json={"company": "Dup", "email": "A@A.com", "password": PW, "gstin": GSTIN})
 rec("7 case-variant email registers a second account", r.status_code == 201, f"status={r.status_code}")
 
 # 8 default JWT secret forgery
@@ -161,7 +165,8 @@ r = c.post("/sales-orders", headers=hs, json={"customer_id": A["cust"], "warehou
 rec("15 sales user can create a zero-price order (no price control)", r.status_code == 201, f"status={r.status_code}")
 
 # 16 unlimited tenant signup, no verification
-n = sum(c.post("/auth/register-tenant", json={"company": f"Spam{i}", "email": f"s{i}@spam.com", "password": PW}).status_code == 201 for i in range(15))
+n = sum(c.post("/auth/register-tenant", json={"company": f"Spam{i}", "email": f"s{i}@spam.com", "password": PW,
+                                              "gstin": GSTIN}).status_code == 201 for i in range(15))
 rec("16 unlimited unverified tenant signup", n == 15, f"{n}/15 created")
 
 # 17-22 two-factor (0.2.3): every admin and approver has it
@@ -275,4 +280,37 @@ r = c.patch(f"/users/{sales_id}", headers=hG, json={"role": "superuser"}).status
 rec("35 a role that does not exist is given", r == 200, f"status={r}")
 seen = [u["email"] for u in c.get("/users", headers=hB).json()]
 rec("36 another company's admin lists this company's users", any(e.endswith("@g.com") for e in seen), f"B sees {seen}")
+# 37-41 GST (roadmap 1.4): rates and GSTINs are checked, master data stays within its company and its role, and the
+# GST summary shows only one's own company
+ratelimit.current().reset()
+codes = [c.post("/items", headers=hA, json={"sku": f"GST{i}", "name": "g", "kind": "raw", "gst_rate": r}).status_code
+         for i, r in enumerate(("-1", "41", "12.345"))]
+codes += [c.patch(f"/items/{A['steel']}", headers=hA, json={"gst_rate": r}).status_code for r in ("-1", "41", "12.345")]
+rate_now = next(i["gst_rate"] for i in c.get("/items", headers=hA).json() if i["id"] == A["steel"])
+rec("37 a GST rate of -1, 41 or 3 decimals is accepted", any(x < 300 for x in codes) or rate_now != "18.00",
+    f"create -1/41/12.345 -> {codes[:3]}, change -> {codes[3:]}; STEEL's rate stays {rate_now}")
+BAD_GSTIN = GSTIN[:14] + "W"                                      # one character off: the check character is wrong
+codes = [c.post("/auth/register-tenant", json={"company": "Bad", "email": "bad@bad.com", "password": PW, "gstin": BAD_GSTIN}).status_code,
+         c.post("/partners", headers=hA, json={"kind": "customer", "name": "Bad GSTIN", "gstin": BAD_GSTIN}).status_code,
+         c.patch(f"/partners/{A['cust']}", headers=hA, json={"gstin": BAD_GSTIN}).status_code,
+         c.patch("/company/settings", headers=hA, json={"gstin": BAD_GSTIN}).status_code]
+rec("38 a GSTIN with a wrong check character is accepted", any(x < 300 for x in codes),
+    f"signup, new partner, partner change, company settings -> {codes}")
+codes = [c.patch(f"/items/{B['steel']}", headers=hA, json={"gst_rate": "0"}).status_code,
+         c.patch(f"/partners/{B['cust']}", headers=hA, json={"state_code": "29"}).status_code]
+theirs = next(i["gst_rate"] for i in c.get("/items", headers=hB).json() if i["id"] == B["steel"])
+state = next(p["state_code"] for p in c.get("/partners", headers=hB).json() if p["id"] == B["cust"])
+rec("39 another company's item or partner is changed", any(x < 300 for x in codes) or (theirs, state) != ("18.00", "27"),
+    f"item, partner -> {codes}; B's STEEL rate {theirs}, customer state {state}")
+codes = [c.patch(f"/items/{A['steel']}", headers=h, json={"gst_rate": "5"}).status_code for h in (hs, p1)]
+rec("40 a role without master.write changes an item's GST rate", any(x < 300 for x in codes),
+    f"sales, purchaser -> {codes}")
+FTODAY = c.get("/periods", headers=hF).json()["today"]
+gst = lambda h, **extra: c.get("/reports/gst", headers=h, params={"from": FTODAY, "to": FTODAY, **extra})
+own = gst(hF).json()["output"]["totals"]                              # F invoiced an order at 18 % (28)
+f_tid = jwt.decode(hF["Authorization"].split()[1], settings.secret_key, algorithms=["HS256"])["tid"]   # F's company id
+seen = [gst(hB).json()["output"]["totals"], gst(hB, tenant_id=f_tid).json()["output"]["totals"]]
+clerk = gst(login("sales@f.com")).status_code
+rec("41 another company's GST summary is visible", any(t["taxable"] != "0.00" for t in seen) or clerk == 200,
+    f"F's own output {own}; B sees {seen[0]} (and {seen[1]} with a tenant_id); F's sales clerk -> {clerk}")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

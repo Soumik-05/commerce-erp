@@ -517,7 +517,8 @@ Fixes R12 (d). Also GST on supplier bills, the input tax credit (decided with 0.
   against the accounts (1.4)" and "GST on the screens: order lines, place of supply, bill entry with its preview, GST
   summary (1.4)". Mixed rates 0, 5, 18 and 40 % within and across states, on orders and bills, to the paisa; the
   screens checked by component tests, against a live API (the UI's client) and in headless Chrome with sample answers,
-  not yet by a person.
+  not yet by a person. `redteam_probe.py` attacks 37 to 41 (commit "Red-team probe: GST data in its setup, GST attacks
+  37-41 (1.4)", after CI's probe step failed on the 1.4 push: its setup had no GSTIN, rate or state).
 
 **1.5 Sales invoices as documents.** An invoice per shipment (numbered, immutable once posted) with the tax
 breakdown; it posts Dr AR / Cr Sales and Cr the GST accounts.

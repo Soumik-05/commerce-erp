@@ -221,7 +221,11 @@ supplier bill against the PO's received lines moves it to payables, and only bil
 - A reversal restores stock, value and books exactly; nothing is reversed twice; nobody but an admin reverses their own
   posting (database triggers check every reversal row and entry too).
 
-## Security hardening (red-teamed: 36 attacks, all blocked; see redteam_probe.py)
+## Security hardening (red-teamed: 41 attacks, all blocked; see redteam_probe.py)
+- `python redteam_probe.py` (CI runs it; it must end "SUMMARY: 0 of 41 probes succeeded as attacks") signs up its own
+  companies on a throwaway SQLite database in production mode. Attacks 37-41 (roadmap 1.4): GST rates of -1, 41 or 3
+  decimals, a GSTIN with a wrong check character, changing another company's item or partner, changing an item's rate
+  without `master.write`, and reading another company's GST summary are all refused.
 - Every referenced item/warehouse/vendor/customer is checked against the caller's tenant.
 - App refuses to start with a missing/default/short `SECRET_KEY` (any environment).
 - Login: bcrypt check always runs (no timing leak), lockout per email from one IP (`RATE_LOGIN_EMAIL_IP`, 5 per
