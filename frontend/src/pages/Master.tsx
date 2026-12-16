@@ -128,15 +128,16 @@ function PartnerList({ kind }: { kind: "vendor" | "customer" }) {
   const list = useLoad(kind === "vendor" ? api.vendors : api.customers, [kind]);
   const states = useLoad(api.gstStates, []);
   const act = useAction();
-  const [f, setF] = useState({ name: "", gstin: "", state_code: "" });
+  const [f, setF] = useState({ name: "", gstin: "", state_code: "", address: "" });
   const [editing, setEditing] = useState<Partner | null>(null);
   const one = kind === "vendor" ? "supplier" : "customer";
   const gstin = normaliseGstin(f.gstin);
   const valid = f.name.trim() && (gstin !== "" || f.state_code !== "");
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const body = { kind, name: f.name.trim(), gstin: gstin || null, state_code: f.state_code || null };
-    if (await act.run(() => api.createPartner(body), `partner-${JSON.stringify(body)}`)) { setF({ name: "", gstin: "", state_code: "" }); list.reload(); }
+    const body = { kind, name: f.name.trim(), gstin: gstin || null, state_code: f.state_code || null,
+                   ...(f.address.trim() ? { address: f.address.trim() } : {}) };
+    if (await act.run(() => api.createPartner(body), `partner-${JSON.stringify(body)}`)) { setF({ name: "", gstin: "", state_code: "", address: "" }); list.reload(); }
   };
   const writes = can("master.write");
   return (
@@ -146,6 +147,7 @@ function PartnerList({ kind }: { kind: "vendor" | "customer" }) {
           <label>Name<input value={f.name} maxLength={200} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
           <label>GSTIN (optional)<input value={f.gstin} maxLength={20} onChange={(e) => setF({ ...f, gstin: e.target.value })} /></label>
           <StateSelect states={states.data} value={f.state_code} onChange={(v) => setF({ ...f, state_code: v })} id="new" />
+          <label>Address (optional)<textarea value={f.address} maxLength={500} onChange={(e) => setF({ ...f, address: e.target.value })} /></label>
           <ErrorBox error={act.error} />
           <button className="primary" disabled={!valid || act.busy}>Add {one}</button>
         </form>
@@ -188,11 +190,12 @@ function StateSelect({ states, value, onChange, id }: { states: GstState[] | nul
 /** Changes a partner's GSTIN and state; sends only what changed. A new GSTIN brings its state (the server says so). */
 function PartnerChange({ partner, states, done, cancel }: { partner: Partner; states: GstState[] | null; done: () => void; cancel: () => void }) {
   const act = useAction();
-  const [f, setF] = useState({ gstin: partner.gstin ?? "", state_code: partner.state_code ?? "" });
-  const changes: { gstin?: string | null; state_code?: string } = {};
+  const [f, setF] = useState({ gstin: partner.gstin ?? "", state_code: partner.state_code ?? "", address: partner.address ?? "" });
+  const changes: { gstin?: string | null; state_code?: string; address?: string | null } = {};
   const g = normaliseGstin(f.gstin);
   if (g !== (partner.gstin ?? "")) changes.gstin = g || null;
   if (f.state_code !== (partner.state_code ?? "") && f.state_code !== "") changes.state_code = f.state_code;
+  if (f.address.trim() !== (partner.address ?? "")) changes.address = f.address.trim() || null;
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (await act.run(() => api.updatePartner(partner.id, changes), `partner-change-${partner.id}-${JSON.stringify(changes)}`)) done();
@@ -202,7 +205,8 @@ function PartnerChange({ partner, states, done, cancel }: { partner: Partner; st
       <b>{partner.name}</b>
       <label>GSTIN<input value={f.gstin} maxLength={20} onChange={(e) => setF({ ...f, gstin: e.target.value })} /></label>
       <StateSelect states={states} value={f.state_code} onChange={(v) => setF({ ...f, state_code: v })} id={`partner-${partner.id}`} />
-      <p className="muted">Orders and bills already made keep the state and GSTIN they were made with.</p>
+      <label>Address<textarea value={f.address} maxLength={500} onChange={(e) => setF({ ...f, address: e.target.value })} /></label>
+      <p className="muted">Orders, invoices and bills already made keep the state, GSTIN and address they were made with.</p>
       <ErrorBox error={act.error} />
       <button className="primary" disabled={Object.keys(changes).length === 0 || act.busy}>Save</button>
       <button type="button" className="link" onClick={cancel}>Cancel</button>

@@ -26,15 +26,16 @@ IMPORT_LOCK = 1229803599  # "IMPO": the advisory lock key space of committing im
 CENT = Decimal("0.01")
 SHEETS: dict[str, list[str]] = {
     "Items": ["sku", "name", "kind", "uom", "reorder_level", "sale_price", "hsn_code", "gst_rate"],
-    "Partners": ["kind", "name", "gstin", "state_code"],
+    "Partners": ["kind", "name", "gstin", "state_code", "address"],
     "Warehouses": ["code", "name"],
     "BOMs": ["finished_sku", "output_qty", "component_sku", "qty"],
     "OpeningStock": ["sku", "warehouse_code", "qty", "unit_cost"],
 }
+OPTIONAL = {"address"}   # columns a sheet may leave out (files from before them still load)
 README = [
     "Fill the sheets you need and leave the others empty. Do not rename sheets or column headings.",
     "Items: kind is raw or finished. Partners: kind is vendor or customer. BOMs: one row per component; repeat finished_sku and output_qty on each row.",
-    "GST: every item needs gst_rate, a percentage from 0 to 40 with at most 2 decimals (for example 0, 5, 18 or 40); hsn_code is optional (4, 6 or 8 digits). Partners need state_code, the 2-digit GST state code (27 for Maharashtra), or a gstin, which names it.",
+    "GST: every item needs gst_rate, a percentage from 0 to 40 with at most 2 decimals (for example 0, 5, 18 or 40); hsn_code is optional (4, 6 or 8 digits). Partners need state_code, the 2-digit GST state code (27 for Maharashtra), or a gstin, which names it; address is optional (at most 500 characters).",
     "OpeningStock: stock you hold today, per item and warehouse. It can only be loaded before any other stock movement for that item.",
     "Quantities allow 4 decimals, money 2 decimals (unit_cost 4). Importing the same file twice changes nothing.",
 ]
@@ -109,7 +110,7 @@ def _read(data: bytes, rep: Report) -> dict[str, list[tuple[int, dict]]]:
             continue
         it = ws.iter_rows(values_only=True)
         header = [_cell(c).lower() for c in next(it, ())]
-        missing = [c for c in SHEETS[ws.title] if c not in header]
+        missing = [c for c in SHEETS[ws.title] if c not in header and c not in OPTIONAL]
         if missing:
             rep.err(ws.title, 1, f"Missing column(s): {', '.join(missing)}")
             continue
@@ -204,6 +205,9 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
         gstin, state, problem = partners.gst_problem(v["gstin"] or None, v["state_code"] or None)
         if problem:
             rep.err("Partners", n, problem); continue
+        addr = partners.address(v.get("address"))
+        if addr and len(addr) > 500:
+            rep.err("Partners", n, "address is too long (max 500)"); continue
         key = (kind, name.lower())
         if key in seen:
             rep.err("Partners", n, f"Duplicate {kind} {name} in this file"); continue
@@ -211,7 +215,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
         if key in partner_keys:
             rep.sheets["Partners"]["unchanged"] += 1
         else:
-            rep.sheets["Partners"]["create"] += 1; plan["partners"].append((kind, name, gstin, state))
+            rep.sheets["Partners"]["create"] += 1; plan["partners"].append((kind, name, gstin, state, addr))
 
     # ---- BOMs
     groups: dict[str, dict] = {}
@@ -274,8 +278,8 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     for sku, name, kind, uom, rl, sp, rate, hsn in plan["items"]:
         items[sku] = catalog.add_item(db, t, sku=sku, name=name, kind=kind, uom=uom, reorder_level=rl, sale_price=sp,
                                       gst_rate=rate, hsn_code=hsn)
-    for kind, name, gstin, state in plan["partners"]:
-        partners.add_partner(db, t, kind, name, gstin, state)
+    for kind, name, gstin, state, addr in plan["partners"]:
+        partners.add_partner(db, t, kind, name, gstin, state, addr)
     db.flush()
     for fin, oq, lines in plan["boms"]:
         production.add_bom(db, t, items[fin].id, oq, [(items[c].id, q) for c, q in lines.items()])

@@ -7,7 +7,7 @@ export interface Item {
 /** state_code: the GST state (a customer's place of supply); b2b: it has a GSTIN (roadmap 1.4). */
 export interface Partner {
   id: number; kind: "vendor" | "customer"; name: string; gstin: string | null; state_code: string | null; b2b: boolean;
-  payment_terms_days?: number;
+  payment_terms_days?: number; address?: string | null;   // postal address, printed on tax invoices (roadmap 1.5)
 }
 export interface GstState { code: string; name: string }
 export interface Warehouse { id: number; code: string; name: string }
@@ -112,6 +112,7 @@ export interface CloseCheck { through: string; as_of: string; ok: boolean; check
 export interface CompanySettings {
   po_approval_threshold: string; bill_price_tolerance_pct: string; bill_price_tolerance_amount: string;
   gstin: string | null; gst_state_code: string | null;   // the GST registration (roadmap 1.4)
+  address?: string | null;                               // printed on tax invoices (roadmap 1.5)
 }
 export interface UserRow {
   id: number; email: string; role: string; active: boolean; mfa: boolean; invite_pending: boolean; invited_at: string | null;

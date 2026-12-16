@@ -24,7 +24,7 @@ def create_partner(b: PartnerIn, ctx: Ctx = Depends(require("master.write")), db
 def partner_dict(p) -> dict:
     """A partner; GST (roadmap 1.4): its GSTIN, its state code and b2b (it has a GSTIN: a registered business)."""
     return {"id": p.id, "kind": p.kind, "name": p.name, "gstin": p.gstin, "state_code": p.state_code,
-            "b2b": p.gstin is not None, "payment_terms_days": p.payment_terms_days}
+            "b2b": p.gstin is not None, "payment_terms_days": p.payment_terms_days, "address": p.address}
 
 
 @router.get("/partners")

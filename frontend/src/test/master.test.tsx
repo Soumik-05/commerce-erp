@@ -130,6 +130,27 @@ describe("GST on items and partners (roadmap 1.4)", () => {
   });
 });
 
+describe("addresses (roadmap 1.5: printed on tax invoices)", () => {
+  it("adds a customer with an address, and changes it", async () => {
+    const calls = mockApi({ ...session(ME.admin), "GET /partners": partners, "POST /partners": { id: 31 }, "GET /gst/states": STATES,
+      "PATCH /partners/2": { ...CUSTOMERS[0], address: "Shop 4, Linking Road" } });
+    renderAt("/partners?kind=customer", { "/partners": <Partners /> });
+    await userEvent.type(await screen.findByLabelText("Name"), "Mumbai Mart");
+    await userEvent.selectOptions(await screen.findByLabelText("State"), "27");
+    await userEvent.type(screen.getByLabelText("Address (optional)"), "Plot 12, MIDC{enter}Pune 411026");
+    await userEvent.click(screen.getByRole("button", { name: "Add customer" }));
+    await screen.findByRole("table", { name: "Customers" });
+    expect(calls.find((c) => c.method === "POST" && c.url === "/partners")!.body).toEqual(
+      { kind: "customer", name: "Mumbai Mart", gstin: null, state_code: "27", address: "Plot 12, MIDC\nPune 411026" });
+    await userEvent.click(screen.getByRole("button", { name: "Change BuyerCo" }));
+    const form = screen.getByRole("form", { name: "Change BuyerCo" });
+    await userEvent.type(within(form).getByLabelText("Address"), "Shop 4, Linking Road");
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await screen.findByRole("table", { name: "Customers" });
+    expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ address: "Shop 4, Linking Road" });
+  });
+});
+
 describe("supplier bills", () => {
   const BILL = { id: 4, number: "BILL-00004", po_id: 7, po_number: "PO-00007", vendor_id: 1, vendor: "SteelCo", vendor_ref: "INV-77",
     bill_date: "2026-12-13", due_date: "2027-01-12", status: "posted", value: "120000.00", variance: "0.00", posting_date: "2026-12-13",

@@ -75,11 +75,12 @@ class CompanySettingsIn(BaseModel):
     bill_price_tolerance_pct: Decimal | None = Field(default=None, ge=0, le=100, decimal_places=2)
     bill_price_tolerance_amount: Price | None = None
     gstin: str | None = Field(default=None, max_length=30)   # roadmap 1.4: the state follows it; never removed
+    address: str | None = Field(default=None, max_length=500)   # roadmap 1.5: null or blank clears it
 
     @model_validator(mode="after")
     def _some(self):
         if not self.model_fields_set:
             raise ValueError("Give at least one setting to change")
-        if any(getattr(self, k) is None for k in self.model_fields_set - {"gstin"}):   # gstin: the service says why
+        if any(getattr(self, k) is None for k in self.model_fields_set - {"gstin", "address"}):  # those: the service
             raise ValueError("A setting cannot be empty")
         return self

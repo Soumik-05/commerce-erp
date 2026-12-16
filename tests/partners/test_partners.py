@@ -15,7 +15,7 @@ def test_payment_terms_default_to_30_days(client, world):
     assert r.status_code == 201, r.text
     assert partners(client, w["h"])["Slow Pay Ltd"] == {"id": r.json()["id"], "kind": "vendor", "name": "Slow Pay Ltd",
                                                         "gstin": None, "state_code": "27", "b2b": False,
-                                                        "payment_terms_days": 90}
+                                                        "payment_terms_days": 90, "address": None}
     r = client.post("/partners", headers=w["h"], json={"kind": "vendor", "name": "Cash Co", "payment_terms_days": 0, "state_code": "27"})
     assert r.status_code == 201 and partners(client, w["h"])["Cash Co"]["payment_terms_days"] == 0
 

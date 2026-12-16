@@ -27,6 +27,8 @@ class Tenant(Base):
     # companies from before 1.4 set it in the company settings before their next sales order or supplier bill.
     gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
     gst_state_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    # postal address, as typed (roadmap 1.5: a tax invoice names the supplier's; invoices freeze it), optional
+    address: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
 ROLES = ("admin", "purchaser", "approver", "warehouse", "sales", "accountant")   # service.PERMISSIONS has one each

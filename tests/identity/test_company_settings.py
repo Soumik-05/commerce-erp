@@ -5,7 +5,8 @@ import pytest
 from tests.conftest import COMPANY_GSTIN, signup, user
 
 DEFAULTS = {"po_approval_threshold": "100000.00", "bill_price_tolerance_pct": "2.00",
-            "bill_price_tolerance_amount": "500.00", "gstin": COMPANY_GSTIN, "gst_state_code": "27"}   # GSTIN: 1.4
+            "bill_price_tolerance_amount": "500.00", "gstin": COMPANY_GSTIN, "gst_state_code": "27",   # GSTIN: 1.4
+            "address": None}                                                                      # address: 1.5
 
 
 def settings(client, h):

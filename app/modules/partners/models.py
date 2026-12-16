@@ -24,5 +24,7 @@ class Partner(Base):
     # first two digits when it has one. Required by the API; partners from before 1.4 without a GSTIN have none yet.
     gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
     state_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    # postal address, as typed (roadmap 1.5: a tax invoice names the recipient's; invoices freeze it), optional
+    address: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # days to pay: a supplier bill is due its bill date plus these, unless the bill gives a due date (0.2.7)
     payment_terms_days: Mapped[int] = mapped_column(Integer, default=30, server_default="30")

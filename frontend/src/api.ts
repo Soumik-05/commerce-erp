@@ -136,9 +136,9 @@ export const api = {
   /** Changes an item (roadmap 1.4: its GST rate and HSN code; documents already made keep theirs). */
   updateItem: (id: number, changes: { name?: string; gst_rate?: string; hsn_code?: string | null; sale_price?: string }) =>
     request<Item>("PATCH", `/items/${id}`, changes),
-  createPartner: (b: { kind: string; name: string; gstin: string | null; state_code: string | null }) =>
+  createPartner: (b: { kind: string; name: string; gstin: string | null; state_code: string | null; address?: string }) =>
     request<{ id: number }>("POST", "/partners", b),
-  updatePartner: (id: number, changes: { name?: string; gstin?: string | null; state_code?: string }) =>
+  updatePartner: (id: number, changes: { name?: string; gstin?: string | null; state_code?: string; address?: string | null }) =>
     request<Partner>("PATCH", `/partners/${id}`, changes),
   gstStates: () => request<GstState[]>("GET", "/gst/states"),
   createWarehouse: (b: { code: string; name: string }) => request<{ id: number }>("POST", "/warehouses", b),

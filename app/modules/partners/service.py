@@ -38,10 +38,16 @@ def _checked(gstin: str | None, state_code: str | None, state_given: bool = True
     return g, state
 
 
+def address(text: str | None) -> str | None:
+    """A postal address as typed, its ends trimmed; None for nothing (roadmap 1.5)."""
+    return (text or "").strip() or None
+
+
 def create_partner(db: Session, ctx: Ctx, fields: dict) -> Partner | None:
     """None if the partner breaks a unique constraint (the transaction is rolled back). 422 for GST details that are
     not valid (gst_problem)."""
     fields["gstin"], fields["state_code"] = _checked(fields.get("gstin"), fields.get("state_code"))
+    fields["address"] = address(fields.get("address"))
     return create_audited(db, ctx, Partner(tenant_id=ctx.tenant_id, **fields), "partner")
 
 
@@ -59,6 +65,8 @@ def update_partner(db: Session, ctx: Ctx, partner_id: int, changes: dict) -> Par
     state = changes.get("state_code", p.state_code)
     changes["gstin"], changes["state_code"] = _checked(gstin, state, state_given="state_code" in changes or
                                                        "gstin" not in changes)
+    if "address" in changes:
+        changes["address"] = address(changes["address"])
     done = {}
     for field, value in changes.items():
         if getattr(p, field) != value:
@@ -93,8 +101,9 @@ def partner_keys(db: Session, tenant_id: int) -> set:
     return {(p.kind, p.name.lower()) for p in db.scalars(select(Partner).where(Partner.tenant_id == tenant_id))}
 
 
-def add_partner(db: Session, tenant_id: int, kind: str, name: str, gstin: str | None, state_code: str) -> Partner:
+def add_partner(db: Session, tenant_id: int, kind: str, name: str, gstin: str | None, state_code: str,
+                addr: str | None = None) -> Partner:
     """Adds without flushing: the caller flushes once (Excel import), having checked the GST details (gst_problem)."""
-    partner = Partner(tenant_id=tenant_id, kind=kind, name=name, gstin=gstin, state_code=state_code)
+    partner = Partner(tenant_id=tenant_id, kind=kind, name=name, gstin=gstin, state_code=state_code, address=address(addr))
     db.add(partner)
     return partner

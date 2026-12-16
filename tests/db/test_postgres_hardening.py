@@ -672,6 +672,22 @@ def test_orders_keep_the_customers_gstin_backfilled_for_per_line_orders_only(scr
             c.execute(sa.text("UPDATE sales_orders SET customer_gstin = 'not-a-gstin' WHERE id = 6"))
 
 
+def test_addresses_start_empty_for_existing_companies_and_partners(scratch):
+    """Roadmap 1.5: the company and partners get an optional address; existing rows have none."""
+    assert alembic(scratch, "upgrade", "b7d78b168355").returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        c.commit()
+    assert alembic(scratch, "upgrade", "c971c9c9199f").returncode == 0
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT address FROM tenants")).scalars().all() == [None, None]
+        assert c.execute(sa.text("SELECT address FROM partners")).scalars().all() == [None, None]
+    assert alembic(scratch, "downgrade", "b7d78b168355").returncode == 0
+    with conn(scratch) as c:
+        assert "address" not in columns(c, "tenants") and "address" not in columns(c, "partners")
+
+
 # ---------------------------------------------------------------- DB-enforced guarantees
 BEFORE_CHECKS = "9baa26e9dbe6"   # the head before R11's three migrations
 

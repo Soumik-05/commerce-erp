@@ -551,6 +551,10 @@ fails the suite if code crosses these lines.
     99 are not among them).
   - Existing data: the migration gave every item its company's former flat rate and no HSN, normalised partners'
     GSTINs and gave those with a valid one its state; it stops, changing nothing, on a GSTIN it cannot read.
+- Addresses (roadmap 1.5, for tax invoices, rule 46): the company (`address` in `GET`/`PATCH /company/settings`) and
+  each partner (`address` on `POST`/`PATCH /partners`, and an optional `address` column in the Excel import's Partners
+  sheet) have an optional postal address, at most 500 characters, kept as typed with its ends trimmed (blank or null:
+  none), audited when it changes. Invoices freeze it.
 - `GET /reports/journals` (`reports.read`; `from`, `to` as YYYY-MM-DD, both included; `ref_type`; `limit`/`offset`):
   journal entries, newest first, each with its lines (account code and name, debit, credit), who posted it
   (`posted_by`, an email; null before 0.2.6), and `reverses_id` / `reversed_by_id`.

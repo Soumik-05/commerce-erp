@@ -106,7 +106,7 @@ def company_settings(db: Session, tenant_id: int) -> dict:
     (roadmap 1.4): GSTIN and its state code."""
     t = db.get(Tenant, tenant_id)
     return {**{k: Decimal(getattr(t, k)).quantize(CENT) for k in COMPANY_SETTINGS},
-            "gstin": t.gstin, "gst_state_code": t.gst_state_code}
+            "gstin": t.gstin, "gst_state_code": t.gst_state_code, "address": t.address}
 
 
 def change_company_settings(db: Session, ctx: Ctx, changes: dict) -> dict:
@@ -124,6 +124,11 @@ def change_company_settings(db: Session, ctx: Ctx, changes: dict) -> dict:
             if getattr(t, k) != v:
                 done[k] = {"from": getattr(t, k), "to": v}
                 setattr(t, k, v)
+    if "address" in changes:                     # roadmap 1.5: as typed, ends trimmed; blank or null clears it
+        new = (changes.pop("address") or "").strip() or None
+        if t.address != new:
+            done["address"] = {"from": t.address, "to": new}
+            t.address = new
     for k, v in changes.items():
         old = Decimal(getattr(t, k)).quantize(CENT)
         if v.quantize(CENT) != old:

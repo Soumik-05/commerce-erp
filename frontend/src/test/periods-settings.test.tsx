@@ -154,4 +154,14 @@ describe("the company settings screen", () => {
     expect(g).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
+
+  it("changes the company's address, printed on its invoices (roadmap 1.5)", async () => {
+    const calls = open({ "PATCH /company/settings": { ...SAVED, address: "Plot 12, MIDC, Pune" } });
+    const a = await screen.findByLabelText("Address");
+    expect(a).toHaveAccessibleDescription("Printed on your tax invoices, with the GSTIN.");
+    await userEvent.type(a, "Plot 12, MIDC, Pune");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+    expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ address: "Plot 12, MIDC, Pune" });
+  });
 });

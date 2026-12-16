@@ -33,12 +33,14 @@ export default function Settings() {
 function SettingsForm({ saved, onSaved }: { saved: CompanySettings; onSaved: () => void }) {
   const [f, setF] = useState<CompanySettings>(saved);
   const [gstin, setGstin] = useState(saved.gstin ?? "");
+  const [address, setAddress] = useState(saved.address ?? "");
   const [done, setDone] = useState(false);
   const act = useAction();
   const changes = Object.fromEntries(FIELDS.filter(({ key }) => compare(f[key].trim(), saved[key], 2) !== 0)
     .map(({ key }) => [key, f[key].trim()])) as Partial<CompanySettings>;
   const g = normaliseGstin(gstin);
   if (g !== "" && g !== saved.gstin) changes.gstin = g;
+  if (address.trim() !== (saved.address ?? "")) changes.address = address.trim() || null;
   const gstinOk = g !== "" || saved.gstin === null;          // never emptied once set (a company from before 1.4 has none)
   const ok = FIELDS.every(({ key }) => valid(key, f[key])) && gstinOk;
   const submit = async (e: FormEvent) => {
@@ -64,6 +66,12 @@ function SettingsForm({ saved, onSaved }: { saved: CompanySettings; onSaved: () 
         <span className="hint" id="gstin-hint">{!gstinOk ? "The company's GSTIN cannot be removed."
           : saved.gst_state_code ? `Registered in state ${saved.gst_state_code}. Sales and bills compare it with each customer's and supplier's state.`
           : "Not set yet: enter it before the next sales order or supplier bill."}</span>
+      </div>
+      <div className="field">
+        <label htmlFor="address">Address</label>
+        <textarea id="address" value={address} maxLength={500} aria-describedby="address-hint"
+                  onChange={(e) => { setAddress(e.target.value); setDone(false); }} />
+        <span className="hint" id="address-hint">Printed on your tax invoices, with the GSTIN.</span>
       </div>
       <ErrorBox error={act.error} />
       <button className="primary" disabled={!ok || Object.keys(changes).length === 0 || act.busy}>Save changes</button>

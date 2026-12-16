@@ -11,6 +11,7 @@ class PartnerIn(BaseModel):
     gstin: str | None = Field(default=None, max_length=30)
     state_code: StateCode | None = None
     payment_terms_days: int = Field(default=30, ge=0, le=365, strict=True)   # whole days, up to a year
+    address: str | None = Field(default=None, max_length=500)               # postal address (roadmap 1.5)
 
 
 class PartnerPatch(BaseModel):
@@ -21,6 +22,7 @@ class PartnerPatch(BaseModel):
     gstin: str | None = Field(default=None, max_length=30)
     state_code: StateCode | None = None
     payment_terms_days: int | None = Field(default=None, ge=0, le=365, strict=True)
+    address: str | None = Field(default=None, max_length=500)               # null or blank: none
 
     @model_validator(mode="after")
     def _some(self):
