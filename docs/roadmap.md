@@ -461,8 +461,26 @@ reservations. Shipped orders cannot be cancelled; they use returns.
 **1.3 Partial shipments.** Shipment documents with lines; `shipped_qty` per sales order line; statuses
 `partially_shipped` and `shipped`; COGS posted per shipment; each shipment names its warehouse (today one per
 order). Order line ids are exposed in the API (today `so_dict` omits them). Fixes R12 (a) and (c).
-- Acceptance: two partial shipments equal one full shipment in stock, value and GL; over-shipping is refused;
-  the parallel-ship race test is extended to shipments; reconcile and GL equal stock after each shipment.
+- Acceptance: two partial shipments equal one full shipment in stock and GL; COGS may differ by at most 0.01 per line
+  per extra shipment when the average cost is not a whole paisa, and COGS + stock left always equals value received;
+  over-shipping is refused; the parallel-ship race test is extended to shipments; reconcile and GL equal stock after
+  each shipment.
+- Decided 2026-12-16, before coding: shipments (and shipment_lines) are documents like goods receipts: their postings
+  keep the order's refs (SO_SHIP, the order's id) and the shipment points at its journal entry and each line at its
+  stock movement, so no posting changes; the migration records every SO_SHIP posting already made as a shipment,
+  reversed ones included, and stops, changing nothing, on postings it cannot map. Numbers per company and Indian
+  financial year (April to March), from the posting date: SH-2026-27-00001 (16 characters, as GST wants).
+  `so_lines.shipped_qty` (never above qty); status `partially_shipped`, derived from the lines after every shipment
+  and reversal. A shipment consumes exactly its lines' quantities from the reservation, the rest stays reserved; a
+  shipment reversal reserves again only its own quantities. A shipment ships from the warehouse the stock is reserved
+  at (today the order's; another is a 409 `wrong_warehouse`): shipping from another warehouse would split a line's
+  reservation once reversed, and moving stock between warehouses is a transfer (2.5 lifts the check; the warehouse is
+  already per shipment). A partially shipped order is neither invoiced (the invoice is the whole order's until 1.5, so
+  nothing written now is undone by 1.5) nor cancelled (cancelling the rest would invoice less than was ordered, which
+  needs 1.4 and 1.5): 409. `POST /sales-orders/{id}/shipments` (lines, `Idempotency-Key`, 201) and
+  `POST .../shipments/{shipment_id}/reverse`; the old `/ship` ships everything left, the old `/shipment/reverse`
+  reverses the order's one shipment (409 with more than one). Each issue is valued at the moving average to the paisa,
+  as every issue is: the rounding rule above is a rule, not a risk.
 
 **1.4 Per-item GST, CGST+SGST or IGST.** Items get an HSN code and GST rate; the tenant gets its GSTIN state; a
 customer gets a place of supply. Same state gives CGST plus SGST (half each); a different state gives IGST. Tax is
@@ -476,6 +494,9 @@ Fixes R12 (d). Also GST on supplier bills, the input tax credit (decided with 0.
 breakdown; it posts Dr AR / Cr Sales and Cr the GST accounts.
 - Acceptance: an invoice cannot exceed the shipped quantity; numbering has no gaps per tenant and year;
   invoice totals equal their journal entry; invoicing twice is idempotent.
+- Decided 2026-12-16 (with 1.3): cancelling the unshipped rest of a partially shipped order, releasing its reservation,
+  comes with this step (1.3 refuses it: the per-order invoice cannot bill part of an order). Numbering per company and
+  Indian financial year, as shipments (`next_number(..., year=fy_label(day))`).
 
 **1.6 Customer receipts.** A receipt document allocated to one or more invoices; partial and over-payment
 handling (the excess is a customer advance, a liability); unallocated receipts can be allocated later.

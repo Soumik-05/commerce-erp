@@ -7,7 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.db import Base, Money, Qty, Value, one_of, tenant_unique, tfk, utcnow
 
 
-SO_STATUSES = ("draft", "confirmed", "shipped", "invoiced", "paid", "cancelled")
+SO_STATUSES = ("draft", "confirmed", "partially_shipped", "shipped", "invoiced", "paid", "cancelled")
 SHIPMENT_STATUSES = ("posted", "reversed")
 
 

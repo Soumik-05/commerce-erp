@@ -9,13 +9,32 @@ PO (draft -> approved -> received) -> stock ledger + `Dr Inventory / Cr GRNI`; s
 `Dr GRNI / Cr AP` (price difference to Purchase Price Variance); supplier payment `Dr AP / Cr Cash`.
 Production order (draft -> released -> completed): BOM explosion, shortage check, consume at
 weighted-average cost, output finished goods at rolled-up cost.
-Sales order (draft -> confirmed -> shipped -> invoiced -> paid): confirming reserves each line's stock at the order's
-warehouse (409 "Insufficient stock" when what is available, on hand less reserved, is short); shipping consumes the
-reservation, `Dr COGS / Cr Inventory`; then `Dr AR / Cr Sales + GST`, `Dr Cash / Cr AR`. `GET /reports/stock` shows
+Sales order (draft -> confirmed -> partially_shipped -> shipped -> invoiced -> paid): confirming reserves each line's
+stock at the order's warehouse (409 "Insufficient stock" when what is available, on hand less reserved, is short); each
+shipment consumes its lines' quantities from the reservation, `Dr COGS / Cr Inventory`; then `Dr AR / Cr Sales + GST`,
+`Dr Cash / Cr AR`. `GET /reports/stock` shows
 each item's on hand (`qty`), `reserved` and `available`; production, receipt reversals and every other movement that
 takes stock out use only what is available (409). `POST /sales-orders/{id}/cancel` with a `reason` (audited,
-`Idempotency-Key`) cancels a draft or confirmed order and releases its reservation; a shipped order is not cancelled
-(409): its goods come back by a return.
+`Idempotency-Key`) cancels a draft or confirmed order and releases its reservation; a shipped or partially shipped
+order is not cancelled (409): its goods come back by a return.
+
+### Shipments (roadmap 1.3)
+- `POST /sales-orders/{id}/shipments` (`sales.write`, `Idempotency-Key`): `{"lines": [{"line_id", "qty"}],
+  "warehouse_id"?, "posting_date"?}` ships those quantities of the order's lines (their ids are in the order's `lines`,
+  with `shipped_qty` and `to_ship`). 201 with the shipment and the order as it now stands. The order is
+  `partially_shipped` until every line is shipped, then `shipped`. 409 "Shipment exceeds the quantity left to ship"
+  (`detail`: line, ordered, shipped, to ship); 422 a line not on the order or listed twice. It ships from the warehouse
+  the stock is reserved at, today the order's (another one: 409 "This order's stock is reserved at another
+  warehouse", `wrong_warehouse`). Exactly its quantities leave the reservation; the rest stays reserved for the order.
+- `POST /sales-orders/{id}/ship` ships everything still to ship as one shipment (the whole order, or the rest of a
+  partially shipped one), as before.
+- The invoice is still the whole order's (until invoices per shipment, roadmap 1.5): a partially shipped order is not
+  invoiced (409 "Order is partially_shipped, expected shipped").
+- Cost of goods sold, per shipment: each line leaves stock at the item's moving-average cost at that moment, valued to
+  the paisa (the last units at a warehouse take all its remaining value). Rule: two partial shipments equal one full
+  shipment in stock and GL; their COGS may differ by at most 0.01 per line per extra shipment when the average cost is
+  not a whole paisa (4 units worth 0.10: shipping 1 then 2 costs 0.02 + 0.05, shipping 3 at once 0.08), and COGS +
+  stock left always equals the value received. GL inventory equals the stock valuation after every shipment.
 
 ## Business dates
 Every journal entry and stock movement has a business date, `entry_date`: the company's own date when it was posted,
@@ -82,9 +101,13 @@ books end where they were before it.
   (`Dr AP`, `Cr GRNI`, the price variance back); its quantities can be billed again and its invoice number is free.
   Neither who entered nor who approved it may reverse it (unless an admin). 409 "Reverse the supplier payments first"
   if the PO would then be paid more than it owes; 409 for a held or rejected bill.
-- `POST /sales-orders/{id}/shipment/reverse`: the stock comes back at the cost it left with and the COGS entry is
-  reversed; the order is `confirmed` again, its stock reserved again, and can ship again. Only a `shipped` order: once invoiced it needs a
-  credit note (roadmap 1.7); 409 "Order is invoiced, expected shipped". Every shipment is recorded (roadmap 1.3;
+- `POST /sales-orders/{id}/shipments/{shipment_id}/reverse`: one shipment. Its stock comes back at the cost it left
+  with, its COGS entry is reversed and its quantities are reserved again and count as not shipped; the order is
+  `partially_shipped`, or `confirmed` when no shipment stays posted, and can ship again. Only before the order is
+  invoiced: then it needs a credit note (roadmap 1.7); 409 "Order is invoiced, expected shipped". Any other id is 404
+  "Shipment not found", a reversed one 409 "Already reversed". `POST /sales-orders/{id}/shipment/reverse` reverses the
+  order's one shipment; with more than one, 409 "This order has more than one shipment: reverse each one by its id"
+  (`detail.shipment_ids`). Every shipment is recorded (roadmap 1.3;
   `GET /sales-orders/{id}/shipments`: number, warehouse, posting_date, value (its cost of goods sold), status `posted`
   or `reversed`, who posted it, and per line the order line, item, qty and value); shipments posted before these
   records existed were recorded by the migration. Shipment numbers run per company and Indian financial year (April
@@ -597,6 +620,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   ("Operations": `db/postgresql.archiving.conf`, drilled by `scripts/pitr_drill.sh`, which CI runs).
 - No SSO.
 - No return documents (stock that may already have been used is not reversed: a return to vendor, roadmap 1.9; an
-  invoiced order needs a credit note, 1.7), partial shipments, reservations, multi-currency;
+  invoiced order needs a credit note, 1.7), invoices per shipment (1.5; the unshipped rest of an order is not
+  cancelled), stock transfers between warehouses, multi-currency;
   GST is a flat rate (no CGST/SGST/IGST split, no e-invoicing).
 - No AI layer yet. No monitoring beyond health check and logs. No load testing.

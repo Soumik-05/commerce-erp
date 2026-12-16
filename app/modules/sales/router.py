@@ -9,7 +9,7 @@ from app.core.idempotency import _run
 from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
 from . import service as sales
-from .schemas import SOCancelIn, SOIn, shipment_dict, so_dict
+from .schemas import ShipmentIn, SOCancelIn, SOIn, shipment_dict, so_dict
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
@@ -75,6 +75,25 @@ def so_shipments(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Sess
     """The order's shipments, oldest first: id (to reverse one), number, warehouse, posting_date, value (cost of goods
     sold), status (posted or reversed), who posted it, and its lines."""
     return out([shipment_dict(s) for s in sales.shipments(db, ctx.tenant_id, so_id)])
+
+
+@router.post("/sales-orders/{so_id}/shipments", status_code=201)
+def create_shipment(so_id: int, b: ShipmentIn, ctx: Ctx = Depends(require("sales.write")),
+                    db: Session = Depends(get_db), key: str | None = Idem):
+    """Ships these quantities of the order's lines (roadmap 1.3): the shipment, with the order as it now stands. 409
+    "Shipment exceeds the quantity left to ship"; 422 a line not on the order or listed twice."""
+    return _run(db, ctx, key, f"so.shipment.{so_id}", lambda: sales.create_shipment(
+        db, ctx, so_id, [l.model_dump() for l in b.lines], b.warehouse_id, b.posting_date),
+        lambda r: {**shipment_dict(r[0]), "order": so_dict(r[1])}, b.model_dump_json(exclude_none=True))
+
+
+@router.post("/sales-orders/{so_id}/shipments/{shipment_id}/reverse")
+def reverse_so_shipment(so_id: int, shipment_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posting.reverse")),
+                        db: Session = Depends(get_db), key: str | None = Idem):
+    """Reverses one shipment of the order: the order as it now stands."""
+    return _run(db, ctx, key, f"so.shipment.reverse.{so_id}.{shipment_id}",
+                lambda: sales.reverse_one_shipment(db, ctx, so_id, shipment_id, b.reason, b.posting_date), so_dict,
+                b.model_dump_json(exclude_none=True))
 
 
 @router.post("/sales-orders/{so_id}/shipment/reverse")

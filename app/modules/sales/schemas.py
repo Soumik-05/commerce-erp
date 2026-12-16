@@ -1,9 +1,11 @@
+from datetime import date
 from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.schemas import Line
+from app.core.types import Qty
 
 
 class SOIn(BaseModel):
@@ -17,23 +19,43 @@ class SOCancelIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
-CENT = Decimal("0.01")
+class ShipmentLineIn(BaseModel):
+    line_id: int        # the order line's id (in the order's lines)
+    qty: Qty
+
+
+class ShipmentIn(BaseModel):
+    """A shipment of some of the order's lines (roadmap 1.3); warehouse default the order's."""
+    warehouse_id: int | None = None
+    lines: list[ShipmentLineIn] = Field(min_length=1, max_length=settings.max_lines)
+    posting_date: date | None = None   # business date; default the company's today, never later
+
+
+CENT, Q4 = Decimal("0.01"), Decimal("0.0001")
 
 
 def so_dict(so):
     """total: net plus GST; due: total less what has been paid (a payment is taken once the order is invoiced). Money
-    to the cent (a new order's paid is the default 0 until it is read back)."""
+    to the cent (a new order's paid is the default 0 until it is read back). Each line gives its id, what posted
+    shipments hold (shipped_qty) and what is left to ship (to_ship), roadmap 1.3."""
     total, paid = (so.net_total + so.tax_total).quantize(CENT), so.paid.quantize(CENT)
     return {"id": so.id, "number": so.number, "customer_id": so.customer_id, "warehouse_id": so.warehouse_id,
             "status": so.status, "net_total": so.net_total, "tax_total": so.tax_total, "total": total, "paid": paid,
             "due": total - paid,
-            "lines": [{"item_id": l.item_id, "qty": l.qty, "unit_price": l.unit_price} for l in so.lines]}
+            "lines": [_line(l) for l in so.lines]}
+
+
+def _line(l) -> dict:
+    shipped = (l.shipped_qty or Decimal("0")).quantize(Q4)   # a new line's is the default 0 until it is read back
+    return {"id": l.id, "item_id": l.item_id, "qty": l.qty, "unit_price": l.unit_price, "shipped_qty": shipped,
+            "to_ship": (l.qty - shipped).quantize(Q4)}
 
 
 def shipment_dict(s):
     """A shipment: number, warehouse, posting date, cost of goods sold (value), status (posted or reversed), who posted
     it, and its lines (the order line each ships, qty and the cost it left stock with)."""
     return {"id": s.id, "number": s.number, "so_id": s.so_id, "warehouse_id": s.warehouse_id,
-            "posting_date": s.entry_date, "value": s.value, "status": s.status, "created_by": s.created_by,
-            "lines": [{"id": l.id, "so_line_id": l.so_line_id, "item_id": l.item_id, "qty": l.qty, "value": l.value}
-                      for l in s.lines]}
+            "posting_date": s.entry_date, "value": s.value.quantize(CENT), "status": s.status,
+            "created_by": s.created_by,
+            "lines": [{"id": l.id, "so_line_id": l.so_line_id, "item_id": l.item_id, "qty": l.qty.quantize(Q4),
+                       "value": l.value.quantize(CENT)} for l in s.lines]}   # as read back, also on the POST's answer

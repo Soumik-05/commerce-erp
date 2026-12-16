@@ -119,6 +119,35 @@ def test_ship_without_a_reservation_is_a_409_that_is_logged_and_moves_nothing(cl
     assert consistent(client, w)
 
 
+def test_a_partial_consume_takes_exactly_what_it_is_asked_and_never_more_than_a_line_holds(client, world):
+    """Roadmap 1.3: a partial shipment consumes only its lines' quantities; the rest stays reserved for the order.
+    Asking for more than a line holds (at that warehouse) is a programming error: the sales module checks first."""
+    import pytest
+
+    from app.core.context import Ctx
+    from app.core.db import SessionLocal
+    from app.modules.identity import service as identity
+    from app.modules.inventory import service as inventory
+    w = world
+    stock_up(client, w)
+    so = order(client, w, "steel", "5")
+    assert confirm(client, w, so).status_code == 200
+    line = client.get(f"/sales-orders/{so}", headers=w["h"]).json()["lines"][0]["id"]
+    with SessionLocal() as db:
+        admin = identity.user_by_email(db, "admin@acme.com")
+        ctx = Ctx(admin.id, admin.tenant_id, admin.role)
+        for too_much in (inventory.ReservationLine(line, w["steel"], w["wh"], Decimal("6")),
+                         inventory.ReservationLine(line + 1, w["steel"], w["wh"], Decimal("1")),
+                         inventory.ReservationLine(line, w["bolt"], w["wh"], Decimal("1"))):
+            with pytest.raises(RuntimeError, match="does not hold"):
+                inventory.unreserve(db, ctx, "SO", so, "CONSUME", [too_much])
+        inventory.unreserve(db, ctx, "SO", so, "CONSUME", [inventory.ReservationLine(line, w["steel"], w["wh"], Decimal("2"))])
+        assert inventory.reserved_for(db, ctx.tenant_id, "SO", so) == {line: Decimal("3")}
+        db.commit()
+    assert stock(client, w)["STEEL"] == (100, 3, 97)
+    assert consistent(client, w)
+
+
 # ---- every path that lowers stock: 409, never the database's check (a 500)
 def test_production_cannot_consume_reserved_components(client, world):
     w = world
@@ -182,4 +211,5 @@ def test_a_sales_order_has_no_route_that_edits_it_after_creation():
     assert {p for m, p in routes if m == "POST"} == {
         "/sales-orders", "/sales-orders/{so_id}/confirm", "/sales-orders/{so_id}/ship", "/sales-orders/{so_id}/invoice",
         "/sales-orders/{so_id}/payments", "/sales-orders/{so_id}/shipment/reverse", "/sales-orders/{so_id}/cancel",
-        "/sales-orders/{so_id}/payments/{payment_id}/reverse"}
+        "/sales-orders/{so_id}/payments/{payment_id}/reverse", "/sales-orders/{so_id}/shipments",
+        "/sales-orders/{so_id}/shipments/{shipment_id}/reverse"}   # shipments (1.3) take no more than each line holds

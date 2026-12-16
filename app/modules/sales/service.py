@@ -18,7 +18,7 @@ from app.modules.partners import service as partners
 
 from .models import SalesOrder, Shipment, ShipmentLine, SOLine
 
-CENT = Decimal("0.01")
+CENT, Q4 = Decimal("0.01"), Decimal("0.0001")
 log = logging.getLogger("erp.sales")
 
 
@@ -48,9 +48,11 @@ def create_so(db: Session, ctx: Ctx, customer_id: int, warehouse_id: int, lines:
 
 
 def get_so(db: Session, ctx: Ctx, so_id: int, lock: bool = True) -> SalesOrder:
+    """The order row locked until commit, read fresh, and its lines read fresh once the lock is held (their shipped_qty
+    changes only under that lock)."""
     q = select(SalesOrder).where(SalesOrder.id == so_id, SalesOrder.tenant_id == ctx.tenant_id)
     q = q.with_for_update() if lock else q
-    so = db.scalar(q.execution_options(populate_existing=True))  # fresh row, locked until commit
+    so = db.scalar(q.options(selectinload(SalesOrder.lines)).execution_options(populate_existing=True))
     if not so:
         raise DomainError(404, "Sales order not found")
     return so
@@ -116,23 +118,79 @@ def cancel(db: Session, ctx: Ctx, so_id: int, reason: str):
     return so
 
 
+SHIPPABLE = ("confirmed", "partially_shipped")
+
+
+def _shipped_status(so: SalesOrder) -> str:
+    """Derived from the lines (roadmap 1.3): everything shipped, nothing shipped, or some."""
+    if all(ln.shipped_qty == ln.qty for ln in so.lines):
+        return "shipped"
+    return "confirmed" if all(ln.shipped_qty == 0 for ln in so.lines) else "partially_shipped"
+
+
 def ship(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None):
-    """Ships the whole order from its warehouse: one shipment document (roadmap 1.3)."""
+    """Ships everything still to ship, from the order's warehouse, as one shipment (a confirmed order whole, a partially
+    shipped one its rest)."""
     so = get_so(db, ctx, so_id)
-    _move(so, "confirmed", "shipped")
+    _ensure_shippable(so)
+    _ship(db, ctx, so, so.warehouse_id, [(ln, ln.qty - ln.shipped_qty) for ln in so.lines], posting_date)
+    return so
+
+
+def create_shipment(db: Session, ctx: Ctx, so_id: int, lines: list[dict], warehouse_id: int | None = None,
+                    posting_date: date | None = None) -> tuple[Shipment, SalesOrder]:
+    """Ships these quantities of the order's lines ([{line_id, qty}], roadmap 1.3) from warehouse_id (default the
+    order's): one shipment, its cost of goods sold posted, exactly its quantities consumed from the lines'
+    reservation; the rest stays reserved. 409 over the quantity left to ship; 422 a line not on the order or listed
+    twice. The warehouse must be the one the stock is reserved at (today the order's): 409 "wrong_warehouse"."""
+    so = get_so(db, ctx, so_id)
+    _ensure_shippable(so)
+    wh_id = so.warehouse_id if warehouse_id is None else warehouse_id
+    if wh_id != so.warehouse_id:
+        inventory.ensure_warehouse(db, ctx.tenant_id, wh_id)
+        raise DomainError(409, "This order's stock is reserved at another warehouse",
+                          {"code": "wrong_warehouse", "reserved_at": so.warehouse_id})
+    by_id, seen = {ln.id: ln for ln in so.lines}, set()
+    for r in lines:
+        if r["line_id"] not in by_id:
+            raise DomainError(422, f"Line {r['line_id']} is not on this order")
+        if r["line_id"] in seen:
+            raise DomainError(422, f"Line {r['line_id']} is listed twice")
+        seen.add(r["line_id"])
+    return _ship(db, ctx, so, wh_id, [(by_id[r["line_id"]], r["qty"]) for r in lines], posting_date), so
+
+
+def _ensure_shippable(so: SalesOrder) -> None:
+    if so.status not in SHIPPABLE:
+        raise DomainError(409, f"Order is {so.status}, expected confirmed")
+
+
+def _ship(db: Session, ctx: Ctx, so: SalesOrder, wh_id: int, lines: list[tuple[SOLine, Decimal]],
+          posting_date: date | None) -> Shipment:
+    """The order is locked and shippable. Lock order: order, finance settings (posting_date), the stock rows of the
+    shipment's lines in one sorted pass, then the number counter (in _post_shipment)."""
+    lines = [(ln, qty) for ln, qty in lines if qty > 0]
+    for ln, qty in lines:
+        if ln.shipped_qty + qty > ln.qty:
+            raise DomainError(409, "Shipment exceeds the quantity left to ship", {
+                "line_id": ln.id, "ordered": str(ln.qty.quantize(Q4)), "shipped": str(ln.shipped_qty.quantize(Q4)),
+                "to_ship": str((ln.qty - ln.shipped_qty).quantize(Q4))})
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
-    inventory.lock_balances(db, ctx.tenant_id, issues=[(ln.item_id, so.warehouse_id) for ln in so.lines])
+    inventory.lock_balances(db, ctx.tenant_id, issues=[(ln.item_id, wh_id) for ln, _ in lines])
     held = inventory.reserved_for(db, ctx.tenant_id, "SO", so.id)
-    missing = [ln.id for ln in so.lines if held.get(ln.id) != ln.qty]
+    missing = [ln.id for ln in so.lines if held.get(ln.id, 0) != ln.qty - ln.shipped_qty]
     if missing:   # only data written by hand: confirm and the 1.1 migration reserve every confirmed order
         log.warning("sales order %s of company %s cannot ship: reservation_missing on lines %s", so.id, ctx.tenant_id,
                     missing)
         raise DomainError(409, "This order's stock is not reserved", {"code": "reservation_missing", "line_ids": missing})
-    inventory.unreserve(db, ctx, "SO", so.id, "CONSUME")   # frees exactly what the issues below take
-    shipment = _post_shipment(db, ctx, so, so.warehouse_id, [(ln, ln.qty) for ln in so.lines], day)
+    # frees exactly what the issues below take; the rest stays reserved for the order
+    inventory.unreserve(db, ctx, "SO", so.id, "CONSUME",
+                        [inventory.ReservationLine(ln.id, ln.item_id, wh_id, qty) for ln, qty in lines])
+    shipment = _post_shipment(db, ctx, so, wh_id, lines, day)
+    so.status = _shipped_status(so)
     audit(db, ctx, "sales_order", so.id, "ship", {"shipment_id": shipment.id, "number": shipment.number,
           "cogs": str(shipment.value), "posting_date": day.isoformat()})
-    return so
+    return shipment
 
 
 def _post_shipment(db: Session, ctx: Ctx, so: SalesOrder, wh_id: int, lines: list[tuple[SOLine, Decimal]],
@@ -200,24 +258,38 @@ def _posted_shipments(db: Session, tenant_id: int, so_id: int) -> list[Shipment]
 
 
 def reverse_shipment(db: Session, ctx: Ctx, so_id: int, reason: str, posting_date: date | None = None):
-    """Undoes the order's shipment: the stock comes back at the cost it left with, the COGS entry is reversed, and the
-    order is confirmed again, its stock reserved again (it can ship again). Only before it is invoiced: an invoice needs
-    a credit note (1.7)."""
+    """Undoes the order's one shipment (the call from before shipments had ids): with more than one posted, 409 naming
+    them, to be reversed each by its id."""
     so = get_so(db, ctx, so_id)
-    if so.status != "shipped":
-        raise DomainError(409, f"Order is {so.status}, expected shipped")
+    _ensure_reversible(so)
     posted = _posted_shipments(db, ctx.tenant_id, so.id)
-    if len(posted) != 1:   # only data written by hand: an order shipped whole has one shipment
-        raise RuntimeError(f"sales order {so.id} has {len(posted)} posted shipments")
+    if len(posted) > 1:
+        raise DomainError(409, "This order has more than one shipment: reverse each one by its id",
+                          {"shipment_ids": [s.id for s in posted]})
+    if not posted:   # only data written by hand: a shipped order has a posted shipment
+        raise RuntimeError(f"sales order {so.id} is {so.status} with no posted shipment")
     _reverse(db, ctx, so, posted[0].id, reason, posting_date)
-    so.status = "confirmed"
     return so
 
 
-def _reverse(db: Session, ctx: Ctx, so: SalesOrder, shipment_id: int, reason: str, posting_date: date | None):
-    """Reverses one posted shipment of the order (locked already): its movements come back at the value they left with,
-    its entry is reversed, its quantities are reserved again at its warehouse (the stock that came back covers them)
-    and no longer count as shipped."""
+def reverse_one_shipment(db: Session, ctx: Ctx, so_id: int, shipment_id: int, reason: str,
+                         posting_date: date | None = None):
+    """Undoes one shipment of the order: its stock comes back at the cost it left with, its COGS entry is reversed and
+    its quantities are reserved again and no longer count as shipped; the order is partially shipped, or confirmed
+    when no shipment stays posted. Only before the order is invoiced: an invoice needs a credit note (1.7)."""
+    so = get_so(db, ctx, so_id)
+    shipment = _locked_shipment(db, ctx, so, shipment_id)
+    _ensure_reversible(so)
+    _reverse(db, ctx, so, shipment.id, reason, posting_date)
+    return so
+
+
+def _ensure_reversible(so: SalesOrder) -> None:
+    if so.status not in ("shipped", "partially_shipped"):
+        raise DomainError(409, f"Order is {so.status}, expected shipped")
+
+
+def _locked_shipment(db: Session, ctx: Ctx, so: SalesOrder, shipment_id: int) -> Shipment:
     shipment = db.scalar(select(Shipment).where(Shipment.tenant_id == ctx.tenant_id, Shipment.id == shipment_id,
                                                 Shipment.so_id == so.id)
                          .with_for_update().execution_options(populate_existing=True))
@@ -225,6 +297,15 @@ def _reverse(db: Session, ctx: Ctx, so: SalesOrder, shipment_id: int, reason: st
         raise DomainError(404, "Shipment not found")
     if shipment.status == "reversed":
         raise DomainError(409, "Already reversed")
+    return shipment
+
+
+def _reverse(db: Session, ctx: Ctx, so: SalesOrder, shipment_id: int, reason: str, posting_date: date | None):
+    """Reverses one posted shipment of the order (locked already): its movements come back at the value they left with,
+    its entry is reversed, its quantities are reserved again at its warehouse (the stock that came back covers them)
+    and no longer count as shipped; the order's status follows its lines. Lock order: order, shipment, finance
+    settings, the stock rows (reverse() locks them in one sorted pass; reserve() adds none)."""
+    shipment = _locked_shipment(db, ctx, so, shipment_id)
     identity.ensure_may_reverse(ctx, {shipment.created_by})
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
     value = inventory.reverse(db, ctx, [ln.ledger_id for ln in shipment.lines], entry_date=day)
@@ -237,6 +318,7 @@ def _reverse(db: Session, ctx: Ctx, so: SalesOrder, shipment_id: int, reason: st
     for ln in shipment.lines:
         by_id[ln.so_line_id].shipped_qty -= ln.qty
     shipment.status = "reversed"
+    so.status = _shipped_status(so)
     audit(db, ctx, "sales_order", so.id, "reverse_shipment", {"shipment_id": shipment.id, "number": shipment.number,
           "reason": reason, "value": str(value), "posting_date": day.isoformat()})
     return shipment

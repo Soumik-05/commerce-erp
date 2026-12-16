@@ -275,12 +275,21 @@ def reserved_for(db: Session, tenant_id: int, ref_type: str, ref_id: int) -> dic
     return held
 
 
-def unreserve(db: Session, ctx: Ctx, ref_type: str, ref_id: int, kind: str) -> None:
-    """Gives up everything the document holds: RELEASE (it no longer needs the stock) or CONSUME (it is shipping it:
-    call this before issue(), so the issue takes the stock this frees). Call it with the document row locked."""
+def unreserve(db: Session, ctx: Ctx, ref_type: str, ref_id: int, kind: str,
+              lines: Iterable[ReservationLine] | None = None) -> None:
+    """Gives up stock the document holds: RELEASE (it no longer needs it) or CONSUME (it is shipping it: call this
+    before issue(), so the issue takes the stock this frees). lines None: everything it holds; otherwise exactly these
+    quantities (a partial shipment, roadmap 1.3), each at most what its line holds at that warehouse (RuntimeError
+    otherwise: the caller checks first). Call it with the document row locked."""
     if kind not in ("RELEASE", "CONSUME"):
         raise RuntimeError("unreserve() releases or consumes")
-    held = sorted(_held(db, ctx.tenant_id, ref_type, ref_id), key=lambda ln: (ln.item_id, ln.warehouse_id, ln.line_id))
+    held = _held(db, ctx.tenant_id, ref_type, ref_id)
+    if lines is not None:
+        have = {(ln.line_id, ln.item_id, ln.warehouse_id): ln.qty for ln in held}
+        held = [ln for ln in lines if ln.qty > 0]
+        if any(have.get((ln.line_id, ln.item_id, ln.warehouse_id), 0) < ln.qty for ln in held):
+            raise RuntimeError(f"{ref_type} {ref_id} does not hold what unreserve() was asked to take")
+    held = sorted(held, key=lambda ln: (ln.item_id, ln.warehouse_id, ln.line_id))
     lock_balances(db, ctx.tenant_id, issues=[(ln.item_id, ln.warehouse_id) for ln in held])
     for ln in held:
         _balance(db, ctx.tenant_id, ln.item_id, ln.warehouse_id).reserved -= ln.qty

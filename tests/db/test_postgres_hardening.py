@@ -429,6 +429,24 @@ def test_migration_downgrade_refuses_an_order_shipped_in_parts_and_changes_nothi
         assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == "f8f4a6ec807e"
 
 
+def test_partially_shipped_status_and_its_downgrade_refusal(scratch):
+    """Roadmap 1.3: sales_orders.status takes 'partially_shipped'; a downgrade would refuse such orders, so it stops,
+    listing them, and changes nothing."""
+    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        seed_shipped(c, Seq(), 1, 1, "partially_shipped", [(1, "4")], [])
+        c.commit()
+    r = alembic(scratch, "downgrade", "-1")
+    assert r.returncode != 0 and "partially shipped sales orders: SO-1 of company 1" in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT status FROM sales_orders WHERE id = 1")).scalar() == "partially_shipped"
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == "9285800a2d3d"   # unchanged
+        with pytest.raises(sa.exc.IntegrityError, match="ck_sales_orders_status"):
+            c.execute(sa.text("UPDATE sales_orders SET status = 'part_shipped' WHERE id = 1"))
+
+
 # ---------------------------------------------------------------- DB-enforced guarantees
 BEFORE_CHECKS = "9baa26e9dbe6"   # the head before R11's three migrations
 

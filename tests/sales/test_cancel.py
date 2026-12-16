@@ -8,7 +8,8 @@ import pytest
 from tests.conftest import make_widgets, posting_counts, signup, stock_up, user
 
 REASON = {"reason": "customer withdrew the order"}
-STEPS = {"confirmed": ["confirm"], "shipped": ["confirm", "ship"], "invoiced": ["confirm", "ship", "invoice"]}
+STEPS = {"confirmed": ["confirm"], "partially_shipped": ["confirm"], "shipped": ["confirm", "ship"],
+         "invoiced": ["confirm", "ship", "invoice"]}
 
 
 @pytest.fixture
@@ -26,10 +27,14 @@ def order(client, w, qty="4"):
 
 
 def at(client, w, status, qty="4") -> int:
-    """An order in status (draft, confirmed, shipped, invoiced, paid or cancelled)."""
+    """An order in status (draft, confirmed, partially_shipped, shipped, invoiced, paid or cancelled)."""
     so = order(client, w, qty)
     for step in STEPS.get(status, ["confirm", "ship", "invoice"] if status == "paid" else []):
         assert client.post(f"/sales-orders/{so}/{step}", headers=w["h"]).status_code == 200
+    if status == "partially_shipped":                     # one unit of it shipped (roadmap 1.3)
+        line = client.get(f"/sales-orders/{so}", headers=w["h"]).json()["lines"][0]["id"]
+        assert client.post(f"/sales-orders/{so}/shipments", headers=w["h"],
+                           json={"lines": [{"line_id": line, "qty": "1"}]}).status_code == 201
     if status == "paid":
         due = client.get(f"/sales-orders/{so}", headers=w["h"]).json()["due"]
         assert client.post(f"/sales-orders/{so}/payments", headers=w["h"], json={"amount": due}).status_code == 200
@@ -69,8 +74,10 @@ def test_a_draft_or_confirmed_order_is_cancelled_with_its_reason_in_the_audit_lo
         "cancelled"]
 
 
-@pytest.mark.parametrize("status", ["shipped", "invoiced", "paid", "cancelled"])
+@pytest.mark.parametrize("status", ["partially_shipped", "shipped", "invoiced", "paid", "cancelled"])
 def test_shipped_invoiced_paid_and_cancelled_orders_are_not_cancelled(client, shop, status):
+    """A partially shipped order neither (roadmap 1.3): cancelling the rest would invoice less than was ordered, which
+    waits for invoices per shipment (1.5)."""
     w = shop
     so = at(client, w, status)
     counts, before, audits = posting_counts(), widgets(client, w), len(cancels(client, w))
@@ -86,10 +93,14 @@ def test_shipped_invoiced_paid_and_cancelled_orders_are_not_cancelled(client, sh
     ("invoice", None, "Order is cancelled, expected shipped"),
     ("payments", {"amount": "10"}, "Only invoiced orders can be paid"),
     ("shipment/reverse", {"reason": "posted by mistake"}, "Order is cancelled, expected shipped"),
+    ("shipments", "its line", "Order is cancelled, expected confirmed"),
 ])
 def test_a_cancelled_order_takes_no_further_step(client, shop, step, body, error):
     w = shop
     so = at(client, w, "cancelled")
+    if body == "its line":                                # a shipment of the order's own line (roadmap 1.3)
+        line = client.get(f"/sales-orders/{so}", headers=w["h"]).json()["lines"][0]["id"]
+        body = {"lines": [{"line_id": line, "qty": "1"}]}
     r = client.post(f"/sales-orders/{so}/{step}", headers=w["h"], json=body)
     assert r.status_code == 409 and r.json()["error"] == error
 
