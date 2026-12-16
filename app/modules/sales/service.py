@@ -54,7 +54,8 @@ def create_so(db: Session, ctx: Ctx, customer_id: int, warehouse_id: int, lines:
     items = catalog.items_by_ids(db, ctx.tenant_id, [l["item_id"] for l in lines])
     so = SalesOrder(tenant_id=ctx.tenant_id, customer_id=customer_id, warehouse_id=warehouse_id,
                     number=next_number(db, ctx.tenant_id, "SO"), place_of_supply=pos,
-                    supply=gst.supply(company.gst_state_code, pos), price_basis="exclusive", tax_mode="line")
+                    supply=gst.supply(company.gst_state_code, pos), price_basis="exclusive", tax_mode="line",
+                    customer_gstin=cust.gstin)
     taxes = []
     for ln in lines:
         item = items[ln["item_id"]]
@@ -91,6 +92,16 @@ def list_sos(db: Session, tenant_id: int, status: str | None, customer_id: int |
         q = q.where(SalesOrder.customer_id == customer_id)
     q = q.options(selectinload(SalesOrder.lines))
     return db.scalars(q.order_by(SalesOrder.id.desc()).limit(limit).offset(offset))
+
+
+def orders_by_ids(db: Session, tenant_id: int, ids) -> dict[int, SalesOrder]:
+    """{id: order} of the company's orders among ids, lines loaded (reports)."""
+    ids = list(ids)
+    if not ids:
+        return {}
+    return {so.id: so for so in db.scalars(select(SalesOrder).where(SalesOrder.tenant_id == tenant_id,
+                                                                    SalesOrder.id.in_(ids))
+                                           .options(selectinload(SalesOrder.lines)))}
 
 
 def find_so(db: Session, tenant_id: int, so_id: int) -> SalesOrder:

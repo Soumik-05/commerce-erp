@@ -651,6 +651,27 @@ def test_gst_bills_migration_keeps_existing_bills_without_gst_and_its_downgrade_
         assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
 
 
+def test_orders_keep_the_customers_gstin_backfilled_for_per_line_orders_only(scratch):
+    """Roadmap 1.4: B2B or B2C is the customer's GSTIN when the order was made. Per-line orders get their customer's
+    GSTIN; flat orders (before 1.4, reported apart) none."""
+    assert alembic(scratch, "upgrade", "421085c4a89c").returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        c.execute(sa.text("UPDATE partners SET gstin = '27AAPFU0939F1ZV', state_code = '27' WHERE id = 6"))
+        c.execute(sa.text(ORDER.format(cols="", vals="")), {"i": 5, "n": "SO-5"})                 # flat
+        c.execute(sa.text(ORDER.format(cols=",tax_mode,place_of_supply,supply", vals=",'line','27','intra'")),
+                  {"i": 6, "n": "SO-6"})
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode == 0, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT number, customer_gstin FROM sales_orders ORDER BY id")).all() == [
+            ("SO-5", None), ("SO-6", "27AAPFU0939F1ZV")]
+        with pytest.raises(sa.exc.IntegrityError, match="ck_sales_orders_customer_gstin"):
+            c.execute(sa.text("UPDATE sales_orders SET customer_gstin = 'not-a-gstin' WHERE id = 6"))
+
+
 # ---------------------------------------------------------------- DB-enforced guarantees
 BEFORE_CHECKS = "9baa26e9dbe6"   # the head before R11's three migrations
 

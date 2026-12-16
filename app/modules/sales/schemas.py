@@ -47,6 +47,7 @@ def so_dict(so):
             "status": so.status, "net_total": so.net_total.quantize(CENT), "tax_total": so.tax_total.quantize(CENT),
             "total": total, "paid": paid, "due": total - paid,
             "place_of_supply": so.place_of_supply, "supply": so.supply, "tax_mode": so.tax_mode,
+            "customer_gstin": so.customer_gstin, "b2b": None if not per_line else so.customer_gstin is not None,
             "price_basis": so.price_basis, **split,
             "lines": [_line(l) for l in so.lines]}
 

@@ -428,6 +428,16 @@ def _priced(db: Session, ctx: Ctx, po: PurchaseOrder, by_id: dict, lines: list[d
             "held": any(bl.held_for for bl in out)}
 
 
+def bills_by_entries(db: Session, tenant_id: int, entry_ids) -> dict[int, SupplierBill]:
+    """{entry id: bill} of the company's bills posted by those journal entries, lines loaded (reports)."""
+    ids = list(entry_ids)
+    if not ids:
+        return {}
+    return {b.entry_id: b for b in db.scalars(select(SupplierBill).where(SupplierBill.tenant_id == tenant_id,
+                                                                         SupplierBill.entry_id.in_(ids))
+                                              .options(selectinload(SupplierBill.lines)))}
+
+
 def preview_bill(db: Session, ctx: Ctx, po_id: int, lines: list[dict]) -> dict:
     """The bill these lines would make (roadmap 1.4), checked as create_bill checks them, writing nothing and locking
     nothing: so the person can match the supplier's printed total before saving."""

@@ -5,7 +5,7 @@ from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integ
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base, Money, Qty, Value, gst_state_check, one_of, pg_check, tenant_unique, tfk, utcnow
-from app.core.gst import HSN_PATTERN
+from app.core.gst import GSTIN_PATTERN, HSN_PATTERN
 
 
 SO_STATUSES = ("draft", "confirmed", "partially_shipped", "shipped", "invoiced", "paid", "cancelled")
@@ -21,6 +21,7 @@ class SalesOrder(Base):
                       one_of("sales_orders", "status", SO_STATUSES), one_of("sales_orders", "tax_mode", TAX_MODES),
                       one_of("sales_orders", "price_basis", PRICE_BASES), one_of("sales_orders", "supply", SUPPLIES),
                       gst_state_check("sales_orders", "place_of_supply"),
+                      pg_check(f"customer_gstin ~ '{GSTIN_PATTERN}'", "ck_sales_orders_customer_gstin"),
                       CheckConstraint("(tax_mode = 'flat') = (place_of_supply IS NULL) AND "
                                       "(place_of_supply IS NULL) = (supply IS NULL)", name="ck_sales_orders_gst"),
                       tfk("sales_orders", "customer_id", "partners"), tfk("sales_orders", "warehouse_id", "warehouses"),
@@ -42,6 +43,8 @@ class SalesOrder(Base):
     supply: Mapped[str | None] = mapped_column(String(5), nullable=True)
     price_basis: Mapped[str] = mapped_column(String(10), default="exclusive", server_default="exclusive")
     tax_mode: Mapped[str] = mapped_column(String(4), default="line", server_default="flat")
+    # the customer's GSTIN when the order was made: B2B with it, B2C (a consumer) without (roadmap 1.4)
+    customer_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
     lines: Mapped[list["SOLine"]] = relationship(cascade="all, delete-orphan")
 
 

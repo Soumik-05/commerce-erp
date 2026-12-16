@@ -55,6 +55,15 @@ order is not cancelled (409): its goods come back by a return.
   Output IGST`. Every company has 1401-1403 (Input CGST, SGST/UTGST, IGST) and 2101-2103.
 - Orders made before 1.4 (`tax_mode` `flat`) keep the tax computed then at the company's flat rate on the total, with
   no per-line tax, and their invoice posts it to 2100 GST Payable as before.
+- A sales order keeps its customer's GSTIN as it was when made (`customer_gstin`; `b2b` true with one): B2B or B2C is
+  what the order said, whatever the customer record says later.
+- `GET /reports/gst?from=YYYY-MM-DD&to=YYYY-MM-DD` (`reports.read`, both dates included): output tax of the invoices
+  posted in the range, per rate, `intra`/`inter` and B2B/B2C (taxable value, CGST, SGST, IGST), with flat-rate orders
+  apart (`flat`: taxable and tax, unsplit); input tax of the supplier bills posted in it, less those reversed in it,
+  per rate and `intra`/`inter` (bills of unregistered suppliers carry none); `net` per type (output less input: the
+  order in which input tax is set off is out of scope); `accounts`, each GST account's movement in the range, and
+  `matches`, true when every total equals its account's movement. Its code lives in `app/modules/taxes`, which owns no
+  tables and reads through the sales, procurement and finance services.
 
 ## Business dates
 Every journal entry and stock movement has a business date, `entry_date`: the company's own date when it was posted,

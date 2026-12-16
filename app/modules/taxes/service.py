@@ -1,0 +1,82 @@
+"""GST summary (roadmap 1.4): the output tax of the invoices and the input tax of the supplier bills posted in a date
+range, by rate and type, with the net per type. It owns no tables: it reads postings through finance, orders through
+sales and bills through procurement, and checks each total against its account's movement in the range."""
+from collections import defaultdict
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy.orm import Session
+
+from app.core.errors import DomainError
+from app.modules.finance import service as finance
+from app.modules.procurement import service as procurement
+from app.modules.sales import service as sales
+
+ZERO, CENT = Decimal("0.00"), Decimal("0.01")
+PARTS = ("cgst", "sgst", "igst")
+OUTPUT = {"cgst": "2101", "sgst": "2102", "igst": "2103"}
+INPUT = {"cgst": "1401", "sgst": "1402", "igst": "1403"}
+FLAT = "2100"   # GST of orders from before 1.4 (one flat rate on the order total)
+
+
+def _amounts() -> dict:
+    return {"taxable": ZERO, **{p: ZERO for p in PARTS}}
+
+
+def _rows(groups: dict, keys: tuple[str, ...]) -> list[dict]:
+    """Rows of the groups that have an amount (a posting and its reversal in the range cancel out), sorted."""
+    rows = [{**dict(zip(keys, k)), **{n: v.quantize(CENT) for n, v in a.items()}}
+            for k, a in groups.items() if any(a.values())]
+    return sorted(rows, key=lambda r: tuple(str(r[k]) for k in keys))
+
+
+def _totals(rows: list[dict]) -> dict:
+    return {n: sum((r[n] for r in rows), ZERO) for n in ("taxable", *PARTS)}
+
+
+def gst_summary(db: Session, tenant_id: int, start: date, end: date) -> dict:
+    """Output tax: the invoices posted start to end (both included), per line by rate, intra/inter and B2B (the
+    customer's GSTIN on the order) or B2C; orders from before 1.4 apart (flat: one rate on the total, unsplit). Input
+    tax: the supplier bills posted in the range less those reversed in it, per line by rate and intra/inter
+    (unregistered suppliers' bills carry none). Net per type: output - input (set-off rules are out of scope). Each
+    total is checked against its account's movement in the range: matches."""
+    if start > end:
+        raise DomainError(422, "The start date is after the end date")
+    entries = finance.entries_between(db, tenant_id, ("INVOICE", "SUPPLIER_BILL"), start, end)
+    invoices = [e for e in entries if e["ref_type"] == "INVOICE"]
+    orders = sales.orders_by_ids(db, tenant_id, {e["ref_id"] for e in invoices})
+    out, flat = defaultdict(_amounts), {"taxable": ZERO, "tax": ZERO}
+    for e in invoices:
+        sign, so = (-1 if e["reverses_id"] else 1), orders[e["ref_id"]]
+        if so.tax_mode == "flat":
+            flat["taxable"] += sign * so.net_total
+            flat["tax"] += sign * so.tax_total
+            continue
+        for ln in so.lines:
+            row = out[(ln.gst_rate, so.supply, "B2B" if so.customer_gstin else "B2C")]
+            row["taxable"] += sign * ln.taxable_value
+            for p in PARTS:
+                row[p] += sign * getattr(ln, p)
+    posted = [e for e in entries if e["ref_type"] == "SUPPLIER_BILL"]
+    bills = procurement.bills_by_entries(db, tenant_id, {e["reverses_id"] or e["id"] for e in posted})
+    inp = defaultdict(_amounts)
+    for e in posted:
+        sign, bill = (-1 if e["reverses_id"] else 1), bills.get(e["reverses_id"] or e["id"])
+        if bill is None or bill.supply is None:      # before 1.4, or an unregistered supplier: no input tax
+            continue
+        for ln in bill.lines:
+            row = inp[(ln.gst_rate, bill.supply)]
+            row["taxable"] += sign * ln.value
+            for p in PARTS:
+                row[p] += sign * getattr(ln, p)
+    output_rows, input_rows = _rows(out, ("rate", "supply", "kind")), _rows(inp, ("rate", "supply"))
+    output, input_ = _totals(output_rows), _totals(input_rows)
+    moves = finance.account_movements(db, tenant_id, [FLAT, *OUTPUT.values(), *INPUT.values()], start, end)
+    matches = (all(output[p] == -moves[OUTPUT[p]] and input_[p] == moves[INPUT[p]] for p in PARTS)
+               and flat["tax"] == -moves[FLAT])
+    return {"from": start, "to": end,
+            "output": {"rows": output_rows, "totals": output,
+                       "flat": {k: v.quantize(CENT) for k, v in flat.items()}},
+            "input": {"rows": input_rows, "totals": input_},
+            "net": {p: output[p] - input_[p] for p in PARTS},
+            "accounts": moves, "matches": matches}

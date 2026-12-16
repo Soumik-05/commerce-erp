@@ -237,6 +237,31 @@ def journals(db: Session, tenant_id: int, start: date | None = None, end: date |
             for e in entries]
 
 
+def entries_between(db: Session, tenant_id: int, ref_types: Iterable[str], start: date, end: date) -> list[dict]:
+    """The journal entries of these kinds dated start to end (both included), oldest first: id, ref_type, ref_id,
+    reverses_id and posting_date (the GST summary, roadmap 1.4)."""
+    rows = db.execute(select(JournalEntry.id, JournalEntry.ref_type, JournalEntry.ref_id, JournalEntry.reverses_id,
+                             JournalEntry.entry_date)
+                      .where(JournalEntry.tenant_id == tenant_id, JournalEntry.ref_type.in_(list(ref_types)),
+                             JournalEntry.entry_date >= start, JournalEntry.entry_date <= end)
+                      .order_by(JournalEntry.entry_date, JournalEntry.id)).all()
+    return [{"id": i, "ref_type": t, "ref_id": r, "reverses_id": rv, "posting_date": d} for i, t, r, rv, d in rows]
+
+
+def account_movements(db: Session, tenant_id: int, codes: Iterable[str], start: date, end: date) -> dict[str, Decimal]:
+    """{code: debits less credits} of these accounts over the entries dated start to end (both included); 0 for one
+    with none."""
+    codes = list(codes)
+    got = dict(db.execute(
+        select(Account.code, func.sum(JournalLine.debit - JournalLine.credit))
+        .join(JournalLine, and_(JournalLine.tenant_id == Account.tenant_id, JournalLine.account_id == Account.id))
+        .join(JournalEntry, and_(JournalEntry.tenant_id == JournalLine.tenant_id, JournalEntry.id == JournalLine.entry_id))
+        .where(Account.tenant_id == tenant_id, Account.code.in_(codes), JournalEntry.entry_date >= start,
+               JournalEntry.entry_date <= end)
+        .group_by(Account.code)).all())
+    return {c: Decimal(got.get(c) or 0).quantize(CENT) for c in codes}
+
+
 def profit_and_loss(db: Session, tenant_id: int, as_of: date | None = None):
     tb = trial_balance(db, tenant_id, as_of)
     income = sum(-r["balance"] for r in tb if r["type"] == "income")

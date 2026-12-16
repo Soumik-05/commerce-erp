@@ -36,6 +36,7 @@ from app.modules.production.router import operations as production_operations
 from app.modules.production.router import router as production_router
 from app.modules.sales.router import reports as sales_reports
 from app.modules.sales.router import router as sales_router
+from app.modules.taxes.router import router as taxes_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("erp")
@@ -69,7 +70,7 @@ app = FastAPI(title="Manufacturing ERP", version="0.2.0", lifespan=lifespan,
 # Order = path order of the OpenAPI document (docs/refactor_baseline/README.md)
 for r in (identity_router, identity_company, catalog_router, partners_router, inventory_router, production_router, procurement_router,
           production_operations, sales_router, inventory_reports, procurement_reports, sales_reports,
-          finance_router, finance_periods, core_router.router,
+          taxes_router, finance_router, finance_periods, core_router.router,
           imports_router):
     app.include_router(r)
 if not prod:
