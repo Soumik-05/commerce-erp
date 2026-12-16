@@ -490,9 +490,26 @@ order). Order line ids are exposed in the API (today `so_dict` omits them). Fixe
 customer gets a place of supply. Same state gives CGST plus SGST (half each); a different state gives IGST. Tax is
 computed and rounded per line and stored on the line. Accounts 2101 CGST, 2102 SGST and 2103 IGST payable.
 Fixes R12 (d). Also GST on supplier bills, the input tax credit (decided with 0.2.7, whose bills carry no GST).
-- Acceptance: intra-state and inter-state orders with mixed rates (0, 5, 12, 18 %) give the expected tax per
-  line and in total; CGST equals SGST to the paisa; tax postings go to the right accounts; the existing
-  flat-rate tests are updated explicitly in the same commit.
+- Acceptance: intra-state and inter-state orders and supplier bills with mixed rates (0, 5, 18, 40 %) give the
+  expected tax per line and in total; CGST equals SGST to the paisa; tax postings go to the right accounts (output
+  2101-2103, input 1401-1403); the trial balance stays balanced; a rate change on an item does not change an
+  existing order; the existing flat-rate tests are updated explicitly in the same commit. Why 0, 5, 18 and 40 (not
+  0, 5, 12, 18): GST 2.0 (56th GST Council, from 22 Sep 2025) removed the 12 % and 28 % slabs; the main rates are
+  now 0, 5, 18 and a special 40 %, plus special rates such as 0.25 % and 3 %. So no slab is hard-coded: the rate is
+  data on the item (0 to 40, at most 2 decimals), and each order and bill line stores the rate and tax it was
+  computed with, so a later rate change never alters an existing document.
+- Decided 2026-12-16, before coding: tax per line in one pure module (`app/core/gst.py`): taxable = qty x price to
+  the paisa; same state CGST = SGST = round(taxable x rate / 200), different state IGST = round(taxable x rate / 100);
+  ROUND_HALF_UP (what a printed invoice and a hand calculation give); document amounts are sums of line amounts.
+  Prices exclusive of GST (tax-inclusive prices in Phase 2 fit the same line columns). Items need a rate (no
+  default); the company's GSTIN is required (signup, bootstrap; existing companies set it before new orders and
+  bills); partners have a state, and a GSTIN checked by format and checksum. Tax is frozen on order lines at
+  creation. Orders from before 1.4 keep their flat tax and invoice to 2100 as before. Bills: GST per line, input tax
+  1401-1403, AP = net + tax; receipts, GRNI and the price variance stay net. A GST summary report (output by rate
+  and type, B2B/B2C, input, net per type, each matched to its account) comes with this step. Out of scope:
+  compensation cess, reverse charge, e-invoicing/IRN, e-way bills, GSTR filing, marketplace TCS (Phase 2), exports
+  and SEZ, ITC eligibility rules, input set-off order, several GSTINs per company. A supplier that rounds tax on its
+  invoice total can differ by a paisa from per-line tax: risk R27.
 
 **1.5 Sales invoices as documents.** An invoice per shipment (numbered, immutable once posted) with the tax
 breakdown; it posts Dr AR / Cr Sales and Cr the GST accounts.
