@@ -25,6 +25,7 @@ import Security from "./pages/Security";
 import Users from "./pages/Users";
 import { Grni, Journals, Payables, Receivables } from "./pages/Ledgers";
 import Reports, { ProfitAndLoss, StockValuation, TrialBalance } from "./pages/Reports";
+import GstSummary from "./pages/Gst";
 
 /** Kept only once someone hides the menu (a layout choice, nothing personal; removed when they show it again). */
 const NAV_KEY = "erp.menu";
@@ -106,6 +107,7 @@ function Shell() {
           <Route path="/reports/receivables" element={<Receivables />} />
           <Route path="/reports/payables" element={<Payables />} />
           <Route path="/reports/grni" element={<Grni />} />
+          <Route path="/reports/gst" element={<GstSummary />} />
           <Route path="/production" element={<MOList />} />
           <Route path="/production/new" element={<NewMO />} />
           <Route path="/production/:id" element={<MODetail />} />

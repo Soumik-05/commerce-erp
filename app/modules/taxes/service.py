@@ -24,10 +24,11 @@ def _amounts() -> dict:
 
 
 def _rows(groups: dict, keys: tuple[str, ...]) -> list[dict]:
-    """Rows of the groups that have an amount (a posting and its reversal in the range cancel out), sorted."""
+    """Rows of the groups that have an amount (a posting and its reversal in the range cancel out), by rate as a
+    number (5 % before 18 %), then the other keys."""
     rows = [{**dict(zip(keys, k)), **{n: v.quantize(CENT) for n, v in a.items()}}
             for k, a in groups.items() if any(a.values())]
-    return sorted(rows, key=lambda r: tuple(str(r[k]) for k in keys))
+    return sorted(rows, key=lambda r: (r["rate"], *(str(r[k]) for k in keys[1:])))
 
 
 def _totals(rows: list[dict]) -> dict:

@@ -510,6 +510,14 @@ Fixes R12 (d). Also GST on supplier bills, the input tax credit (decided with 0.
   compensation cess, reverse charge, e-invoicing/IRN, e-way bills, GSTR filing, marketplace TCS (Phase 2), exports
   and SEZ, ITC eligibility rules, input set-off order, several GSTINs per company. A supplier that rounds tax on its
   invoice total can differ by a paisa from per-line tax: risk R27.
+- Status: done (2026-12-16). Commits "GST rules in one pure module: per-line tax, CGST = SGST, GSTIN checks (1.4)",
+  "GST master data: item rates and HSN, partner and company GSTIN and state (1.4)", "GST on sales orders: tax per line,
+  CGST + SGST or IGST, GST accounts (1.4)" (R12 (d) fixed), "GST on supplier bills: input tax credit, net price
+  variance, bill preview (1.4)" (R27 added), "GST summary report: output and input GST by rate, net per type, checked
+  against the accounts (1.4)" and "GST on the screens: order lines, place of supply, bill entry with its preview, GST
+  summary (1.4)". Mixed rates 0, 5, 18 and 40 % within and across states, on orders and bills, to the paisa; the
+  screens checked by component tests, against a live API (the UI's client) and in headless Chrome with sample answers,
+  not yet by a person.
 
 **1.5 Sales invoices as documents.** An invoice per shipment (numbered, immutable once posted) with the tax
 breakdown; it posts Dr AR / Cr Sales and Cr the GST accounts.

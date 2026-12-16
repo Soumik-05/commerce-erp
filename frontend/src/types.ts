@@ -28,11 +28,20 @@ export interface ImportReport {
 }
 export type SOStatus = "draft" | "confirmed" | "partially_shipped" | "shipped" | "invoiced" | "paid" | "cancelled";
 /** shipped_qty: what posted shipments hold; to_ship = qty - shipped_qty (both from the API, roadmap 1.3). */
-export interface SOLine { id: number; item_id: number; qty: string; unit_price: string; shipped_qty: string; to_ship: string }
-/** total: net plus GST; due: total less paid. */
+export type Supply = "intra" | "inter";
+/** GST frozen on the line when the order was made (roadmap 1.4); null on a flat order's lines (before 1.4). */
+export interface SOLine {
+  id: number; item_id: number; qty: string; unit_price: string; shipped_qty: string; to_ship: string;
+  hsn_code?: string | null; gst_rate?: string | null; taxable_value?: string | null; cgst?: string | null;
+  sgst?: string | null; igst?: string | null; line_total?: string | null;
+}
+/** total: net plus GST; due: total less paid. GST (roadmap 1.4): place of supply, intra (CGST + SGST) or inter (IGST),
+ *  the customer's GSTIN on the order (B2B) and the totals per type; tax_mode flat for orders from before 1.4. */
 export interface SO {
   id: number; number: string; customer_id: number; warehouse_id: number; status: SOStatus; net_total: string;
   tax_total: string; total: string; paid: string; due: string; lines: SOLine[];
+  place_of_supply?: string | null; supply?: Supply | null; tax_mode?: "flat" | "line"; customer_gstin?: string | null;
+  b2b?: boolean | null; cgst_total?: string | null; sgst_total?: string | null; igst_total?: string | null;
 }
 /** A shipment of a sales order (roadmap 1.3): its number, business date, warehouse, cost of goods sold (value) and the
  *  quantity it shipped of each order line; reversed once undone. */
@@ -71,14 +80,30 @@ export type BillStatus = "held" | "posted" | "rejected" | "reversed";
 export interface BillLine {
   po_line_id: number; item_id: number; qty: string; unit_price: string; value: string; grni_value: string | null;
   held_for: string[];   // why a held bill's line is outside the limits: price_pct, price_amount
+  hsn_code?: string | null; gst_rate?: string | null; cgst?: string | null; sgst?: string | null; igst?: string | null;
 }
-export interface Bill {
+/** The GST amounts of a bill or its preview (roadmap 1.4): value = net_total + tax_total, what is owed. */
+export interface BillTax {
+  net_total?: string; tax_total?: string; supply?: Supply | null; cgst_total?: string; sgst_total?: string; igst_total?: string;
+}
+/** POST .../bills/preview: the bill the lines would make, writing nothing. */
+export interface BillPreview extends BillTax { lines: BillLine[]; value: string; held: boolean }
+export interface Bill extends BillTax {
   id: number; number: string; po_id: number; vendor_id: number; vendor_ref: string; bill_date: string; due_date: string;
   status: BillStatus; value: string; variance: string | null; posting_date: string | null; created_by: number;
   approved_by: number | null; lines: BillLine[];
   po_number?: string; vendor?: string | null;   // in GET /supplier-bills
 }
-export interface BillIn { vendor_ref: string; bill_date: string; due_date?: string; lines: { line_id: number; qty: string; unit_price: string }[] }
+export type BillLineIn = { line_id: number; qty: string; unit_price: string; gst_rate?: string };
+export interface BillIn { vendor_ref: string; bill_date: string; due_date?: string; lines: BillLineIn[] }
+/** GET /reports/gst (roadmap 1.4): amounts per rate and type, the net per type, and each total against its account. */
+export interface GstAmounts { taxable: string; cgst: string; sgst: string; igst: string }
+export interface GstSummary {
+  from: string; to: string;
+  output: { rows: (GstAmounts & { rate: string; supply: Supply; kind: "B2B" | "B2C" })[]; totals: GstAmounts; flat: { taxable: string; tax: string } };
+  input: { rows: (GstAmounts & { rate: string; supply: Supply })[]; totals: GstAmounts };
+  net: { cgst: string; sgst: string; igst: string }; accounts: Record<string, string>; matches: boolean;
+}
 export interface Periods { timezone: string; today: string; closed_through: string | null }
 export type CloseCheckName = "trial_balance_balances" | "gl_inventory_equals_stock_valuation" | "stock_ledger_reconciles_to_balances";
 export interface CloseCheckRow { check: CloseCheckName; ok: boolean; detail: Record<string, unknown> }

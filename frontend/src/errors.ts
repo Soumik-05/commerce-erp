@@ -56,6 +56,11 @@ const KNOWN: Record<string, string> = {
   "The company's GSTIN cannot be removed": "The company's GSTIN cannot be removed. Enter the new one instead.",
   "Item not found": "That item wasn't found. It may have been removed.",
   "Partner not found": "That supplier or customer wasn't found. It may have been removed.",
+  "Set the company's GSTIN in company settings first":
+    "Your company's GSTIN isn't set yet, so GST can't be worked out. An administrator sets it in Company settings.",
+  "A place of supply is needed: set the customer's GST state, or give place_of_supply":
+    "This customer has no GST state yet. Choose the place of supply, or set the customer's state first.",
+  "An unregistered supplier charges no GST": "This supplier has no GSTIN, so its bill carries no GST. Leave the GST rate at 0.",
   "Customer not found": "That customer wasn't found. It may have been removed.",
   "Warehouse not found": "That warehouse wasn't found. It may have been removed.",
   "Sales order not found": "That sales order wasn't found.",

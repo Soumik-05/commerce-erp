@@ -6,6 +6,8 @@ import { isPositive } from "../decimal";
 import { stockShortage } from "../errors";
 import { day } from "../dates";
 import { inr, qty } from "../format";
+import { rate } from "../gst";
+import type { GstState, SO } from "../types";
 import { toId } from "../ids";
 import { ErrorBox, Page, SOBadge, StatusBadge, useAction, useLoad } from "../ui";
 
@@ -17,6 +19,7 @@ export default function SODetail() {
   const so = useLoad(() => api.getSO(id), [id]);
   const payments = useLoad(() => api.soPayments(id), [id]);
   const shipments = useLoad(() => api.soShipments(id), [id]);
+  const states = useLoad(api.gstStates, []);           // names for the place of supply; the code alone without them
   const items = useLoad(api.items, []), customers = useLoad(api.customers, []), wh = useLoad(api.warehouses, []);
   const act = useAction();
   const [amount, setAmount] = useState<string | null>(null);     // null: what is due
@@ -39,7 +42,10 @@ export default function SODetail() {
         <tbody>{s.lines.map((l) => <tr key={l.id}><td>{itemName(l.item_id)}</td><td className="num">{qty(l.qty)}</td>
           <td className="num">{qty(l.shipped_qty)}</td><td className="num">{qty(l.to_ship)}</td><td className="num">{inr(l.unit_price)}</td></tr>)}</tbody>
       </table></div>
-      <p className="total">Before GST {inr(s.net_total)} · GST {inr(s.tax_total)} · Total <b>{inr(s.total)}</b> · Paid <b>{inr(s.paid)}</b></p>
+      {s.tax_mode === "line" && <GstLines so={s} itemName={itemName} states={states.data} />}
+      <p className="total">Before GST {inr(s.net_total)} · {s.tax_mode === "line" ? <TaxParts so={s} /> : <>GST {inr(s.tax_total)}</>}
+        {" "}· Total <b>{inr(s.total)}</b> · Paid <b>{inr(s.paid)}</b></p>
+      {s.tax_mode === "flat" && <p className="muted">GST at the company's former flat rate (an order from before GST per item).</p>}
       <ErrorBox error={act.error} />
 
       {s.status === "draft" && sells && <button className="primary" disabled={act.busy} onClick={() => step("confirm", api.confirmSO)}>Confirm order</button>}
@@ -77,5 +83,36 @@ export default function SODetail() {
         </table></div>
       )}
     </Page>
+  );
+}
+
+/** CGST and SGST, or IGST, of an order with GST per line. */
+function TaxParts({ so }: { so: SO }) {
+  return so.supply === "intra" ? <>CGST {inr(so.cgst_total ?? "0")} · SGST {inr(so.sgst_total ?? "0")}</> : <>IGST {inr(so.igst_total ?? "0")}</>;
+}
+
+/** Each line's GST as frozen when the order was made (roadmap 1.4): HSN, rate, taxable value and tax. */
+function GstLines({ so, itemName, states }: { so: SO; itemName: (id: number) => string; states: GstState[] | null }) {
+  const intra = so.supply === "intra";
+  const where = states?.find((x) => x.code === so.place_of_supply)?.name;
+  return (
+    <>
+      <p className="muted">Place of supply {where ? `${where} (${so.place_of_supply})` : so.place_of_supply}
+        {" "}· {intra ? "within the state: CGST and SGST" : "between states: IGST"}
+        {" "}· {so.b2b ? `business customer, GSTIN ${so.customer_gstin}` : "consumer (no GSTIN)"}</p>
+      <div className="table-wrap"><table aria-label="GST">
+        <thead><tr><th>Item</th><th>HSN</th><th className="num">GST rate</th><th className="num">Taxable value</th>
+          {intra ? <><th className="num">CGST</th><th className="num">SGST</th></> : <th className="num">IGST</th>}<th className="num">Total</th></tr></thead>
+        <tbody>{so.lines.map((l) => (
+          <tr key={l.id}><td>{itemName(l.item_id)}</td><td>{l.hsn_code ?? ""}</td><td className="num">{rate(l.gst_rate ?? "0")}</td>
+            <td className="num">{inr(l.taxable_value ?? "0")}</td>
+            {intra ? <><td className="num">{inr(l.cgst ?? "0")}</td><td className="num">{inr(l.sgst ?? "0")}</td></> : <td className="num">{inr(l.igst ?? "0")}</td>}
+            <td className="num">{inr(l.line_total ?? "0")}</td></tr>
+        ))}</tbody>
+        <tfoot><tr><th colSpan={3}>Total</th><th className="num">{inr(so.net_total)}</th>
+          {intra ? <><th className="num">{inr(so.cgst_total ?? "0")}</th><th className="num">{inr(so.sgst_total ?? "0")}</th></>
+            : <th className="num">{inr(so.igst_total ?? "0")}</th>}<th className="num">{inr(so.total)}</th></tr></tfoot>
+      </table></div>
+    </>
   );
 }

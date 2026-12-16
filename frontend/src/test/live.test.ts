@@ -115,6 +115,10 @@ live("UI client against the live backend", () => {
     await api.approvePO(po.id, k());
     await api.receivePO(po.id, wh.id, [{ line_id: po.lines[0].id, qty: "20" }], k());
     expect((await api.grni()).total).toBe("200.00");
+    // roadmap 1.4: the preview writes nothing; SteelCo has no GSTIN, so no GST
+    const preview = await api.previewBill(po.id, [{ line_id: po.lines[0].id, qty: "20", unit_price: "10" }]);
+    expect([preview.value, preview.tax_total, preview.held, preview.supply, preview.lines[0].gst_rate]).toEqual(["200.00", "0.00", false, null, "0.00"]);
+    expect(await api.poBills(po.id)).toEqual([]);
     const bill = await api.createBill(po.id, { vendor_ref: `INV-${tag}`, bill_date: today, lines: [{ line_id: po.lines[0].id, qty: "20", unit_price: "10" }] }, k());
     expect([bill.status, bill.value]).toEqual(["posted", "200.00"]);
     expect((await api.poBills(po.id)).map((b) => b.id)).toEqual([bill.id]);
@@ -145,6 +149,11 @@ live("UI client against the live backend", () => {
     expect(shipped.map((s) => [s.id === part.id, s.status, s.lines.map((l) => [l.so_line_id, l.qty])]))
       .toEqual([[true, "posted", [[line.id, "1.0000"]]], [false, "posted", [[line.id, "2.0000"]]]]);
     const invoiced = await api.invoiceSO(so.id, k());
+    // roadmap 1.4: 3 x 500 at 18 % within Maharashtra: CGST 135 + SGST 135, frozen on the line, in the GST summary
+    expect([invoiced.supply, invoiced.cgst_total, invoiced.sgst_total, invoiced.igst_total, invoiced.lines[0].gst_rate])
+      .toEqual(["intra", "135.00", "135.00", "0.00", "18.00"]);
+    const gst = await api.gstSummary(today, today);
+    expect([gst.output.totals, gst.input.rows, gst.matches]).toEqual([{ taxable: "1500.00", cgst: "135.00", sgst: "135.00", igst: "0.00" }, [], true]);
     const due = await api.receivables();
     expect(due.lines.map((r) => [r.so_id, r.open])).toEqual([[so.id, invoiced.total]]);
     expect(due.total).toBe(invoiced.total);

@@ -6,8 +6,9 @@ import { DateInput } from "../DateInput";
 import { day } from "../dates";
 import { compare, isMoney, isPositive, isQty, isZero, orderTotal, remaining } from "../decimal";
 import { inr, qty } from "../format";
+import { isGstRate, rate } from "../gst";
 import { toId } from "../ids";
-import type { Bill, BillStatus, PO } from "../types";
+import type { Bill, BillLineIn, BillPreview, BillStatus, PO } from "../types";
 import { ErrorBox, Page, StatusBadge, type Tone, useAction, useLoad } from "../ui";
 
 export const BILL_STATUS_LABEL: Record<BillStatus, string> = {
@@ -117,6 +118,9 @@ export function NewBill() {
   const act = useAction();
   const [ref, setRef] = useState(""), [billDate, setBillDate] = useState<string | null>(""), [dueDate, setDueDate] = useState<string | null>("");
   const [lines, setLines] = useState<Record<number, { qty: string; price: string }>>({});
+  const [rates, setRates] = useState<Record<number, string>>({});      // GST rates typed over the default (roadmap 1.4)
+  const [preview, setPreview] = useState<{ key: string; bill: BillPreview } | null>(null);
+  const check = useAction();
   const [done, setDone] = useState<Bill | null>(null);
   const p = po.data, today = periods.data?.today;
   useEffect(() => { if (today) setBillDate((d) => d || today); }, [today]);
@@ -127,11 +131,18 @@ export function NewBill() {
 
   if (!p) return <Page title="Supplier bill"><ErrorBox error={po.error} />{po.loading && <p>Loading…</p>}</Page>;
   const open = p.lines.filter((l) => !isZero(remaining(l.received_qty, l.billed_qty)) && lines[l.id]);
+  const vendor = vendors.data?.find((v) => v.id === p.vendor_id);
+  // GST (roadmap 1.4): a registered supplier charges the item's rate unless its invoice says otherwise; one without a
+  // GSTIN charges none. The server computes every amount; "Check GST" shows them before saving.
+  const registered = !!vendor?.gstin;
+  const defaultRate = (l: (typeof open)[number]) => (registered ? items.data?.find((x) => x.id === l.item_id)?.gst_rate ?? "" : "0");
+  const rateOf = (l: (typeof open)[number]) => rates[l.id] ?? defaultRate(l);
   const problem = (l: (typeof open)[number]) => {
     const { qty: n, price } = lines[l.id], unbilled = remaining(l.received_qty, l.billed_qty);
     if (n.trim() !== "" && !isQty(n)) return "Enter a quantity, like 2 or 2.5.";
     if (isQty(n) && compare(n, unbilled) === 1) return `Only ${qty(unbilled)} received and not billed.`;
     if (!isMoney(price)) return "Enter a price in rupees, like 10 or 10.50.";
+    if (registered && !isGstRate(rateOf(l).trim())) return "Enter a GST rate from 0 to 40, like 5 or 18.";
     return null;
   };
   const billed = open.filter((l) => isPositive(lines[l.id].qty, 4));
@@ -140,6 +151,10 @@ export function NewBill() {
     : dueDate && billDate && dueDate < billDate ? "The due date can't be before the bill date." : null;
   const ready = ref.trim() !== "" && !!billDate && dueDate !== null && !dateProblem && billed.length > 0 && open.every((l) => !problem(l));
   const total = orderTotal(billed.map((l) => ({ qty: lines[l.id].qty, price: lines[l.id].price })));
+  const changedRate = (l: (typeof open)[number]) => rates[l.id] !== undefined && compare(rates[l.id].trim(), defaultRate(l), 2) !== 0;
+  const billLines: BillLineIn[] = billed.map((l) => ({ line_id: l.id, qty: lines[l.id].qty.trim(), unit_price: lines[l.id].price.trim(),
+                                                       ...(changedRate(l) ? { gst_rate: rates[l.id].trim() } : {}) }));
+  const previewKey = JSON.stringify(billLines), checked = preview?.key === previewKey ? preview.bill : null;
   const back = <Link to={`/purchase/${p.id}`}>Back to {p.number}</Link>;
 
   const trail = [{ label: p.number, to: `/purchase/${p.id}` }];
@@ -150,6 +165,7 @@ export function NewBill() {
         <HeldReasons bill={done} po={p} itemName={itemName} />
         <p className="muted">An approver decides. Until then nothing is owed to the supplier for it.</p>
       </> : <p className="success" role="status">Bill {done.number} is posted.</p>}
+      {done.tax_total && !isZero(done.tax_total, 2) && <p>GST {inr(done.tax_total)} is input tax credit; {inr(done.value)} is owed to the supplier.</p>}
       <p>{back}</p>
     </Page>
   );
@@ -159,8 +175,7 @@ export function NewBill() {
       {open.length === 0 ? <p className="muted">Nothing received is waiting for its bill.</p> : (
         <form onSubmit={async (e) => {
           e.preventDefault();
-          const body = { vendor_ref: ref.trim(), bill_date: billDate ?? "", ...(dueDate ? { due_date: dueDate } : {}),
-                         lines: billed.map((l) => ({ line_id: l.id, qty: lines[l.id].qty.trim(), unit_price: lines[l.id].price.trim() })) };
+          const body = { vendor_ref: ref.trim(), bill_date: billDate ?? "", ...(dueDate ? { due_date: dueDate } : {}), lines: billLines };
           const b = await act.run((k) => api.createBill(p.id, body, k), `bill-${p.id}-${JSON.stringify(body)}`);
           if (b) setDone(b);
         }}>
@@ -168,6 +183,7 @@ export function NewBill() {
           <DateInput label="Bill date" value={billDate} onChange={setBillDate} required max={today} today={today} />
           <DateInput label="Due date (optional)" value={dueDate} onChange={setDueDate} min={billDate || undefined} today={billDate || today} />
           <p className="muted">Leave the due date empty: {terms} days after the bill date (the supplier's payment terms).</p>
+          {vendor && !registered && <p className="muted">{vendor.name} has no GSTIN, so its bills carry no GST.</p>}
           {dateProblem && <p className="field-error">{dateProblem}</p>}
           {open.map((l) => {
             const name = itemName(l.item_id), err = problem(l);
@@ -177,11 +193,19 @@ export function NewBill() {
                 <b>{name}</b> <span className="muted">received {qty(l.received_qty)}, billed {qty(l.billed_qty)}, ordered at {inr(l.unit_price)}</span>
                 <label>Quantity of {name}<input inputMode="decimal" value={lines[l.id].qty} onChange={set("qty")} aria-invalid={!!err} /></label>
                 <label>Price per unit of {name} (₹)<input inputMode="decimal" value={lines[l.id].price} onChange={set("price")} aria-invalid={!!err} /></label>
+                {registered && <label>GST rate of {name} (%)<input inputMode="decimal" value={rateOf(l)} aria-invalid={!!err}
+                  onChange={(e) => setRates({ ...rates, [l.id]: e.target.value })} /></label>}
                 {err && <p className="field-error">{err}</p>}
               </div>
             );
           })}
-          <p className="total">Bill total <b>{total ? inr(total) : "—"}</b></p>
+          <p className="total">Before GST <b>{total ? inr(total) : "—"}</b></p>
+          <button type="button" disabled={check.busy || !ready} onClick={async () => {
+            const bill = await check.run(() => api.previewBill(p.id, billLines), `bill-preview-${p.id}-${previewKey}`);
+            if (bill) setPreview({ key: previewKey, bill });
+          }}>Check GST</button>
+          <ErrorBox error={check.error} />
+          {checked && <BillGst bill={checked} itemName={itemName} />}
           <ErrorBox error={act.error} />
           <button className="primary" disabled={act.busy || !ready}>Record bill</button>
         </form>
@@ -208,5 +232,24 @@ export function HeldBills() {
         </article>
       ))}
     </Page>
+  );
+}
+
+/** A bill's GST as the server works it out (the preview): per line and the total to pay (roadmap 1.4). */
+function BillGst({ bill, itemName }: { bill: BillPreview; itemName: (id: number) => string }) {
+  const intra = bill.supply !== "inter";
+  return (
+    <>
+      <div className="table-wrap"><table aria-label="GST on this bill">
+        <thead><tr><th>Item</th><th className="num">GST rate</th><th className="num">Before GST</th>
+          {intra ? <><th className="num">CGST</th><th className="num">SGST</th></> : <th className="num">IGST</th>}</tr></thead>
+        <tbody>{bill.lines.map((l) => (
+          <tr key={l.po_line_id}><td>{itemName(l.item_id)}</td><td className="num">{rate(l.gst_rate ?? "0")}</td><td className="num">{inr(l.value)}</td>
+            {intra ? <><td className="num">{inr(l.cgst ?? "0")}</td><td className="num">{inr(l.sgst ?? "0")}</td></> : <td className="num">{inr(l.igst ?? "0")}</td>}</tr>
+        ))}</tbody>
+      </table></div>
+      <p className="total" role="status">GST {inr(bill.tax_total ?? "0")} · Total to pay <b>{inr(bill.value)}</b>
+        {bill.held && " · it will be held for approval: a price is outside the company's limits"}</p>
+    </>
   );
 }

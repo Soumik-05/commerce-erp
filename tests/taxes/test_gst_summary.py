@@ -84,21 +84,21 @@ def summary(client, h, start="2026-12-01", end="2026-12-31"):
 
 def test_output_tax_by_rate_type_and_b2b_or_b2c_input_tax_less_reversals_and_the_net(client, shop):
     got = summary(client, shop["h"])
-    assert got["output"]["rows"] == [
-        {"rate": "18.00", "supply": "intra", "kind": "B2B", "taxable": "100.00", "cgst": "9.00", "sgst": "9.00", "igst": "0.00"},
-        {"rate": "40.00", "supply": "inter", "kind": "B2B", "taxable": "100.00", "cgst": "0.00", "sgst": "0.00", "igst": "40.00"},
+    assert got["output"]["rows"] == [                                          # by rate as a number, then supply, kind
         {"rate": "5.00", "supply": "inter", "kind": "B2B", "taxable": "100.00", "cgst": "0.00", "sgst": "0.00", "igst": "5.00"},
-        {"rate": "5.00", "supply": "intra", "kind": "B2C", "taxable": "100.00", "cgst": "2.50", "sgst": "2.50", "igst": "0.00"}]
+        {"rate": "5.00", "supply": "intra", "kind": "B2C", "taxable": "100.00", "cgst": "2.50", "sgst": "2.50", "igst": "0.00"},
+        {"rate": "18.00", "supply": "intra", "kind": "B2B", "taxable": "100.00", "cgst": "9.00", "sgst": "9.00", "igst": "0.00"},
+        {"rate": "40.00", "supply": "inter", "kind": "B2B", "taxable": "100.00", "cgst": "0.00", "sgst": "0.00", "igst": "40.00"}]
     assert got["output"]["totals"] == {"taxable": "400.00", "cgst": "11.50", "sgst": "11.50", "igst": "45.00"}
     assert got["output"]["flat"] == {"taxable": "100.00", "tax": "18.00"}
     # Pune (same state): CHIPS 2.50 + 2.50, WIDGET 9 + 9, SODA 20 + 20; Karnataka: SALT 0 (200), CHIPS IGST 5; the
     # reversed bill (SODA from Karnataka, 50 at 40 %) cancels out and has no row
     assert got["input"]["rows"] == [
         {"rate": "0.00", "supply": "inter", "taxable": "200.00", "cgst": "0.00", "sgst": "0.00", "igst": "0.00"},
-        {"rate": "18.00", "supply": "intra", "taxable": "100.00", "cgst": "9.00", "sgst": "9.00", "igst": "0.00"},
-        {"rate": "40.00", "supply": "intra", "taxable": "100.00", "cgst": "20.00", "sgst": "20.00", "igst": "0.00"},
         {"rate": "5.00", "supply": "inter", "taxable": "100.00", "cgst": "0.00", "sgst": "0.00", "igst": "5.00"},
-        {"rate": "5.00", "supply": "intra", "taxable": "100.00", "cgst": "2.50", "sgst": "2.50", "igst": "0.00"}]
+        {"rate": "5.00", "supply": "intra", "taxable": "100.00", "cgst": "2.50", "sgst": "2.50", "igst": "0.00"},
+        {"rate": "18.00", "supply": "intra", "taxable": "100.00", "cgst": "9.00", "sgst": "9.00", "igst": "0.00"},
+        {"rate": "40.00", "supply": "intra", "taxable": "100.00", "cgst": "20.00", "sgst": "20.00", "igst": "0.00"}]
     assert got["input"]["totals"] == {"taxable": "600.00", "cgst": "31.50", "sgst": "31.50", "igst": "5.00"}
     assert got["net"] == {"cgst": "-20.00", "sgst": "-20.00", "igst": "40.00"}
     assert got["accounts"] == {"2100": "-18.00", "2101": "-11.50", "2102": "-11.50", "2103": "-45.00",

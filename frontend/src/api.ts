@@ -1,5 +1,5 @@
 import { ApiError, friendlyMessage } from "./errors";
-import type { Bill, BillIn, CloseCheck, CompanySettings, GrniRow, ImportReport, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss, Shipment, GstState,
+import type { Bill, BillIn, BillLineIn, BillPreview, GstSummary, CloseCheck, CompanySettings, GrniRow, ImportReport, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss, Shipment, GstState,
   Receivable, SO, StockRow, TrialBalance, Warehouse } from "./types";
 
 /** The access token lives in memory only (R14): no script can read it from storage, and it is gone with the page.
@@ -198,14 +198,19 @@ export const api = {
   /** Supplier bills of every PO, newest first (the latest 200), of one status or all. */
   bills: (status?: string) => request<Bill[]>("GET", `/supplier-bills?${query({ status, limit: 200 })}`),
   createBill: (po: number, body: BillIn, key: string) => request<Bill>("POST", `/purchase-orders/${po}/bills`, body, key),
+  /** The bill these lines would make, with its GST; writes nothing (roadmap 1.4). */
+  previewBill: (po: number, lines: BillLineIn[]) => request<BillPreview>("POST", `/purchase-orders/${po}/bills/preview`, { lines }),
+  gstSummary: (from: string, to: string) => request<GstSummary>("GET", `/reports/gst?${query({ from, to })}`),
   approveBill: (po: number, bill: number, key: string) =>
     request<Bill>("POST", `/purchase-orders/${po}/bills/${bill}/approve`, undefined, key),
   rejectBill: (po: number, bill: number, reason: string, key: string) =>
     request<Bill>("POST", `/purchase-orders/${po}/bills/${bill}/reject`, { reason }, key),
   listSOs: (status?: string) => request<SO[]>("GET", `/sales-orders${status ? `?status=${status}` : ""}`),
   getSO: (id: number) => request<SO>("GET", `/sales-orders/${id}`),
-  createSO: (customer_id: number, warehouse_id: number, lines: { item_id: number; qty: string; unit_price: string }[], key: string) =>
-    request<SO>("POST", "/sales-orders", { customer_id, warehouse_id, lines }, key),
+  /** place_of_supply: the ship-to GST state when it is not the customer's (roadmap 1.4); left out otherwise. */
+  createSO: (customer_id: number, warehouse_id: number, lines: { item_id: number; qty: string; unit_price: string }[], key: string,
+             place_of_supply?: string) =>
+    request<SO>("POST", "/sales-orders", { customer_id, warehouse_id, lines, ...(place_of_supply ? { place_of_supply } : {}) }, key),
   confirmSO: (id: number, key: string) => request<SO>("POST", `/sales-orders/${id}/confirm`, undefined, key),
   shipSO: (id: number, key: string) => request<SO>("POST", `/sales-orders/${id}/ship`, undefined, key),
   /** Ships these quantities of the order's lines, from its warehouse: the shipment, with the order as it now stands. */

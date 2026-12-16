@@ -15,6 +15,7 @@ const REPORTS = [
   { to: "/reports/receivables", name: "Receivables", note: "What customers owe, most overdue first", perm: "reports.read" },
   { to: "/reports/payables", name: "Payables", note: "What we owe suppliers, most overdue first", perm: "reports.read" },
   { to: "/reports/grni", name: "Goods received, not billed", note: "Received from suppliers, their bill awaited", perm: "reports.read" },
+  { to: "/reports/gst", name: "GST summary", note: "Output and input GST by rate, and the net", perm: "reports.read" },
 ];
 
 /** The reports a person's role may read. */
