@@ -586,10 +586,11 @@ def test_gst_sales_migration_adds_the_accounts_and_keeps_existing_orders_flat(sc
         c.execute(sa.text(ORDER.format(cols=",tax_mode,place_of_supply,supply", vals=",'line','27','intra'")),
                   {"i": 6, "n": "SO-6"})
         c.commit()
+        head = c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
     r = alembic(scratch, "downgrade", BEFORE_GST_SALES)
     assert r.returncode != 0 and "sales orders with per-line GST: SO-6 of company 1" in r.stderr, r.stderr[-2000:]
-    with conn(scratch) as c:
-        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == "cd3fe082c42f"
+    with conn(scratch) as c:   # the whole downgrade is one transaction: it ends where it started
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
 
 
 def test_gst_sales_migration_refuses_an_account_code_taken_by_another_type_and_changes_nothing(scratch):
@@ -604,6 +605,50 @@ def test_gst_sales_migration_refuses_an_account_code_taken_by_another_type_and_c
     with conn(scratch) as c:
         assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == BEFORE_GST_SALES
         assert c.execute(sa.text("SELECT count(*) FROM accounts WHERE code IN ('1401', '2102')")).scalar() == 0
+
+
+BEFORE_GST_BILLS = "cd3fe082c42f"   # the head before roadmap 1.4's GST on supplier bills
+
+
+def test_gst_bills_migration_keeps_existing_bills_without_gst_and_its_downgrade_refuses_bills_with_it(scratch):
+    """A held bill from before carried no GST: its net is its value, its tax 0, no supply, lines without tax. The
+    database then holds value = net + tax; the downgrade refuses (listing them, changing nothing) while a bill has GST."""
+    assert alembic(scratch, "upgrade", BEFORE_GST_BILLS).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        c.execute(sa.text("INSERT INTO partners(id,tenant_id,kind,name) VALUES (5,1,'vendor','v')"))
+        c.execute(sa.text("INSERT INTO purchase_orders(id,tenant_id,number,vendor_id,status,total,created_by) "
+                          "VALUES (7,1,'PO-1',5,'received',10,1)"))
+        c.execute(sa.text("INSERT INTO po_lines(id,tenant_id,po_id,item_id,qty,unit_price,received_qty,billed_qty) "
+                          "VALUES (70,1,7,10,1,10,1,1)"))
+        c.execute(sa.text("INSERT INTO supplier_bills(id,tenant_id,number,po_id,vendor_id,vendor_ref,vendor_ref_key,"
+                          "bill_date,due_date,status,value,created_by,created_at) VALUES "
+                          "(9,1,'BILL-1',7,5,'A1','A1','2026-12-01','2026-12-31','held',10,1,now())"))
+        c.execute(sa.text("INSERT INTO supplier_bill_lines(id,tenant_id,bill_id,po_line_id,item_id,qty,unit_price,value) "
+                          "VALUES (90,1,9,70,10,1,10,10)"))
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode == 0, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT value, net_total, tax_total, supply FROM supplier_bills")).one() == \
+            (Decimal("10.00"), Decimal("10.00"), Decimal("0.00"), None)
+        assert c.execute(sa.text("SELECT gst_rate, cgst, sgst, igst FROM supplier_bill_lines")).one() == (None,) * 4
+        for constraint, statement in (
+                ("ck_supplier_bills_gross", "UPDATE supplier_bills SET tax_total = 1 WHERE id = 9"),
+                ("ck_supplier_bills_supply", "UPDATE supplier_bills SET supply = 'both' WHERE id = 9"),
+                ("ck_supplier_bill_lines_gst", "UPDATE supplier_bill_lines SET gst_rate = 5 WHERE id = 90"),
+                ("ck_supplier_bill_lines_gst_split", "UPDATE supplier_bill_lines SET gst_rate = 5, cgst = 0.25, "
+                                                     "sgst = 0.24, igst = 0 WHERE id = 90")):
+            with pytest.raises(sa.exc.IntegrityError, match=constraint):
+                c.execute(sa.text(statement))
+            c.rollback()
+        c.execute(sa.text("UPDATE supplier_bills SET net_total = 9.50, tax_total = 0.50, supply = 'intra' WHERE id = 9"))
+        c.commit()
+        head = c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
+    r = alembic(scratch, "downgrade", BEFORE_GST_BILLS)
+    assert r.returncode != 0 and "supplier bills with GST: BILL-1 of company 1" in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:   # the whole downgrade is one transaction: it ends where it started
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
 
 
 # ---------------------------------------------------------------- DB-enforced guarantees

@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core import gst
 from app.core.audit import audit
 from app.core.context import Ctx
 from app.core.errors import DomainError
@@ -21,6 +22,9 @@ from .models import PO_CYCLE, GoodsReceipt, GoodsReceiptLine, POLine, PurchaseOr
 CENT, Q4 = Decimal("0.01"), Decimal("0.0001")
 GRNI, AP, PPV = "2200", "2000", "5100"   # Goods Received Not Invoiced, Accounts Payable, Purchase Price Variance
 NOT_BILLABLE = "Bill exceeds received, unbilled quantity"
+GSTIN_MISSING = "Set the company's GSTIN in company settings first"
+UNREGISTERED = "An unregistered supplier charges no GST"
+INPUT_TAX = (("1401", "cgst"), ("1402", "sgst"), ("1403", "igst"))   # input tax credit: CGST, SGST/UTGST, IGST
 _NOT_IN_KEY = re.compile(r"[\s\-\u2010-\u2015./\\]")    # spaces, dashes, dots and slashes
 
 
@@ -310,9 +314,11 @@ def _post_bill(db: Session, ctx: Ctx, po: PurchaseOrder, bill: SupplierBill, day
         qty, value = open_[ln.po_line_id]
         ln.grni_value = value if ln.qty >= qty else (value * ln.qty / qty).quantize(CENT)
     cleared = sum((ln.grni_value for ln in bill.lines), Decimal("0"))
-    variance = bill.value - cleared
+    variance = bill.net_total - cleared                 # net amounts only: GST is input credit, never variance
     lines = [(GRNI, cleared, 0), (AP, 0, bill.value)]
     lines.append((PPV, variance, 0) if variance > 0 else (PPV, 0, -variance))
+    lines += [(code, sum((getattr(ln, part) or Decimal("0") for ln in bill.lines), Decimal("0")), 0)
+              for code, part in INPUT_TAX]            # post_journal skips the zeros
     entry = finance.post_journal(db, ctx.tenant_id, "SUPPLIER_BILL", po.id,
                                  f"Supplier bill {bill.number} ({bill.vendor_ref}) for {po.number}", lines,
                                  entry_date=day, user_id=ctx.user_id)
@@ -335,6 +341,38 @@ def create_bill(db: Session, ctx: Ctx, po_id: int, vendor_ref: str, bill_date: d
         raise DomainError(422, "The bill date cannot be in the future", {"today": today.isoformat()})
     if due_date is not None and due_date < bill_date:
         raise DomainError(422, "The due date cannot be before the bill date")
+    by_id = _billable(po, lines)
+    partners.lock_partner(db, ctx.tenant_id, po.vendor_id)   # one live bill per invoice number, per supplier
+    dup = db.scalar(select(SupplierBill).where(SupplierBill.tenant_id == ctx.tenant_id,
+                                               SupplierBill.vendor_id == po.vendor_id, SupplierBill.vendor_ref_key == key,
+                                               SupplierBill.status.in_(("held", "posted"))))
+    if dup:
+        raise DomainError(409, "This supplier bill is already recorded", {"bill_id": dup.id, "number": dup.number})
+    priced = _priced(db, ctx, po, by_id, lines)
+    bill_lines, total = priced["lines"], priced["total"]
+    held = priced["held"]
+    day = None if held else finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
+    for r in lines:
+        by_id[r["line_id"]].billed_qty += r["qty"]
+    terms = partners.get_partner(db, po.vendor_id).payment_terms_days
+    bill = SupplierBill(tenant_id=ctx.tenant_id, number=next_number(db, ctx.tenant_id, "BILL"), po_id=po.id,
+                        vendor_id=po.vendor_id, vendor_ref=vendor_ref, vendor_ref_key=key, bill_date=bill_date,
+                        due_date=due_date or bill_date + timedelta(days=terms), status="held", value=total,
+                        net_total=priced["net"], tax_total=priced["tax"], supply=priced["supply"],
+                        created_by=ctx.user_id, lines=bill_lines)
+    db.add(bill)
+    db.flush()
+    if day:
+        _post_bill(db, ctx, po, bill, day)
+    audit(db, ctx, "purchase_order", po.id, "bill", {
+        "bill_id": bill.id, "number": bill.number, "vendor_ref": vendor_ref, "value": str(total), "status": bill.status,
+        **({"posting_date": day.isoformat(), "variance": str(bill.variance)} if day else
+           {"held_for": {str(bl.po_line_id): bl.held_for.split(",") for bl in bill_lines if bl.held_for}})})
+    return bill
+
+
+def _billable(po: PurchaseOrder, lines: list[dict]) -> dict:
+    """{line id: PO line}; 422 for a line not on the PO or listed twice, 409 beyond its received, unbilled quantity."""
     by_id, seen = {ln.id: ln for ln in po.lines}, set()
     for r in lines:
         if r["line_id"] not in by_id:
@@ -347,44 +385,54 @@ def create_bill(db: Session, ctx: Ctx, po_id: int, vendor_ref: str, bill_date: d
         billable = ln.received_qty - ln.billed_qty
         if r["qty"] > billable:
             raise DomainError(409, NOT_BILLABLE, {"line_id": ln.id, "billable": str(billable.quantize(Q4))})
-    partners.lock_partner(db, ctx.tenant_id, po.vendor_id)   # one live bill per invoice number, per supplier
-    dup = db.scalar(select(SupplierBill).where(SupplierBill.tenant_id == ctx.tenant_id,
-                                               SupplierBill.vendor_id == po.vendor_id, SupplierBill.vendor_ref_key == key,
-                                               SupplierBill.status.in_(("held", "posted"))))
-    if dup:
-        raise DomainError(409, "This supplier bill is already recorded", {"bill_id": dup.id, "number": dup.number})
+    return by_id
+
+
+def _priced(db: Session, ctx: Ctx, po: PurchaseOrder, by_id: dict, lines: list[dict]) -> dict:
+    """The bill's lines as they would be: each line's net value, the price limits it breaks (held_for) and its GST
+    (roadmap 1.4): the rate on the supplier's invoice (default the item's; 0 for a supplier without a GSTIN, which
+    charges none: 422 for another rate), the item's HSN code, CGST + SGST or IGST from the supplier's state against the
+    company's (app.core.gst.line_tax). Amounts are sums of the lines'. 409 while the company has no GSTIN."""
+    company = identity.tenant_settings(db, ctx.tenant_id)
+    if not company.gstin:
+        raise DomainError(409, GSTIN_MISSING, {"code": "gstin_missing"})
+    supplier = partners.get_partner(db, po.vendor_id)
+    registered = supplier.gstin is not None
+    # an unregistered supplier from before 1.4 may have no state: it charges no tax, so the company's state serves
+    supplier_state = supplier.state_code or company.gst_state_code
+    items = catalog.items_by_ids(db, ctx.tenant_id, [by_id[r["line_id"]].item_id for r in lines])
     limits = identity.tenant_settings(db, ctx.tenant_id)
-    bill_lines, total = [], Decimal("0")
+    out, taxes = [], []
     for r in lines:
         ln = by_id[r["line_id"]]
+        item = items[ln.item_id]
+        rate = r.get("gst_rate")
+        if rate is None:
+            rate = item.gst_rate if registered else Decimal("0")
+        elif rate != 0 and not registered:
+            raise DomainError(422, UNREGISTERED, {"line_id": ln.id})
+        t = gst.line_tax(r["qty"], r["unit_price"], rate, supplier_state, company.gst_state_code)
         diff = abs(r["unit_price"] - ln.unit_price)
         held = [name for name, over in (("price_pct", diff * 100 > ln.unit_price * limits.bill_price_tolerance_pct),
                                         ("price_amount", diff * r["qty"] > limits.bill_price_tolerance_amount)) if over]
-        value = (r["qty"] * r["unit_price"]).quantize(CENT)
-        bill_lines.append(SupplierBillLine(po_line_id=ln.id, item_id=ln.item_id, qty=r["qty"].quantize(Q4),
-                                           unit_price=r["unit_price"].quantize(CENT), value=value,
-                                           held_for=",".join(held) or None))
-        total += value
-    if total > MAX_DOC_TOTAL:
+        out.append(SupplierBillLine(po_line_id=ln.id, item_id=ln.item_id, qty=r["qty"].quantize(Q4),
+                                    unit_price=r["unit_price"].quantize(CENT), value=t.taxable,
+                                    held_for=",".join(held) or None, hsn_code=item.hsn_code, gst_rate=rate,
+                                    cgst=t.cgst, sgst=t.sgst, igst=t.igst))
+        taxes.append(t)
+    amounts = gst.totals(taxes)
+    if amounts["total"] > MAX_DOC_TOTAL:
         raise DomainError(422, "Bill total is too large")
-    held = any(bl.held_for for bl in bill_lines)
-    day = None if held else finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
-    for r in lines:
-        by_id[r["line_id"]].billed_qty += r["qty"]
-    terms = partners.get_partner(db, po.vendor_id).payment_terms_days
-    bill = SupplierBill(tenant_id=ctx.tenant_id, number=next_number(db, ctx.tenant_id, "BILL"), po_id=po.id,
-                        vendor_id=po.vendor_id, vendor_ref=vendor_ref, vendor_ref_key=key, bill_date=bill_date,
-                        due_date=due_date or bill_date + timedelta(days=terms), status="held", value=total,
-                        created_by=ctx.user_id, lines=bill_lines)
-    db.add(bill)
-    db.flush()
-    if day:
-        _post_bill(db, ctx, po, bill, day)
-    audit(db, ctx, "purchase_order", po.id, "bill", {
-        "bill_id": bill.id, "number": bill.number, "vendor_ref": vendor_ref, "value": str(total), "status": bill.status,
-        **({"posting_date": day.isoformat(), "variance": str(bill.variance)} if day else
-           {"held_for": {str(bl.po_line_id): bl.held_for.split(",") for bl in bill_lines if bl.held_for}})})
-    return bill
+    return {"lines": out, "net": amounts["net"], "tax": amounts["tax"], "total": amounts["total"],
+            "supply": gst.supply(supplier_state, company.gst_state_code) if registered else None,
+            "held": any(bl.held_for for bl in out)}
+
+
+def preview_bill(db: Session, ctx: Ctx, po_id: int, lines: list[dict]) -> dict:
+    """The bill these lines would make (roadmap 1.4), checked as create_bill checks them, writing nothing and locking
+    nothing: so the person can match the supplier's printed total before saving."""
+    po = get_po(db, ctx, po_id, lock=False)
+    return _priced(db, ctx, po, _billable(po, lines), lines)
 
 
 def _locked_bill(db: Session, ctx: Ctx, po: PurchaseOrder, bill_id: int) -> SupplierBill:

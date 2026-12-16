@@ -11,7 +11,7 @@ from app.core.idempotency import _run
 from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
 from . import service as procurement
-from .schemas import BillIn, Cycle, POIn, ReasonIn, ReceiveIn, bill_dict, po_dict, receipt_dict
+from .schemas import BillIn, BillPreviewIn, Cycle, POIn, ReasonIn, ReceiveIn, bill_dict, po_dict, preview_dict, receipt_dict
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
@@ -69,6 +69,14 @@ def create_bill(po_id: int, b: BillIn, ctx: Ctx = Depends(require("finance.write
     return _run(db, ctx, key, f"po.bill.{po_id}", lambda: procurement.create_bill(
         db, ctx, po_id, b.vendor_ref, b.bill_date, b.due_date, [l.model_dump() for l in b.lines], b.posting_date),
         bill_dict, b.model_dump_json(exclude_none=True))
+
+
+@router.post("/purchase-orders/{po_id}/bills/preview")
+def preview_bill(po_id: int, b: BillPreviewIn, ctx: Ctx = Depends(require("finance.write")),
+                 db: Session = Depends(get_db)):
+    """The bill these lines would make, with its GST per line and totals and whether it would be held (roadmap 1.4);
+    writes nothing."""
+    return out(preview_dict(procurement.preview_bill(db, ctx, po_id, [l.model_dump() for l in b.lines])))
 
 
 @router.get("/purchase-orders/{po_id}/bills")

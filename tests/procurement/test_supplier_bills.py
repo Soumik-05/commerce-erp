@@ -89,11 +89,16 @@ def test_a_receipt_owes_grni_and_a_matched_bill_moves_it_to_payables(client, w):
     assert got == {
         "id": got["id"], "number": "BILL-00001", "po_id": po["id"], "vendor_id": w["vendor"], "vendor_ref": "INV-001",
         "bill_date": TODAY, "due_date": "2027-01-12", "status": "posted", "value": "1400.00", "variance": "0.00",
-        "posting_date": TODAY, "created_by": me(client, w["h"]), "approved_by": None, "lines": [
+        "posting_date": TODAY, "created_by": me(client, w["h"]), "approved_by": None,
+        # GST (roadmap 1.4): SteelCo has no GSTIN, so it charges none
+        "net_total": "1400.00", "tax_total": "0.00", "supply": None, "cgst_total": "0.00", "sgst_total": "0.00",
+        "igst_total": "0.00", "lines": [
             {"po_line_id": lines[w["steel"]], "item_id": w["steel"], "qty": "100.0000", "unit_price": "10.00",
-             "value": "1000.00", "grni_value": "1000.00", "held_for": []},
+             "value": "1000.00", "grni_value": "1000.00", "held_for": [], "hsn_code": None, "gst_rate": "0.00",
+             "cgst": "0.00", "sgst": "0.00", "igst": "0.00"},
             {"po_line_id": lines[w["bolt"]], "item_id": w["bolt"], "qty": "400.0000", "unit_price": "1.00",
-             "value": "400.00", "grni_value": "400.00", "held_for": []}]}
+             "value": "400.00", "grni_value": "400.00", "held_for": [], "hsn_code": None, "gst_rate": "0.00",
+             "cgst": "0.00", "sgst": "0.00", "igst": "0.00"}]}
     b = balances(client, w["h"])
     assert (b["1200"], b["2200"], b["2000"], b["5100"]) == (1400, 0, -1400, 0)
     now = fresh(client, w, po)

@@ -157,6 +157,15 @@ supplier bill against the PO's received lines moves it to payables, and only bil
 - `POST /purchase-orders/{id}/bills` (`finance.write`: admin, accountant; `Idempotency-Key`):
   `{vendor_ref, bill_date, due_date?, lines: [{line_id, qty, unit_price}], posting_date?}`, answers 201 with the bill
   (`BILL-00001`). `GET /purchase-orders/{id}/bills` (`purchase.read`) lists them with their lines.
+- GST (roadmap 1.4): each line may give `gst_rate`, the rate on the supplier's invoice (default the item's; a supplier
+  without a GSTIN charges none: 0 by default, another rate is a 422 "An unregistered supplier charges no GST"). The
+  line's `value` is net; its `cgst`, `sgst` (same state as the company) or `igst` (another state) and the bill's
+  `net_total`, `tax_total`, totals per type and `supply` come from `app/core/gst.py`. The bill's `value` is what is owed:
+  net + tax. Posting: `Dr 2200 GRNI` (the received value), `Dr/Cr 5100` the variance (net amounts only), `Dr 1401 Input
+  CGST`, `1402 Input SGST/UTGST`, `1403 Input IGST`, `Cr 2000 AP` net + tax. Receipts, GRNI and inventory stay net.
+  `POST /purchase-orders/{id}/bills/preview` (`finance.write`; the same lines) answers the bill as it would be, its tax
+  and whether it would be held, writing nothing: to match the supplier's printed total before saving (a supplier that
+  rounds tax on its total can differ by a paisa: R27). Bills from before 1.4 carry no GST.
 - Quantity: a line takes at most its PO line's received, unbilled quantity, held bills included; more is a 409 "Bill
   exceeds received, unbilled quantity" (`detail`: line and billable quantity), never held.
 - Price: a line's unit price may differ from the PO price by at most `bill_price_tolerance_pct` (default 2%) and the

@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -7,10 +8,11 @@ from sqlalchemy.orm import object_session
 
 from app.core.config import settings
 from app.core.schemas import Line
-from app.core.types import Price, Qty
+from app.core.types import GstRate, Price, Qty
 
 from .models import CYCLES, PO_CYCLE, PurchaseOrder
 
+CENT = Decimal("0.01")
 Cycle = Literal[CYCLES]   # the list filter's values: exactly the cycles the expression gives
 
 
@@ -33,7 +35,13 @@ class ReceiveIn(BaseModel):
 class BillLine(BaseModel):
     line_id: int
     qty: Qty
-    unit_price: Price
+    unit_price: Price                       # net of GST, as on the supplier's invoice
+    gst_rate: GstRate | None = None         # the invoice's rate (roadmap 1.4); default the item's, 0 if unregistered
+
+
+class BillPreviewIn(BaseModel):
+    """POST .../bills/preview: the lines of a bill to be (other fields of a bill are taken and ignored)."""
+    lines: list[BillLine] = Field(min_length=1, max_length=settings.max_lines)
 
 
 class BillIn(BaseModel):
@@ -70,11 +78,35 @@ def receipt_dict(g):
             "lines": [{"po_line_id": l.po_line_id, "item_id": l.item_id, "qty": l.qty, "value": l.value} for l in g.lines]}
 
 
+def _money(v):
+    return None if v is None else Decimal(v).quantize(CENT)
+
+
+def bill_line_dict(l) -> dict:
+    """A bill line; GST (roadmap 1.4): rate, HSN and tax, null on lines from before 1.4."""
+    return {"po_line_id": l.po_line_id, "item_id": l.item_id, "qty": l.qty, "unit_price": _money(l.unit_price),
+            "value": _money(l.value), "grni_value": _money(l.grni_value),
+            "held_for": l.held_for.split(",") if l.held_for else [], "hsn_code": l.hsn_code,
+            "gst_rate": _money(l.gst_rate), "cgst": _money(l.cgst), "sgst": _money(l.sgst), "igst": _money(l.igst)}
+
+
+def tax_split(lines) -> dict:
+    """cgst_total, sgst_total, igst_total: sums of the lines' (0 for lines without GST)."""
+    return {f"{k}_total": sum((getattr(l, k) or Decimal("0") for l in lines), Decimal("0")).quantize(CENT)
+            for k in ("cgst", "sgst", "igst")}
+
+
 def bill_dict(b):
+    """value: what is owed, net_total + tax_total (roadmap 1.4); variance compares net amounts only."""
     return {"id": b.id, "number": b.number, "po_id": b.po_id, "vendor_id": b.vendor_id, "vendor_ref": b.vendor_ref,
-            "bill_date": b.bill_date, "due_date": b.due_date, "status": b.status, "value": b.value,
-            "variance": b.variance, "posting_date": b.entry_date, "created_by": b.created_by,
-            "approved_by": b.approved_by, "lines": [
-                {"po_line_id": l.po_line_id, "item_id": l.item_id, "qty": l.qty, "unit_price": l.unit_price,
-                 "value": l.value, "grni_value": l.grni_value, "held_for": l.held_for.split(",") if l.held_for else []}
-                for l in b.lines]}
+            "bill_date": b.bill_date, "due_date": b.due_date, "status": b.status, "value": _money(b.value),
+            "net_total": _money(b.net_total), "tax_total": _money(b.tax_total), "supply": b.supply, **tax_split(b.lines),
+            "variance": _money(b.variance), "posting_date": b.entry_date, "created_by": b.created_by,
+            "approved_by": b.approved_by, "lines": [bill_line_dict(l) for l in b.lines]}
+
+
+def preview_dict(p: dict) -> dict:
+    """A bill as it would be (POST .../bills/preview): its lines, amounts and whether it would be held."""
+    return {"lines": [bill_line_dict(l) for l in p["lines"]], "supply": p["supply"], "held": p["held"],
+            "net_total": _money(p["net"]), "tax_total": _money(p["tax"]), "value": _money(p["total"]),
+            **tax_split(p["lines"])}

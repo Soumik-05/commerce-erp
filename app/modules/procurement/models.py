@@ -1,11 +1,12 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import (Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint,
-                        text)
+from sqlalchemy import (Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String,
+                        UniqueConstraint, text)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.db import Base, Money, Qty, Value, one_of, tenant_unique, tfk, utcnow
+from app.core.db import Base, Money, Qty, Value, one_of, pg_check, tenant_unique, tfk, utcnow
+from app.core.gst import HSN_PATTERN
 
 
 PO_STATUSES = ("draft", "approved", "partially_received", "received", "rejected", "cancelled")
@@ -120,6 +121,8 @@ class SupplierBill(Base):
                       CheckConstraint("due_date >= bill_date", name="ck_supplier_bills_due_date"),
                       CheckConstraint("(entry_id IS NULL) = (status IN ('held', 'rejected'))",
                                       name="ck_supplier_bills_entry"),
+                      one_of("supplier_bills", "supply", ("intra", "inter")),
+                      CheckConstraint("value = net_total + tax_total AND tax_total >= 0", name="ck_supplier_bills_gross"),
                       Index("ix_supplier_bills_po", "tenant_id", "po_id"),
                       Index("ux_supplier_bills_vendor_ref", "tenant_id", "vendor_id", "vendor_ref_key", unique=True,
                             postgresql_where=text(LIVE_BILL), sqlite_where=text(LIVE_BILL)))
@@ -133,7 +136,13 @@ class SupplierBill(Base):
     bill_date: Mapped[date] = mapped_column(Date)
     due_date: Mapped[date] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(20))
-    value: Mapped[Decimal] = mapped_column(Money)                       # the bill amount: owed once posted
+    value: Mapped[Decimal] = mapped_column(Money)                       # the bill amount (net + GST): owed once posted
+    # GST (roadmap 1.4): the net amount (what the price variance compares), the tax (input credit, 1401-1403) and
+    # whether the supplier's state is the company's (intra: CGST + SGST) or not (inter: IGST); no supply for an
+    # unregistered supplier's bill or one from before 1.4 (net_total = value, tax_total = 0 for those)
+    net_total: Mapped[Decimal] = mapped_column(Money)
+    tax_total: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")
+    supply: Mapped[str | None] = mapped_column(String(5), nullable=True)
     variance: Mapped[Decimal | None] = mapped_column(Money, nullable=True)   # value minus GRNI cleared, once posted
     entry_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     entry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -153,7 +162,13 @@ class SupplierBillLine(Base):
                       tfk("supplier_bill_lines", "bill_id", "supplier_bills"),
                       tfk("supplier_bill_lines", "po_line_id", "po_lines"),
                       tfk("supplier_bill_lines", "item_id", "items"),
-                      Index("ix_supplier_bill_lines_po_line", "tenant_id", "po_line_id"))
+                      Index("ix_supplier_bill_lines_po_line", "tenant_id", "po_line_id"),
+                      CheckConstraint("(gst_rate IS NULL) = (cgst IS NULL) AND (gst_rate IS NULL) = (sgst IS NULL) AND "
+                                      "(gst_rate IS NULL) = (igst IS NULL)", name="ck_supplier_bill_lines_gst"),
+                      CheckConstraint("gst_rate >= 0 AND gst_rate <= 40", name="ck_supplier_bill_lines_gst_rate"),
+                      CheckConstraint("cgst = sgst AND (cgst = 0 OR igst = 0) AND cgst >= 0 AND igst >= 0",
+                                      name="ck_supplier_bill_lines_gst_split"),
+                      pg_check(f"hsn_code ~ '{HSN_PATTERN}'", "ck_supplier_bill_lines_hsn_code"))
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(Integer)
     bill_id: Mapped[int] = mapped_column(Integer)
@@ -164,6 +179,13 @@ class SupplierBillLine(Base):
     value: Mapped[Decimal] = mapped_column(Money)
     grni_value: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
     held_for: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # GST (roadmap 1.4) on this line's value: the rate on the supplier's invoice, the item's HSN code, the tax; NULL on
+    # lines of bills from before 1.4
+    hsn_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    gst_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    cgst: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    sgst: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    igst: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
 
 
 # A PO's buy-to-pay cycle (roadmap 0.2.8b), derived and never stored: the one definition behind the `cycle` field of PO
