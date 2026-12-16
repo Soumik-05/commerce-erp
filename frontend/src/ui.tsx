@@ -42,14 +42,18 @@ export const MFA_REQUIRED_ROLES = ["admin", "approver"];
 /** A setup key in groups of 4, as authenticator apps show it. */
 export const grouped = (secret: string) => secret.match(/.{1,4}/g)?.join(" ") ?? secret;
 export const SO_STATUS_LABEL: Record<SOStatus, string> = {
-  draft: "Draft, to confirm", confirmed: "Confirmed, to ship", shipped: "Shipped, to invoice",
+  draft: "Draft, to confirm", confirmed: "Confirmed, to ship", partially_shipped: "Partly shipped, to ship the rest",
+  shipped: "Shipped, to invoice",
   invoiced: "Invoiced, awaiting payment", paid: "Paid", cancelled: "Cancelled",
 };
 export const MO_STATUS_LABEL: Record<MOStatus, string> = {
   draft: "Draft, to release", released: "Released, to complete", completed: "Completed",
 };
 const MO_TONE: Record<MOStatus, Tone> = { draft: "waiting", released: "progress", completed: "done" };
-const SO_TONE: Record<SOStatus, Tone> = { draft: "waiting", confirmed: "progress", shipped: "due", invoiced: "progress", paid: "done", cancelled: "refused" };
+const SO_TONE: Record<SOStatus, Tone> = {
+  draft: "waiting", confirmed: "progress", partially_shipped: "progress", shipped: "due", invoiced: "progress", paid: "done",
+  cancelled: "refused",
+};
 export const MOBadge = ({ status }: { status: MOStatus }) =>
   <StatusBadge label={MO_STATUS_LABEL[status] ?? status} tone={MO_TONE[status] ?? "waiting"} />;
 export const SOBadge = ({ status }: { status: SOStatus }) =>

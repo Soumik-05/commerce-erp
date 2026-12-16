@@ -26,6 +26,9 @@ order is not cancelled (409): its goods come back by a return.
   (`detail`: line, ordered, shipped, to ship); 422 a line not on the order or listed twice. It ships from the warehouse
   the stock is reserved at, today the order's (another one: 409 "This order's stock is reserved at another
   warehouse", `wrong_warehouse`). Exactly its quantities leave the reservation; the rest stays reserved for the order.
+- In the UI: "Ship orders" (`sales.write`) lists confirmed and partly shipped orders; the Ship screen
+  (`/sales/{id}/ship`) shows each line's ordered, already shipped and to-ship quantities, pre-fills what is left and
+  ships from the order's warehouse. The order page shows the same per line and each shipment (posted or reversed).
 - `POST /sales-orders/{id}/ship` ships everything still to ship as one shipment (the whole order, or the rest of a
   partially shipped one), as before.
 - The invoice is still the whole order's (until invoices per shipment, roadmap 1.5): a partially shipped order is not

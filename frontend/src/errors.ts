@@ -40,6 +40,13 @@ const KNOWN: Record<string, string> = {
     "Someone else changed the same stock or order at the same moment. Nothing was saved; please try again.",
   "Payment must be positive and not exceed the amount due": "The payment must be more than zero and no more than the amount due.",
   "Only invoiced orders can be paid": "An order can be paid once it has been invoiced.",
+  "Shipment exceeds the quantity left to ship":
+    "Someone has shipped part of this order meanwhile. Reload the page to see what is still to ship.",
+  "This order has more than one shipment: reverse each one by its id":
+    "This order was shipped in parts. Each shipment has to be reversed on its own.",
+  "This order's stock is reserved at another warehouse":
+    "This order's stock is reserved at another warehouse. Ship it from the order's own warehouse.",
+  "Shipment not found": "That shipment wasn't found on this order.",
   "Customer not found": "That customer wasn't found. It may have been removed.",
   "Warehouse not found": "That warehouse wasn't found. It may have been removed.",
   "Sales order not found": "That sales order wasn't found.",

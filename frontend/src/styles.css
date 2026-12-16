@@ -103,7 +103,7 @@ tbody tr:last-child td, tfoot tr:last-child td { border-bottom: 0; }
 tfoot td { font-weight: 700; background: #eef1f5; }
 .errors td:last-child { color: var(--bad); }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-td a { white-space: nowrap; }                                   /* document numbers never break */
+td a, td.nowrap { white-space: nowrap; }                        /* document numbers and dates never break */
 .neg { color: var(--bad); }
 
 /* sign-in, enrolment and password pages (no shell) */

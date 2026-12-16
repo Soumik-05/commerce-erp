@@ -23,6 +23,7 @@ describe("status colours", () => {
     ["Fully received", <Badge status="received" />, "tone-done"],
     ["Cancelled", <Badge status="cancelled" />, "tone-refused"],
     ["Draft, to confirm", <SOBadge status="draft" />, "tone-waiting"],
+    ["Partly shipped, to ship the rest", <SOBadge status="partially_shipped" />, "tone-progress"],
     ["Shipped, to invoice", <SOBadge status="shipped" />, "tone-due"],
     ["Paid", <SOBadge status="paid" />, "tone-done"],
     ["Released, to complete", <MOBadge status="released" />, "tone-progress"],

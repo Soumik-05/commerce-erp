@@ -1,5 +1,5 @@
 import { ApiError, friendlyMessage } from "./errors";
-import type { Bill, BillIn, CloseCheck, CompanySettings, GrniRow, ImportReport, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss,
+import type { Bill, BillIn, CloseCheck, CompanySettings, GrniRow, ImportReport, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss, Shipment,
   Receivable, SO, StockRow, TrialBalance, Warehouse } from "./types";
 
 /** The access token lives in memory only (R14): no script can read it from storage, and it is gone with the page.
@@ -200,6 +200,10 @@ export const api = {
     request<SO>("POST", "/sales-orders", { customer_id, warehouse_id, lines }, key),
   confirmSO: (id: number, key: string) => request<SO>("POST", `/sales-orders/${id}/confirm`, undefined, key),
   shipSO: (id: number, key: string) => request<SO>("POST", `/sales-orders/${id}/ship`, undefined, key),
+  /** Ships these quantities of the order's lines, from its warehouse: the shipment, with the order as it now stands. */
+  createShipment: (id: number, lines: { line_id: number; qty: string }[], key: string) =>
+    request<Shipment & { order: SO }>("POST", `/sales-orders/${id}/shipments`, { lines }, key),
+  soShipments: (id: number) => request<Shipment[]>("GET", `/sales-orders/${id}/shipments`),
   invoiceSO: (id: number, key: string) => request<SO>("POST", `/sales-orders/${id}/invoice`, undefined, key),
   paySO: (id: number, amount: string, key: string) => request<SO>("POST", `/sales-orders/${id}/payments`, { amount }, key),
   soPayments: (id: number) => request<Payment[]>("GET", `/sales-orders/${id}/payments`),

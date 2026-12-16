@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { isPositive } from "../decimal";
@@ -7,21 +7,23 @@ import { stockShortage } from "../errors";
 import { day } from "../dates";
 import { inr, qty } from "../format";
 import { toId } from "../ids";
-import { ErrorBox, Page, SOBadge, useAction, useLoad } from "../ui";
+import { ErrorBox, Page, SOBadge, StatusBadge, useAction, useLoad } from "../ui";
 
-/** One sales order and its next step: confirm, ship, invoice (sales), then the customer's payment (accounts). */
+/** One sales order and its next step: confirm, ship (on the Ship screen, in one or more shipments), invoice (sales),
+ *  then the customer's payment (accounts). What has shipped and what is left come from the API. */
 export default function SODetail() {
   const id = toId(useParams().id);
   const { can } = useAuth();
   const so = useLoad(() => api.getSO(id), [id]);
   const payments = useLoad(() => api.soPayments(id), [id]);
+  const shipments = useLoad(() => api.soShipments(id), [id]);
   const items = useLoad(api.items, []), customers = useLoad(api.customers, []), wh = useLoad(api.warehouses, []);
   const act = useAction();
   const [amount, setAmount] = useState<string | null>(null);     // null: what is due
   const s = so.data;
   const itemName = (i: number) => items.data?.find((x) => x.id === i)?.name ?? `Item #${i}`;
   if (!s) return <Page title="Sales order"><ErrorBox error={so.error} />{so.loading && <p>Loading…</p>}</Page>;
-  const refresh = () => { setAmount(null); so.reload(); payments.reload(); };
+  const refresh = () => { setAmount(null); so.reload(); payments.reload(); shipments.reload(); };
   const step = async (name: string, call: (id: number, key: string) => Promise<unknown>) => {
     if (await act.run((k) => call(s.id, k), `so-${name}-${s.id}`, (e) => stockShortage(e, itemName))) refresh();
   };
@@ -32,15 +34,17 @@ export default function SODetail() {
     <Page title={s.number}>
       <p><SOBadge status={s.status} /> {customers.data?.find((c) => c.id === s.customer_id)?.name}
         {warehouse && <span className="muted"> · ships from {warehouse.code}</span>}</p>
-      <div className="table-wrap"><table>
-        <thead><tr><th>Item</th><th className="num">Quantity</th><th className="num">Price</th></tr></thead>
-        <tbody>{s.lines.map((l, i) => <tr key={i}><td>{itemName(l.item_id)}</td><td className="num">{qty(l.qty)}</td><td className="num">{inr(l.unit_price)}</td></tr>)}</tbody>
+      <div className="table-wrap"><table aria-label="Lines">
+        <thead><tr><th>Item</th><th className="num">Ordered</th><th className="num">Shipped</th><th className="num">To ship</th><th className="num">Price</th></tr></thead>
+        <tbody>{s.lines.map((l) => <tr key={l.id}><td>{itemName(l.item_id)}</td><td className="num">{qty(l.qty)}</td>
+          <td className="num">{qty(l.shipped_qty)}</td><td className="num">{qty(l.to_ship)}</td><td className="num">{inr(l.unit_price)}</td></tr>)}</tbody>
       </table></div>
       <p className="total">Before GST {inr(s.net_total)} · GST {inr(s.tax_total)} · Total <b>{inr(s.total)}</b> · Paid <b>{inr(s.paid)}</b></p>
       <ErrorBox error={act.error} />
 
       {s.status === "draft" && sells && <button className="primary" disabled={act.busy} onClick={() => step("confirm", api.confirmSO)}>Confirm order</button>}
-      {s.status === "confirmed" && sells && <button className="primary" disabled={act.busy} onClick={() => step("ship", api.shipSO)}>Ship order</button>}
+      {(s.status === "confirmed" || s.status === "partially_shipped") && sells && <Link className="primary button" to={`/sales/${s.id}/ship`}>Ship…</Link>}
+      {s.status === "partially_shipped" && <p className="muted">Invoice once everything has shipped.</p>}
       {s.status === "shipped" && sells && <button className="primary" disabled={act.busy} onClick={() => step("invoice", api.invoiceSO)}>Create invoice</button>}
       {!["paid", "invoiced", "cancelled"].includes(s.status) && !sells && <p className="muted">The sales team takes this order to its next step.</p>}
 
@@ -54,6 +58,17 @@ export default function SODetail() {
           <p className="muted">{inr(s.due)} is still to be paid.</p>
         </form>
       ) : <p className="muted">{inr(s.due)} is still to be paid. Accounts records the customer's payment.</p>)}
+
+      <ErrorBox error={shipments.error} />
+      {!!shipments.data?.length && (
+        <div className="table-wrap"><table aria-label="Shipments">
+          <thead><tr><th>Shipment</th><th>Date</th><th>Warehouse</th><th>Items</th><th>Status</th></tr></thead>
+          <tbody>{shipments.data.map((sh) => <tr key={sh.id}><td className="nowrap">{sh.number}</td><td className="nowrap">{day(sh.posting_date)}</td>
+            <td>{wh.data?.find((w) => w.id === sh.warehouse_id)?.code ?? `#${sh.warehouse_id}`}</td>
+            <td>{sh.lines.map((l) => `${itemName(l.item_id)} ${qty(l.qty)}`).join(", ")}</td>
+            <td>{sh.status === "posted" ? <StatusBadge label="Posted" tone="done" /> : <StatusBadge label="Reversed" tone="refused" />}</td></tr>)}</tbody>
+        </table></div>
+      )}
 
       {!!payments.data?.length && (
         <div className="table-wrap"><table aria-label="Payments">

@@ -481,6 +481,10 @@ order). Order line ids are exposed in the API (today `so_dict` omits them). Fixe
   `POST .../shipments/{shipment_id}/reverse`; the old `/ship` ships everything left, the old `/shipment/reverse`
   reverses the order's one shipment (409 with more than one). Each issue is valued at the moving average to the paisa,
   as every issue is: the rounding rule above is a rule, not a risk.
+- Status: done (2026-12-16). Commits "Shipment documents: every shipment is a numbered record of its postings (1.3)",
+  "Partial shipments: ship part of an order, reverse one shipment (1.3)" (R12 (a) and (c) fixed) and "Ship screen:
+  ship part of an order, see what has shipped and what is left (1.3)". Checked by component tests and in headless
+  Chrome (harness with sample answers), not yet by a person. Shipment reversal buttons wait for 1.11.
 
 **1.4 Per-item GST, CGST+SGST or IGST.** Items get an HSN code and GST rate; the tenant gets its GSTIN state; a
 customer gets a place of supply. Same state gives CGST plus SGST (half each); a different state gives IGST. Tax is

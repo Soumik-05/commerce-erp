@@ -36,7 +36,13 @@ export const CUSTOMERS = [{ id: 2, kind: "customer", name: "BuyerCo", gstin: nul
 export const VENDORS = [{ id: 1, kind: "vendor", name: "SteelCo", gstin: null, payment_terms_days: 30 }];
 export const SO = {
   id: 9, number: "SO-00009", customer_id: 2, warehouse_id: 3, status: "draft", net_total: "1000.00", tax_total: "180.00",
-  total: "1180.00", paid: "0.00", due: "1180.00", lines: [{ item_id: 8, qty: "2.0000", unit_price: "500.00" }],
+  total: "1180.00", paid: "0.00", due: "1180.00",
+  lines: [{ id: 21, item_id: 8, qty: "2.0000", unit_price: "500.00", shipped_qty: "0.0000", to_ship: "2.0000" }],
+};
+/** A shipment of SO 9 (roadmap 1.3), as GET /sales-orders/9/shipments lists it. */
+export const SHIPMENT = {
+  id: 30, number: "SH-2026-27-00001", so_id: 9, warehouse_id: 3, posting_date: "2026-12-16", value: "200.00",
+  status: "posted", created_by: 4, lines: [{ id: 31, so_line_id: 21, item_id: 8, qty: "2.0000", value: "200.00" }],
 };
 
 /** The signed-in user of each role, with that role's permissions (app/modules/identity/service.py PERMISSIONS). */

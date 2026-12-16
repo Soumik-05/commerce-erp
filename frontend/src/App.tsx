@@ -18,6 +18,7 @@ import ResetPassword from "./pages/ResetPassword";
 import NewSO from "./pages/NewSO";
 import SODetail from "./pages/SODetail";
 import SOList from "./pages/SOList";
+import { ShipForm, ShipList } from "./pages/Ship";
 import { BillList, HeldBills, NewBill } from "./pages/Bills";
 import { MODetail, MOList, NewMO } from "./pages/Production";
 import Security from "./pages/Security";
@@ -95,6 +96,8 @@ function Shell() {
           <Route path="/sales" element={<SOList />} />
           <Route path="/sales/new" element={<NewSO />} />
           <Route path="/sales/:id" element={<SODetail />} />
+          <Route path="/sales/:id/ship" element={<ShipForm />} />
+          <Route path="/ship" element={<ShipList />} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/reports/trial-balance" element={<TrialBalance />} />
           <Route path="/reports/profit-and-loss" element={<ProfitAndLoss />} />

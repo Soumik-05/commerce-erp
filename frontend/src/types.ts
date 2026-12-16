@@ -17,12 +17,20 @@ export interface ImportReport {
   reconciliation?: { stock_value: string; gl_inventory: string; matches: boolean;
     by_warehouse: { warehouse: string; items: number; qty: string; value: string }[] };
 }
-export type SOStatus = "draft" | "confirmed" | "shipped" | "invoiced" | "paid" | "cancelled";
-export interface SOLine { item_id: number; qty: string; unit_price: string }
+export type SOStatus = "draft" | "confirmed" | "partially_shipped" | "shipped" | "invoiced" | "paid" | "cancelled";
+/** shipped_qty: what posted shipments hold; to_ship = qty - shipped_qty (both from the API, roadmap 1.3). */
+export interface SOLine { id: number; item_id: number; qty: string; unit_price: string; shipped_qty: string; to_ship: string }
 /** total: net plus GST; due: total less paid. */
 export interface SO {
   id: number; number: string; customer_id: number; warehouse_id: number; status: SOStatus; net_total: string;
   tax_total: string; total: string; paid: string; due: string; lines: SOLine[];
+}
+/** A shipment of a sales order (roadmap 1.3): its number, business date, warehouse, cost of goods sold (value) and the
+ *  quantity it shipped of each order line; reversed once undone. */
+export interface Shipment {
+  id: number; number: string; so_id: number; warehouse_id: number; posting_date: string; value: string;
+  status: "posted" | "reversed"; created_by: number;
+  lines: { id: number; so_line_id: number; item_id: number; qty: string; value: string }[];
 }
 /** A customer or supplier payment: its journal entry id, business date, amount and whether it was reversed. */
 export interface Payment { id: number; posting_date: string; amount: string; reversed: boolean }

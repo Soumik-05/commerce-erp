@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import App from "../App";
 import { token } from "../api";
 import { placeOf } from "../nav";
-import { ITEMS, ME, mockApi, partners, PO, session } from "./helpers";
+import { ITEMS, ME, mockApi, partners, PO, session, SO, WAREHOUSES } from "./helpers";
 
 afterEach(() => { token.clear(); window.location.hash = ""; localStorage.clear(); });
 
@@ -24,7 +24,7 @@ describe("the menu", () => {
   it.each([
     ["admin", ME.admin, [["home", ["Home"]],
       ["purchasing", ["Purchase orders", "Receive goods", "Supplier bills", "Bills to approve", "Goods to bill", "Suppliers"]],
-      ["sales", ["Sales orders", "Customers"]], ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]],
+      ["sales", ["Sales orders", "Ship orders", "Customers"]], ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]],
       ["finance", ["Reports", "Periods"]],
       ["admin", ["Users", "Import from Excel", "Company settings"]]]],
     ["accountant", ME.accountant, [["home", ["Home"]],
@@ -34,7 +34,7 @@ describe("the menu", () => {
       ["purchasing", ["Purchase orders", "Supplier bills", "Bills to approve", "Suppliers"]], ["inventory", ["Items", "Warehouses"]]]],
     ["warehouse", ME.warehouse, [["home", ["Home"]], ["purchasing", ["Purchase orders", "Receive goods", "Supplier bills", "Suppliers"]],
       ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]]]],
-    ["sales", ME.sales, [["home", ["Home"]], ["sales", ["Sales orders", "Customers"]], ["inventory", ["Items", "Warehouses", "Stock"]]]],
+    ["sales", ME.sales, [["home", ["Home"]], ["sales", ["Sales orders", "Ship orders", "Customers"]], ["inventory", ["Items", "Warehouses", "Stock"]]]],
   ])("shows %s only what the role may use", async (_name, me, expected) => {
     expect(menuOf((await openAt("#/", me)).nav)).toEqual(expected);
   });
@@ -62,6 +62,16 @@ describe("the menu", () => {
     await userEvent.click(within(crumbs).getByRole("link", { name: "Purchase orders" }));
     expect(await screen.findByRole("heading", { name: "Purchase orders" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+  });
+
+  it("puts the Ship screen under its order (roadmap 1.3)", async () => {
+    const { nav } = await openAt("#/sales/9/ship", ME.sales, { "GET /sales-orders/9": { ...SO, status: "confirmed" }, "GET /warehouses": WAREHOUSES });
+    await screen.findByRole("heading", { name: "Ship SO-00009" });
+    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumbs).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Sales", "Sales orders", "SO-00009", "Ship SO-00009"]);
+    expect(within(crumbs).getByRole("link", { name: "SO-00009" })).toHaveAttribute("href", "#/sales/9");
+    await userEvent.click(within(nav).getByRole("link", { name: "Ship orders" }));
+    expect(await screen.findByRole("heading", { name: "Ship orders" })).toBeInTheDocument();
   });
 
   it("takes you Home from the company name", async () => {
