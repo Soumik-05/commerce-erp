@@ -5,13 +5,14 @@ from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.schemas import Line
-from app.core.types import Qty
+from app.core.types import Qty, StateCode
 
 
 class SOIn(BaseModel):
     customer_id: int
     warehouse_id: int
     lines: list[Line] = Field(min_length=1, max_length=settings.max_lines)
+    place_of_supply: StateCode | None = None    # the ship-to GST state (roadmap 1.4); default the customer's
 
 
 class SOCancelIn(BaseModel):
@@ -39,16 +40,26 @@ def so_dict(so):
     to the cent (a new order's paid is the default 0 until it is read back). Each line gives its id, what posted
     shipments hold (shipped_qty) and what is left to ship (to_ship), roadmap 1.3."""
     total, paid = (so.net_total + so.tax_total).quantize(CENT), so.paid.quantize(CENT)
+    per_line = so.tax_mode != "flat"
+    split = {f"{k}_total": sum((getattr(l, k) for l in so.lines), Decimal("0")).quantize(CENT) if per_line else None
+             for k in ("cgst", "sgst", "igst")}
     return {"id": so.id, "number": so.number, "customer_id": so.customer_id, "warehouse_id": so.warehouse_id,
-            "status": so.status, "net_total": so.net_total, "tax_total": so.tax_total, "total": total, "paid": paid,
-            "due": total - paid,
+            "status": so.status, "net_total": so.net_total.quantize(CENT), "tax_total": so.tax_total.quantize(CENT),
+            "total": total, "paid": paid, "due": total - paid,
+            "place_of_supply": so.place_of_supply, "supply": so.supply, "tax_mode": so.tax_mode,
+            "price_basis": so.price_basis, **split,
             "lines": [_line(l) for l in so.lines]}
 
 
 def _line(l) -> dict:
     shipped = (l.shipped_qty or Decimal("0")).quantize(Q4)   # a new line's is the default 0 until it is read back
-    return {"id": l.id, "item_id": l.item_id, "qty": l.qty, "unit_price": l.unit_price, "shipped_qty": shipped,
-            "to_ship": (l.qty - shipped).quantize(Q4)}
+    money = lambda v: None if v is None else v.quantize(CENT)
+    return {"id": l.id, "item_id": l.item_id, "qty": l.qty.quantize(Q4), "unit_price": l.unit_price.quantize(CENT),
+            "shipped_qty": shipped, "to_ship": (l.qty - shipped).quantize(Q4),
+            # GST frozen on the line (roadmap 1.4); null on a flat order's lines
+            "hsn_code": l.hsn_code, "gst_rate": money(l.gst_rate), "taxable_value": money(l.taxable_value),
+            "cgst": money(l.cgst), "sgst": money(l.sgst), "igst": money(l.igst),
+            "line_total": None if l.taxable_value is None else (l.taxable_value + l.cgst + l.sgst + l.igst).quantize(CENT)}
 
 
 def shipment_dict(s):

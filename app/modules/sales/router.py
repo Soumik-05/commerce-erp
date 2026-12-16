@@ -31,7 +31,8 @@ def get_so(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = 
 def create_so(b: SOIn, ctx: Ctx = Depends(require("sales.write")), db: Session = Depends(get_db),
               key: str | None = Idem):
     return _run(db, ctx, key, "so.create", lambda: sales.create_so(
-        db, ctx, b.customer_id, b.warehouse_id, [l.model_dump() for l in b.lines]), so_dict, b.model_dump_json())
+        db, ctx, b.customer_id, b.warehouse_id, [l.model_dump() for l in b.lines], b.place_of_supply), so_dict,
+        b.model_dump_json())
 
 
 @router.post("/sales-orders/{so_id}/confirm")

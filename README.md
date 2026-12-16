@@ -11,8 +11,8 @@ Production order (draft -> released -> completed): BOM explosion, shortage check
 weighted-average cost, output finished goods at rolled-up cost.
 Sales order (draft -> confirmed -> partially_shipped -> shipped -> invoiced -> paid): confirming reserves each line's
 stock at the order's warehouse (409 "Insufficient stock" when what is available, on hand less reserved, is short); each
-shipment consumes its lines' quantities from the reservation, `Dr COGS / Cr Inventory`; then `Dr AR / Cr Sales + GST`,
-`Dr Cash / Cr AR`. `GET /reports/stock` shows
+shipment consumes its lines' quantities from the reservation, `Dr COGS / Cr Inventory`; then `Dr AR / Cr Sales + GST`
+(see "GST"), `Dr Cash / Cr AR`. `GET /reports/stock` shows
 each item's on hand (`qty`), `reserved` and `available`; production, receipt reversals and every other movement that
 takes stock out use only what is available (409). `POST /sales-orders/{id}/cancel` with a `reason` (audited,
 `Idempotency-Key`) cancels a draft or confirmed order and releases its reservation; a shipped or partially shipped
@@ -38,6 +38,23 @@ order is not cancelled (409): its goods come back by a return.
   shipment in stock and GL; their COGS may differ by at most 0.01 per line per extra shipment when the average cost is
   not a whole paisa (4 units worth 0.10: shipping 1 then 2 costs 0.02 + 0.05, shipping 3 at once 0.08), and COGS +
   stock left always equals the value received. GL inventory equals the stock valuation after every shipment.
+
+## GST (roadmap 1.4)
+- Tax is per line, in one module (`app/core/gst.py`): taxable value = qty x price to the paisa; when the company's state
+  and the place of supply are the same, CGST and SGST (UTGST in a union territory without a legislature) are each
+  round(taxable x rate / 200), so always equal; otherwise IGST = round(taxable x rate / 100). Every amount rounds half
+  up to the paisa (as a printed invoice and a hand calculation do). A document's amounts are the sums of its lines'.
+  Rates are data on the item (0 to 40 %, at most 2 decimals; GST 2.0 from 22 Sep 2025 has 0, 5, 18 and 40 % and
+  special rates such as 0.25 and 3 %), never a hard-coded slab list. Prices are exclusive of GST.
+- A sales order computes its tax when it is made and freezes it on each line with the item's rate and HSN code then
+  (`gst_rate`, `hsn_code`, `taxable_value`, `cgst`, `sgst`, `igst`, `line_total`; the order's `cgst_total`,
+  `sgst_total`, `igst_total`, `tax_total`), so a later change to an item never alters it. Its `place_of_supply` is the
+  request's (the ship-to state) or the customer's state (422 without either); `supply` is `intra` or `inter`. 409
+  "Set the company's GSTIN in company settings first" while the company has none.
+- The invoice posts `Dr 1100` the total, `Cr 4000` the net, `Cr 2101 Output CGST`, `2102 Output SGST/UTGST`, `2103
+  Output IGST`. Every company has 1401-1403 (Input CGST, SGST/UTGST, IGST) and 2101-2103.
+- Orders made before 1.4 (`tax_mode` `flat`) keep the tax computed then at the company's flat rate on the total, with
+  no per-line tax, and their invoice posts it to 2100 GST Payable as before.
 
 ## Business dates
 Every journal entry and stock movement has a business date, `entry_date`: the company's own date when it was posted,
@@ -643,5 +660,6 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
 - No return documents (stock that may already have been used is not reversed: a return to vendor, roadmap 1.9; an
   invoiced order needs a credit note, 1.7), invoices per shipment (1.5; the unshipped rest of an order is not
   cancelled), stock transfers between warehouses, multi-currency;
-  GST is a flat rate (no CGST/SGST/IGST split, no e-invoicing).
+  GST: no compensation cess, reverse charge, e-invoicing (IRN), e-way bills, GSTR filing, marketplace TCS, exports
+  or SEZ supplies, input tax set-off or several GSTINs per company; prices are exclusive of GST (roadmap 1.4).
 - No AI layer yet. No monitoring beyond health check and logs. No load testing.

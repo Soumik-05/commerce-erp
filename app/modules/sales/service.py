@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core import gst
 from app.core.audit import audit
 from app.core.context import Ctx
 from app.core.errors import DomainError
@@ -22,7 +23,15 @@ CENT, Q4 = Decimal("0.01"), Decimal("0.0001")
 log = logging.getLogger("erp.sales")
 
 
-def create_so(db: Session, ctx: Ctx, customer_id: int, warehouse_id: int, lines: list[dict]):
+GSTIN_MISSING = "Set the company's GSTIN in company settings first"
+
+
+def create_so(db: Session, ctx: Ctx, customer_id: int, warehouse_id: int, lines: list[dict],
+              place_of_supply: str | None = None):
+    """A draft order. GST (roadmap 1.4) is computed per line now and frozen: each item's rate and HSN code as they
+    are, the company's state against the place of supply (place_of_supply: the ship-to state, default the customer's
+    state) giving CGST + SGST or IGST (app.core.gst.line_tax); the order's amounts are the sums of its lines'. 409 when
+    the company has no GSTIN yet; 422 without a place of supply."""
     cust, wh = partners.get_partner(db, customer_id), inventory.get_warehouse(db, warehouse_id)
     if not cust or cust.tenant_id != ctx.tenant_id or cust.kind != "customer":
         raise DomainError(404, "Customer not found")
@@ -31,19 +40,34 @@ def create_so(db: Session, ctx: Ctx, customer_id: int, warehouse_id: int, lines:
     catalog.ensure_items(db, ctx.tenant_id, [l["item_id"] for l in lines])
     if any(l["unit_price"] <= 0 for l in lines) and not identity.allowed(ctx.role, "*"):
         raise DomainError(422, "Zero-price lines need an admin")  # basic price control
-    so = SalesOrder(tenant_id=ctx.tenant_id, customer_id=customer_id, warehouse_id=warehouse_id,
-                    number=next_number(db, ctx.tenant_id, "SO"))
-    for ln in lines:
-        so.lines.append(SOLine(item_id=ln["item_id"], qty=ln["qty"], unit_price=ln["unit_price"]))
+    company = identity.tenant_settings(db, ctx.tenant_id)
+    if not company.gstin:
+        raise DomainError(409, GSTIN_MISSING, {"code": "gstin_missing"})
+    pos = place_of_supply or cust.state_code
+    if pos is None:
+        raise DomainError(422, "A place of supply is needed: set the customer's GST state, or give place_of_supply")
+    if not gst.valid_state(pos):
+        raise DomainError(422, f"Not a GST state code: {pos}")
     raw_total = sum((l["qty"] * l["unit_price"] for l in lines), Decimal("0"))
-    if raw_total * 2 > MAX_DOC_TOTAL:  # headroom for GST
+    if raw_total * 2 > MAX_DOC_TOTAL:  # headroom for GST (40 % at most)
         raise DomainError(422, "Order total is too large")
-    so.net_total = raw_total.quantize(CENT)
-    rate = identity.tenant_settings(db, ctx.tenant_id).gst_rate
-    so.tax_total = (so.net_total * rate / 100).quantize(CENT)
+    items = catalog.items_by_ids(db, ctx.tenant_id, [l["item_id"] for l in lines])
+    so = SalesOrder(tenant_id=ctx.tenant_id, customer_id=customer_id, warehouse_id=warehouse_id,
+                    number=next_number(db, ctx.tenant_id, "SO"), place_of_supply=pos,
+                    supply=gst.supply(company.gst_state_code, pos), price_basis="exclusive", tax_mode="line")
+    taxes = []
+    for ln in lines:
+        item = items[ln["item_id"]]
+        t = gst.line_tax(ln["qty"], ln["unit_price"], item.gst_rate, company.gst_state_code, pos)
+        taxes.append(t)
+        so.lines.append(SOLine(item_id=ln["item_id"], qty=ln["qty"], unit_price=ln["unit_price"], hsn_code=item.hsn_code,
+                               gst_rate=item.gst_rate, taxable_value=t.taxable, cgst=t.cgst, sgst=t.sgst, igst=t.igst))
+    amounts = gst.totals(taxes)
+    so.net_total, so.tax_total = amounts["net"], amounts["tax"]
     db.add(so)
     db.flush()
-    audit(db, ctx, "sales_order", so.id, "create", {"net": str(so.net_total)})
+    audit(db, ctx, "sales_order", so.id, "create", {"net": str(so.net_total), "tax": str(so.tax_total),
+          "place_of_supply": pos})
     return so
 
 
@@ -221,10 +245,19 @@ def invoice(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None)
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
     gross = so.net_total + so.tax_total
     finance.post_journal(db, ctx.tenant_id, "INVOICE", so.id, f"Invoice {so.number}",
-                         [("1100", gross, 0), ("4000", 0, so.net_total), ("2100", 0, so.tax_total)], entry_date=day,
+                         [("1100", gross, 0), ("4000", 0, so.net_total), *_output_tax(so)], entry_date=day,
                          user_id=ctx.user_id)
     audit(db, ctx, "sales_order", so.id, "invoice", {"gross": str(gross), "posting_date": day.isoformat()})
     return so
+
+
+def _output_tax(so: SalesOrder) -> list[tuple]:
+    """The invoice's tax credits: per line orders to 2101 CGST, 2102 SGST/UTGST and 2103 IGST (sums of the lines;
+    post_journal skips zeros); flat orders from before 1.4 to 2100 GST Payable, as they were."""
+    if so.tax_mode == "flat":
+        return [("2100", 0, so.tax_total)]
+    return [(code, 0, sum((getattr(ln, part) for ln in so.lines), Decimal("0")))
+            for code, part in (("2101", "cgst"), ("2102", "sgst"), ("2103", "igst"))]
 
 
 def receive_payment(db: Session, ctx: Ctx, so_id: int, amount: Decimal, posting_date: date | None = None):

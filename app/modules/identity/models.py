@@ -9,8 +9,9 @@ from app.core.gst import GSTIN_PATTERN
 
 
 class Tenant(Base):
-    """A company. Its settings: the PO approval limit for approvers (24 h per vendor), the flat GST rate, and the price
-    limits of a supplier bill line against its PO line (0.2.7: beyond either the bill is held for approval)."""
+    """A company. Its settings: the PO approval limit for approvers (24 h per vendor), the price limits of a supplier
+    bill line against its PO line (0.2.7: beyond either the bill is held for approval), and its GST registration (1.4;
+    items carry their own GST rates)."""
     __tablename__ = "tenants"
     __table_args__ = (CheckConstraint("bill_price_tolerance_pct BETWEEN 0 AND 100", name="ck_tenants_bill_tolerance_pct"),
                       CheckConstraint("bill_price_tolerance_amount >= 0", name="ck_tenants_bill_tolerance_amount"),
@@ -20,7 +21,6 @@ class Tenant(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
     po_approval_threshold: Mapped[Decimal] = mapped_column(Money, default=Decimal("100000"))
-    gst_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("18"))
     bill_price_tolerance_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("2"), server_default="2")
     bill_price_tolerance_amount: Mapped[Decimal] = mapped_column(Money, default=Decimal("500"), server_default="500")
     # GST registration (roadmap 1.4): the GSTIN and its state (its first two digits). Required at signup and bootstrap;

@@ -76,7 +76,6 @@ def permissions_for(role: str) -> list[str]:
 @dataclass(frozen=True)
 class TenantSettings:
     po_approval_threshold: Decimal
-    gst_rate: Decimal
     bill_price_tolerance_pct: Decimal
     bill_price_tolerance_amount: Decimal
     gstin: str | None
@@ -85,7 +84,7 @@ class TenantSettings:
 
 def tenant_settings(db: Session, tenant_id: int) -> TenantSettings:
     t = db.get(Tenant, tenant_id)
-    return TenantSettings(t.po_approval_threshold, t.gst_rate, t.bill_price_tolerance_pct, t.bill_price_tolerance_amount,
+    return TenantSettings(t.po_approval_threshold, t.bill_price_tolerance_pct, t.bill_price_tolerance_amount,
                           t.gstin, t.gst_state_code)
 
 

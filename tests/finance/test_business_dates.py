@@ -85,7 +85,8 @@ def test_the_trial_balance_and_the_pnl_can_be_run_as_of_a_date(client, history):
     h = history["h"]
     assert balances(client, h, "2026-11-09") == {}
     assert balances(client, h, "2026-11-10") == {"1200": D(1400), "2200": D(-1400)}
-    nov = {"1100": D(2360), "1200": D(1304), "2200": D(-1400), "2100": D(-360), "4000": D(-2000), "5000": D(96)}
+    nov = {"1100": D(2360), "1200": D(1304), "2200": D(-1400), "2101": D(-180), "2102": D(-180),     # CGST + SGST: 1.4
+           "4000": D(-2000), "5000": D(96)}
     assert balances(client, h, "2026-11-30") == balances(client, h, "2026-12-01") == nov
     paid = {**{k: v for k, v in nov.items() if k != "1100"}, "1000": D(2360)}
     assert balances(client, h, "2026-12-02") == balances(client, h) == paid      # no date: everything

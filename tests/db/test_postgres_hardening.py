@@ -63,7 +63,9 @@ def columns(c, table) -> set[str]:
 def seed_two_tenants(c):
     """Tenants 1 and 2, each with user, item, warehouse 10 * t (user t) and accounts 1200, 2000 (ids 10 * t, + 1)."""
     for t in (1, 2):
-        c.execute(sa.text("INSERT INTO tenants(id,name,po_approval_threshold,gst_rate) VALUES (:i,'t',100000,18)"), {"i": t})
+        flat = "gst_rate" in columns(c, "tenants")                          # the flat rate goes with roadmap 1.4
+        c.execute(sa.text(f"INSERT INTO tenants(id,name,po_approval_threshold{',gst_rate' if flat else ''}) "
+                          f"VALUES (:i,'t',100000{',18' if flat else ''})"), {"i": t})
         c.execute(sa.text("INSERT INTO users(id,tenant_id,email,password_hash,role,active) VALUES (:i,:i,:e,'x','admin',true)"),
                   {"i": t, "e": f"admin{t}@t.example"})
         rate = ",gst_rate" if "gst_rate" in columns(c, "items") else ""     # required from roadmap 1.4
@@ -71,6 +73,8 @@ def seed_two_tenants(c):
                           f"VALUES (:i,:t,'S','s','raw','pcs',0,0{',18' if rate else ''})"), {"i": t * 10, "t": t})
         c.execute(sa.text("INSERT INTO warehouses(id,tenant_id,code,name) VALUES (:i,:t,'W','w')"), {"i": t * 10, "t": t})
         c.execute(sa.text("INSERT INTO accounts(id,tenant_id,code,name,type) VALUES (:i,:t,'1200','inv','asset'),(:j,:t,'2000','ap','liability')"), {"i": t * 10, "j": t * 10 + 1, "t": t})
+    # rows the code writes take ids from the sequence (a migration adding accounts, roadmap 1.4): past the ones above
+    c.execute(sa.text("SELECT setval('accounts_id_seq', 100)"))
     c.commit()
 
 
@@ -524,6 +528,82 @@ def test_gst_master_data_migration_refuses_rates_and_gstins_it_cannot_hold_and_c
         assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == BEFORE_GST
         assert c.execute(sa.text("SELECT gstin FROM partners WHERE id = 33")).scalar() == " 27aapfu0939f1zv "
         assert "gst_rate" not in columns(c, "items")
+
+
+BEFORE_GST_SALES = "06fe3e419b47"   # the head before roadmap 1.4's GST accounts and per-line tax on orders
+GST_ACCOUNTS = [("1401", "Input CGST", "asset"), ("1402", "Input SGST/UTGST", "asset"), ("1403", "Input IGST", "asset"),
+                ("2101", "Output CGST", "liability"), ("2102", "Output SGST/UTGST", "liability"),
+                ("2103", "Output IGST", "liability")]
+ORDER = ("INSERT INTO sales_orders(id,tenant_id,number,customer_id,warehouse_id,status,net_total,tax_total,paid,created_at"
+         "{cols}) VALUES (:i,1,:n,6,10,'confirmed',100,18,0,now(){vals})")
+
+
+def test_gst_sales_migration_adds_the_accounts_and_keeps_existing_orders_flat(scratch):
+    """Every company gets the six GST accounts (one that has a code already keeps it); orders made before keep their
+    flat tax: tax_mode flat, no place of supply, no per-line tax; the company's flat rate goes. The downgrade refuses
+    while an order has per-line tax, and otherwise brings the flat rate back."""
+    assert alembic(scratch, "upgrade", BEFORE_GST_SALES).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        c.execute(sa.text("INSERT INTO accounts(tenant_id,code,name,type) VALUES (2,'1401','ITC CGST','asset')"))
+        c.execute(sa.text(ORDER.format(cols="", vals="")), {"i": 5, "n": "SO-5"})
+        c.execute(sa.text("INSERT INTO so_lines(id,tenant_id,so_id,item_id,qty,unit_price) VALUES (50,1,5,10,1,100)"))
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode == 0, r.stderr[-2000:]
+    with conn(scratch) as c:
+        got = c.execute(sa.text("SELECT tenant_id, code, name, type FROM accounts WHERE code LIKE '14%' OR code LIKE '210%' "
+                                "ORDER BY tenant_id, code")).all()
+        assert got == [(1, *a) for a in GST_ACCOUNTS] + [(2, "1401", "ITC CGST", "asset")] + [(2, *a) for a in GST_ACCOUNTS[1:]]
+        assert c.execute(sa.text("SELECT tax_mode, price_basis, place_of_supply, supply FROM sales_orders")).one() == \
+            ("flat", "exclusive", None, None)
+        assert c.execute(sa.text("SELECT gst_rate, taxable_value, cgst, sgst, igst FROM so_lines")).one() == (None,) * 5
+        assert "gst_rate" not in columns(c, "tenants")
+        for constraint, statement in (
+                ("ck_sales_orders_gst", "UPDATE sales_orders SET tax_mode = 'line' WHERE id = 5"),
+                ("ck_sales_orders_tax_mode", "UPDATE sales_orders SET tax_mode = 'none', place_of_supply = '27', "
+                                             "supply = 'intra' WHERE id = 5"),
+                ("ck_sales_orders_place_of_supply", "UPDATE sales_orders SET tax_mode = 'line', place_of_supply = '25', "
+                                                    "supply = 'inter' WHERE id = 5"),
+                ("ck_so_lines_gst", "UPDATE so_lines SET gst_rate = 5 WHERE id = 50"),
+                ("ck_so_lines_gst_split", "UPDATE so_lines SET gst_rate = 5, taxable_value = 100, cgst = 2.5, sgst = 2.4, "
+                                          "igst = 0 WHERE id = 50"),
+                ("ck_so_lines_gst_split", "UPDATE so_lines SET gst_rate = 5, taxable_value = 100, cgst = 2.5, sgst = 2.5, "
+                                          "igst = 5 WHERE id = 50"),
+                ("ck_so_lines_gst_rate", "UPDATE so_lines SET gst_rate = 41, taxable_value = 100, cgst = 0, sgst = 0, "
+                                         "igst = 41 WHERE id = 50")):
+            with pytest.raises(sa.exc.IntegrityError, match=constraint):
+                c.execute(sa.text(statement))
+            c.rollback()
+    assert alembic(scratch, "downgrade", BEFORE_GST_SALES).returncode == 0       # no per-line order: it goes back
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT gst_rate FROM tenants ORDER BY id")).scalars().all() == [Decimal("18.00")] * 2
+        assert c.execute(sa.text("SELECT count(*) FROM accounts WHERE code LIKE '210%'")).scalar() == 0
+        assert c.execute(sa.text("SELECT name FROM accounts WHERE tenant_id = 2 AND code = '1401'")).scalar() == "ITC CGST"
+    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+    with conn(scratch) as c:
+        c.execute(sa.text(ORDER.format(cols=",tax_mode,place_of_supply,supply", vals=",'line','27','intra'")),
+                  {"i": 6, "n": "SO-6"})
+        c.commit()
+    r = alembic(scratch, "downgrade", BEFORE_GST_SALES)
+    assert r.returncode != 0 and "sales orders with per-line GST: SO-6 of company 1" in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == "cd3fe082c42f"
+
+
+def test_gst_sales_migration_refuses_an_account_code_taken_by_another_type_and_changes_nothing(scratch):
+    assert alembic(scratch, "upgrade", BEFORE_GST_SALES).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        c.execute(sa.text("INSERT INTO accounts(tenant_id,code,name,type) VALUES (1,'2101','Loan','asset')"))
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode != 0
+    assert "accounts with a GST account's code and another type: 2101 (asset) of company 1" in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == BEFORE_GST_SALES
+        assert c.execute(sa.text("SELECT count(*) FROM accounts WHERE code IN ('1401', '2102')")).scalar() == 0
 
 
 # ---------------------------------------------------------------- DB-enforced guarantees
