@@ -17,11 +17,11 @@ def company(client, email="admin@acme.com"):
     """A company with a customer, a vendor, warehouse MAIN and items A and B (raw, sold as they are)."""
     h = signup(client, "Acme " + email, email)
     mk = lambda path, body: client.post(path, json=body, headers=h).json()["id"]
-    return {"h": h, "a": mk("/items", {"sku": "A", "name": "Item A", "kind": "raw"}),
-            "b": mk("/items", {"sku": "B", "name": "Item B", "kind": "raw"}),
+    return {"h": h, "a": mk("/items", {"sku": "A", "name": "Item A", "kind": "raw", "gst_rate": "18"}),
+            "b": mk("/items", {"sku": "B", "name": "Item B", "kind": "raw", "gst_rate": "18"}),
             "wh": mk("/warehouses", {"code": "MAIN", "name": "Main"}),
-            "vendor": mk("/partners", {"kind": "vendor", "name": "V"}),
-            "cust": mk("/partners", {"kind": "customer", "name": "C"})}
+            "vendor": mk("/partners", {"kind": "vendor", "name": "V", "state_code": "27"}),
+            "cust": mk("/partners", {"kind": "customer", "name": "C", "state_code": "27"})}
 
 
 def receive(client, w, lines: dict[str, tuple[str, str]]):

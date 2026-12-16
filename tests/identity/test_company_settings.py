@@ -2,10 +2,10 @@
 admin only, every change audited with its old and new values."""
 import pytest
 
-from tests.conftest import signup, user
+from tests.conftest import COMPANY_GSTIN, signup, user
 
 DEFAULTS = {"po_approval_threshold": "100000.00", "bill_price_tolerance_pct": "2.00",
-            "bill_price_tolerance_amount": "500.00"}
+            "bill_price_tolerance_amount": "500.00", "gstin": COMPANY_GSTIN, "gst_state_code": "27"}   # GSTIN: 1.4
 
 
 def settings(client, h):
@@ -72,8 +72,8 @@ def test_settings_out_of_bounds_are_refused(client, world, body):
 
 def test_the_limits_can_be_zero_or_a_hundred_percent(client, world):
     assert change(client, world["h"], bill_price_tolerance_pct="0", bill_price_tolerance_amount="0",
-                  po_approval_threshold="0").json() == {"po_approval_threshold": "0.00", "bill_price_tolerance_pct": "0.00",
-                                                       "bill_price_tolerance_amount": "0.00"}
+                  po_approval_threshold="0").json() == {**DEFAULTS, "po_approval_threshold": "0.00",
+                                                       "bill_price_tolerance_pct": "0.00", "bill_price_tolerance_amount": "0.00"}
     assert change(client, world["h"], bill_price_tolerance_pct="100").json()["bill_price_tolerance_pct"] == "100.00"
 
 

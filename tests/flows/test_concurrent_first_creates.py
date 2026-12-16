@@ -69,7 +69,7 @@ def test_the_first_receipts_of_an_item_at_a_warehouse_at_once_all_post_into_one_
 
 def test_signups_with_one_email_at_the_same_moment_make_one_company(client):
     signup = lambda i: lambda c: c.post("/auth/register-tenant", json={
-        "company": f"Race {i}", "email": "same@acme.com", "password": "supersecret1"})
+        "company": f"Race {i}", "email": "same@acme.com", "password": "supersecret1", "gstin": "27AAPFU0939F1ZV"})
     answers = at_once(Gate("users"), [signup(i) for i in range(4)])
     assert sorted(a.status_code for a in answers) == [201, 409, 409, 409], [a.text for a in answers]
     assert [a.json() for a in answers if a.status_code == 409] == [{"detail": TAKEN}] * 3   # as the check answers

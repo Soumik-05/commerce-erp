@@ -12,6 +12,7 @@ const BASE = process.env.LIVE_API;
 const store = new Map<string, string>();
 vi.stubGlobal("sessionStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k), clear: () => store.clear() });
 const live = BASE ? describe : describe.skip;
+const GSTIN = "27AAPFU0939F1ZV";   // every test company's GSTIN (roadmap 1.4: required at signup)
 
 /** The code an authenticator app shows for a base32 secret at Unix time `at` (RFC 6238: HMAC-SHA1, 30 s, 6 digits). */
 async function totp(secret: string, at = Date.now() / 1000): Promise<string> {
@@ -56,7 +57,7 @@ live("UI client against the live backend", () => {
     const realFetch = globalThis.fetch;
     vi.stubGlobal("fetch", (u: string, i?: RequestInit) => realFetch(u.startsWith("/") ? BASE + u : u, i));
     const tag = Math.random().toString(36).slice(2, 8), email = `ui-${tag}@example.com`;
-    await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: `UI ${tag}`, email, password: "supersecret1" }) });
+    await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: `UI ${tag}`, email, password: "supersecret1", gstin: GSTIN }) });
     const secret = await enrol(email);
     const me = await api.me();
     expect(me.role).toBe("admin"); expect(me.company).toBe(`UI ${tag}`);
@@ -65,8 +66,8 @@ live("UI client against the live backend", () => {
     await expect(api.loginCode(again.ticket, "000000")).rejects.toMatchObject({ status: 401, message: expect.stringMatching(/code isn't right/) });
     expect(await api.loginCode(again.ticket, await totp(secret, Date.now() / 1000 + 30))).toEqual({ kind: "done" });  // next step: not used yet
 
-    const item = await post("/items", { sku: "STEEL", name: "Steel rod", kind: "raw" });
-    const vendor = await post("/partners", { kind: "vendor", name: "SteelCo" });
+    const item = await post("/items", { sku: "STEEL", name: "Steel rod", kind: "raw", gst_rate: "18" });
+    const vendor = await post("/partners", { kind: "vendor", name: "SteelCo", state_code: "27" });
     await post("/warehouses", { code: "MAIN", name: "Main" });
     expect((await api.vendors()).map((v) => v.name)).toEqual(["SteelCo"]);
     const wh = (await api.warehouses())[0];
@@ -98,13 +99,13 @@ live("UI client against the live backend", () => {
     const realFetch = globalThis.fetch;
     vi.stubGlobal("fetch", (u: string, i?: RequestInit) => realFetch(u.startsWith("/") ? BASE + u : u, i));
     const tag = Math.random().toString(36).slice(2, 8), email = `o2c-${tag}@example.com`;
-    await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: `O2C ${tag}`, email, password: "supersecret1" }) });
+    await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: `O2C ${tag}`, email, password: "supersecret1", gstin: GSTIN }) });
     await enrol(email);
     const k = newIdempotencyKey;
-    const steel = await post("/items", { sku: "STEEL", name: "Steel rod", kind: "raw" });
-    const widget = await post("/items", { sku: "WIDGET", name: "Widget", kind: "finished", sale_price: "500" });
-    const vendor = await post("/partners", { kind: "vendor", name: "SteelCo" });
-    const customer = await post("/partners", { kind: "customer", name: "BuyerCo" });
+    const steel = await post("/items", { sku: "STEEL", name: "Steel rod", kind: "raw", gst_rate: "18" });
+    const widget = await post("/items", { sku: "WIDGET", name: "Widget", kind: "finished", sale_price: "500", gst_rate: "18" });
+    const vendor = await post("/partners", { kind: "vendor", name: "SteelCo", state_code: "27" });
+    const customer = await post("/partners", { kind: "customer", name: "BuyerCo", state_code: "27" });
     const wh = await post("/warehouses", { code: "MAIN", name: "Main" });
     await post("/boms", { item_id: widget.id, output_qty: "1", lines: [{ component_id: steel.id, qty: "2" }] });
     const { today } = await api.periods();
@@ -166,7 +167,7 @@ live("UI client against the live backend", () => {
     const realFetch = globalThis.fetch;
     vi.stubGlobal("fetch", (u: string, i?: RequestInit) => realFetch(u.startsWith("/") ? BASE + u : u, i));
     const tag = Math.random().toString(36).slice(2, 8), email = `adm-${tag}@example.com`;
-    await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: `Adm ${tag}`, email, password: "supersecret1" }) });
+    await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: `Adm ${tag}`, email, password: "supersecret1", gstin: GSTIN }) });
     await enrol(email);
     expect(await api.mfaStatus()).toEqual({ enabled: true, required: true, backup_codes_left: 10 });
     const invited = await api.inviteUser(`new-${tag}@example.com`, "sales", newIdempotencyKey());
@@ -184,11 +185,11 @@ live("UI client against the live backend", () => {
     const realFetch = globalThis.fetch;
     vi.stubGlobal("fetch", (u: string, i?: RequestInit) => realFetch(u.startsWith("/") ? BASE + u : u, i));
     const tag = Math.random().toString(36).slice(2, 8), email = `polish-${tag}@example.com`;
-    await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: `Polish ${tag}`, email, password: "supersecret1" }) });
+    await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: `Polish ${tag}`, email, password: "supersecret1", gstin: GSTIN }) });
     await enrol(email);
     const k = newIdempotencyKey;
-    const steel = await post("/items", { sku: "STEEL", name: "Steel rod", kind: "raw" });
-    const vendor = await post("/partners", { kind: "vendor", name: "SteelCo" });
+    const steel = await post("/items", { sku: "STEEL", name: "Steel rod", kind: "raw", gst_rate: "18" });
+    const vendor = await post("/partners", { kind: "vendor", name: "SteelCo", state_code: "27" });
     const wh = await post("/warehouses", { code: "MAIN", name: "Main" });
     const { today, closed_through } = await api.periods();
     expect(closed_through).toBeNull();
@@ -228,7 +229,7 @@ live("UI client against the live backend", () => {
     const realFetch = globalThis.fetch;
     vi.stubGlobal("fetch", (u: string, i?: RequestInit) => realFetch(u.startsWith("/") ? BASE + u : u, i));
     const email = `imp-${Math.random().toString(36).slice(2, 8)}@example.com`;
-    await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: "Imp Co", email, password: "supersecret1" }) });
+    await realFetch(`${BASE}/auth/register-tenant`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: "Imp Co", email, password: "supersecret1", gstin: GSTIN }) });
     await enrol(email);
     const file = new File([readFileSync(XLSX!)], "stock.xlsx");
     const pre = await api.importFile("preview", file);

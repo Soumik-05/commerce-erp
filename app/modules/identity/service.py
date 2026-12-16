@@ -14,7 +14,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core import mail
+from app.core import gst, mail
 from app.core.audit import audit
 from app.core.context import Ctx
 from app.core.config import settings
@@ -79,11 +79,23 @@ class TenantSettings:
     gst_rate: Decimal
     bill_price_tolerance_pct: Decimal
     bill_price_tolerance_amount: Decimal
+    gstin: str | None
+    gst_state_code: str | None
 
 
 def tenant_settings(db: Session, tenant_id: int) -> TenantSettings:
     t = db.get(Tenant, tenant_id)
-    return TenantSettings(t.po_approval_threshold, t.gst_rate, t.bill_price_tolerance_pct, t.bill_price_tolerance_amount)
+    return TenantSettings(t.po_approval_threshold, t.gst_rate, t.bill_price_tolerance_pct, t.bill_price_tolerance_amount,
+                          t.gstin, t.gst_state_code)
+
+
+def checked_gstin(raw: str | None) -> str:
+    """A company's GSTIN (roadmap 1.4) normalised (upper case, no spaces), or 422 naming what is wrong with it."""
+    g = gst.normalise_gstin(raw) or ""
+    problem = gst.gstin_problem(g)
+    if problem:
+        raise DomainError(422, problem, {"field": "gstin"})
+    return g
 
 
 COMPANY_SETTINGS = ("po_approval_threshold", "bill_price_tolerance_pct", "bill_price_tolerance_amount")
@@ -91,18 +103,28 @@ CENT = Decimal("0.01")
 
 
 def company_settings(db: Session, tenant_id: int) -> dict:
-    """The settings an admin may change (GET/PATCH /company/settings), each at 2 dp. gst_rate is not one: 1.4 replaces
-    it with per-item rates."""
+    """The settings an admin may change (GET/PATCH /company/settings): the limits at 2 dp, and the GST registration
+    (roadmap 1.4): GSTIN and its state code."""
     t = db.get(Tenant, tenant_id)
-    return {k: Decimal(getattr(t, k)).quantize(CENT) for k in COMPANY_SETTINGS}
+    return {**{k: Decimal(getattr(t, k)).quantize(CENT) for k in COMPANY_SETTINGS},
+            "gstin": t.gstin, "gst_state_code": t.gst_state_code}
 
 
 def change_company_settings(db: Session, ctx: Ctx, changes: dict) -> dict:
     """Admin only (the router checks). Locks the company row, applies the changes and audits those that change a value,
-    with the old and new values."""
+    with the old and new values. A new GSTIN brings its state; the GSTIN is never removed (422)."""
     t = db.scalar(select(Tenant).where(Tenant.id == ctx.tenant_id).with_for_update()
                   .execution_options(populate_existing=True))
     done = {}
+    if "gstin" in changes:
+        raw = changes.pop("gstin")
+        if raw is None:
+            raise DomainError(422, "The company's GSTIN cannot be removed")
+        g = checked_gstin(raw)
+        for k, v in (("gstin", g), ("gst_state_code", gst.gstin_state(g))):
+            if getattr(t, k) != v:
+                done[k] = {"from": getattr(t, k), "to": v}
+                setattr(t, k, v)
     for k, v in changes.items():
         old = Decimal(getattr(t, k)).quantize(CENT)
         if v.quantize(CENT) != old:
@@ -155,12 +177,13 @@ def _insert_user(db: Session, user: User) -> User:
     return user
 
 
-def create_company(db: Session, company: str, email: str, password: str) -> tuple[Tenant, User]:
-    """A new tenant with its chart of accounts and its first admin. EmailTaken if the address has a user. The caller
-    commits."""
+def create_company(db: Session, company: str, email: str, password: str, gstin: str) -> tuple[Tenant, User]:
+    """A new tenant with its GST registration (roadmap 1.4: the GSTIN, 422 when not valid, and its state), its chart of
+    accounts and its first admin. EmailTaken if the address has a user. The caller commits."""
+    gstin = checked_gstin(gstin)
     if user_by_email(db, email):
         raise EmailTaken()
-    tenant = Tenant(name=company)
+    tenant = Tenant(name=company, gstin=gstin, gst_state_code=gst.gstin_state(gstin))
     db.add(tenant)
     db.flush()
     finance.open_books(db, tenant.id)

@@ -55,13 +55,20 @@ def conn(url):
     return sa.create_engine(url).connect()
 
 
+def columns(c, table) -> set[str]:
+    return set(c.execute(sa.text("SELECT column_name FROM information_schema.columns WHERE table_name = :t"),
+                         {"t": table}).scalars())
+
+
 def seed_two_tenants(c):
     """Tenants 1 and 2, each with user, item, warehouse 10 * t (user t) and accounts 1200, 2000 (ids 10 * t, + 1)."""
     for t in (1, 2):
         c.execute(sa.text("INSERT INTO tenants(id,name,po_approval_threshold,gst_rate) VALUES (:i,'t',100000,18)"), {"i": t})
         c.execute(sa.text("INSERT INTO users(id,tenant_id,email,password_hash,role,active) VALUES (:i,:i,:e,'x','admin',true)"),
                   {"i": t, "e": f"admin{t}@t.example"})
-        c.execute(sa.text("INSERT INTO items(id,tenant_id,sku,name,kind,uom,reorder_level,sale_price) VALUES (:i,:t,'S','s','raw','pcs',0,0)"), {"i": t * 10, "t": t})
+        rate = ",gst_rate" if "gst_rate" in columns(c, "items") else ""     # required from roadmap 1.4
+        c.execute(sa.text(f"INSERT INTO items(id,tenant_id,sku,name,kind,uom,reorder_level,sale_price{rate}) "
+                          f"VALUES (:i,:t,'S','s','raw','pcs',0,0{',18' if rate else ''})"), {"i": t * 10, "t": t})
         c.execute(sa.text("INSERT INTO warehouses(id,tenant_id,code,name) VALUES (:i,:t,'W','w')"), {"i": t * 10, "t": t})
         c.execute(sa.text("INSERT INTO accounts(id,tenant_id,code,name,type) VALUES (:i,:t,'1200','inv','asset'),(:j,:t,'2000','ap','liability')"), {"i": t * 10, "j": t * 10 + 1, "t": t})
     c.commit()
@@ -432,7 +439,7 @@ def test_migration_downgrade_refuses_an_order_shipped_in_parts_and_changes_nothi
 def test_partially_shipped_status_and_its_downgrade_refusal(scratch):
     """Roadmap 1.3: sales_orders.status takes 'partially_shipped'; a downgrade would refuse such orders, so it stops,
     listing them, and changes nothing."""
-    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+    assert alembic(scratch, "upgrade", "9285800a2d3d").returncode == 0     # the revision whose downgrade this tests
     with conn(scratch) as c:
         seed_two_tenants(c)
         seed_customers(c)
@@ -445,6 +452,78 @@ def test_partially_shipped_status_and_its_downgrade_refusal(scratch):
         assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == "9285800a2d3d"   # unchanged
         with pytest.raises(sa.exc.IntegrityError, match="ck_sales_orders_status"):
             c.execute(sa.text("UPDATE sales_orders SET status = 'part_shipped' WHERE id = 1"))
+
+
+BEFORE_GST = "9285800a2d3d"   # the head before roadmap 1.4's GST master data
+
+
+def test_gst_master_data_migration_backfills_rates_states_and_gstins(scratch):
+    """Roadmap 1.4: every item gets its company's flat rate (new orders of old items charge what they did) and no HSN;
+    a partner's GSTIN is trimmed and upper-cased, blanks become NULL, and a valid one gives the partner its state;
+    companies have no GSTIN yet. Then the database refuses what the code never writes."""
+    from app.core.gst import gstin_check_char
+    ka = "29ABCDE1234F1Z" + gstin_check_char("29ABCDE1234F1Z")
+    assert alembic(scratch, "upgrade", BEFORE_GST).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        c.execute(sa.text("UPDATE tenants SET gst_rate = 5 WHERE id = 2"))
+        for pid, t, name, g in ((31, 1, "lower", " 27aapfu0939f1zv "), (32, 1, "spaced", ka[:6] + " " + ka[6:]),
+                                (33, 1, "blank", "  "), (34, 2, "none", None)):
+            c.execute(sa.text("INSERT INTO partners(id,tenant_id,kind,name,gstin) VALUES (:i,:t,'customer',:n,:g)"),
+                      {"i": pid, "t": t, "n": name, "g": g})
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode == 0, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT id, gst_rate, hsn_code FROM items ORDER BY id")).all() == [
+            (10, Decimal("18.00"), None), (20, Decimal("5.00"), None)]
+        assert c.execute(sa.text("SELECT id, gstin, state_code FROM partners ORDER BY id")).all() == [
+            (31, "27AAPFU0939F1ZV", "27"), (32, ka, "29"), (33, None, None), (34, None, None)]
+        assert c.execute(sa.text("SELECT gstin, gst_state_code FROM tenants ORDER BY id")).all() == [(None, None)] * 2
+        for constraint, statement in (
+                ("ck_items_gst_rate", "UPDATE items SET gst_rate = 40.01 WHERE id = 10"),
+                ("ck_items_gst_rate", "UPDATE items SET gst_rate = -1 WHERE id = 10"),
+                ("ck_items_hsn_code", "UPDATE items SET hsn_code = '12345' WHERE id = 10"),
+                ("ck_items_hsn_code", "UPDATE items SET hsn_code = '19O5' WHERE id = 10"),
+                ("not-null", "UPDATE items SET gst_rate = NULL WHERE id = 10"),
+                ("ck_partners_gstin", "UPDATE partners SET gstin = '27aapfu0939f1zv' WHERE id = 31"),
+                ("ck_partners_state_code", "UPDATE partners SET state_code = '25' WHERE id = 34"),
+                ("ck_partners_gstin_state", "UPDATE partners SET state_code = '29' WHERE id = 31"),
+                ("ck_tenants_gstin", "UPDATE tenants SET gstin = 'NOT-A-GSTIN-123' WHERE id = 1"),
+                ("ck_tenants_gst_state_code", "UPDATE tenants SET gst_state_code = '99' WHERE id = 1"),
+                ("ck_tenants_gstin_state", "UPDATE tenants SET gstin = '27AAPFU0939F1ZV', gst_state_code = '29' WHERE id = 1"),
+                ("ck_tenants_gstin_state", "UPDATE tenants SET gstin = '27AAPFU0939F1ZV' WHERE id = 1")):
+            with pytest.raises(sa.exc.IntegrityError, match=constraint if constraint != "not-null" else "null value"):
+                c.execute(sa.text(statement))
+            c.rollback()
+        c.execute(sa.text("UPDATE tenants SET gstin = '27AAPFU0939F1ZV', gst_state_code = '27' WHERE id = 1"))
+        c.commit()
+    assert alembic(scratch, "downgrade", BEFORE_GST).returncode == 0
+    with conn(scratch) as c:
+        assert "gst_rate" not in columns(c, "items") and "state_code" not in columns(c, "partners")
+        assert c.execute(sa.text("SELECT gstin FROM partners WHERE id = 31")).scalar() == "27AAPFU0939F1ZV"
+
+
+def test_gst_master_data_migration_refuses_rates_and_gstins_it_cannot_hold_and_changes_nothing(scratch):
+    assert alembic(scratch, "upgrade", BEFORE_GST).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        c.execute(sa.text("UPDATE tenants SET gst_rate = 50 WHERE id = 2"))
+        for pid, name, g in ((31, "checksum", "27AAPFU0939F1ZW"), (32, "junk", "GST-PENDING"), (33, "good", " 27aapfu0939f1zv ")):
+            c.execute(sa.text("INSERT INTO partners(id,tenant_id,kind,name,gstin) VALUES (:i,1,'vendor',:n,:g)"),
+                      {"i": pid, "n": name, "g": g})
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode != 0
+    for says in ("flat GST rate outside 0 to 40: company 2 (50.00)",
+                 "partner 31 'checksum' of company 1: '27AAPFU0939F1ZW' (This GSTIN's check character is wrong)",
+                 "partner 32 'junk' of company 1: 'GST-PENDING' (A GSTIN has 15 characters)", "Nothing was changed"):
+        assert says in r.stderr, r.stderr[-2000:]
+    assert "partner 33" not in r.stderr
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == BEFORE_GST
+        assert c.execute(sa.text("SELECT gstin FROM partners WHERE id = 33")).scalar() == " 27aapfu0939f1zv "
+        assert "gst_rate" not in columns(c, "items")
 
 
 # ---------------------------------------------------------------- DB-enforced guarantees
@@ -820,7 +899,7 @@ def test_full_flow_on_migrated_db_as_least_privilege_role(scratch, tmp_path):
     email, password = "smoke@example.com", "smoke-password-123"
     totp_secret = base64.b32encode(os.urandom(20)).decode()   # as the README's command makes SMOKE_TOTP_SECRET
     pasted = totp_secret + "\r\n"                              # as it arrives when pasted through Notepad
-    r = subprocess.run([sys.executable, "-m", "app.bootstrap", "Smoke Co", email, password], cwd=ROOT,
+    r = subprocess.run([sys.executable, "-m", "app.bootstrap", "Smoke Co", email, password, "27AAPFU0939F1ZV"], cwd=ROOT,
                        env={**env, "BOOTSTRAP_TOTP_SECRET": pasted}, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     backup_codes = re.findall(r"\b[0-9a-z]{4}(?:-[0-9a-z]{4}){3}\b", r.stdout)

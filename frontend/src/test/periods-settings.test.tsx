@@ -92,7 +92,8 @@ describe("the periods screen", () => {
 });
 
 describe("the company settings screen", () => {
-  const SAVED = { po_approval_threshold: "50000.00", bill_price_tolerance_pct: "2.00", bill_price_tolerance_amount: "500.00" };
+  const SAVED = { po_approval_threshold: "50000.00", bill_price_tolerance_pct: "2.00", bill_price_tolerance_amount: "500.00",
+                  gstin: "27AAPFU0939F1ZV", gst_state_code: "27" };
   const open = (routes: object = {}) => {
     const calls = mockApi({ ...session(ME.admin), "GET /company/settings": SAVED, ...routes });
     renderAt("/settings", { "/settings": <Settings /> });
@@ -133,5 +134,24 @@ describe("the company settings screen", () => {
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     await userEvent.clear(limit); await userEvent.type(limit, "1234567890123");
     expect(limit).toHaveAttribute("aria-invalid", "true");                 // more than the API takes
+  });
+
+  it("changes the company's GSTIN, upper case without spaces, and names its state (roadmap 1.4)", async () => {
+    const calls = open({ "PATCH /company/settings": { ...SAVED, gstin: "29ABCDE1234F1ZW", gst_state_code: "29" } });
+    const g = await screen.findByLabelText("GSTIN");
+    expect(g).toHaveValue("27AAPFU0939F1ZV");
+    expect(g).toHaveAccessibleDescription("Registered in state 27. Sales and bills compare it with each customer's and supplier's state.");
+    await userEvent.clear(g); await userEvent.type(g, "29abcde 1234f1zw");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+    expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ gstin: "29ABCDE1234F1ZW" });
+  });
+
+  it("does not let the GSTIN be emptied", async () => {
+    open();
+    const g = await screen.findByLabelText("GSTIN");
+    await userEvent.clear(g);
+    expect(g).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 });

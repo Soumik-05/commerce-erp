@@ -2,7 +2,7 @@
     API_URL=https://erp.example.com SMOKE_EMAIL=smoke@example.com SMOKE_PASSWORD=... SMOKE_TOTP_SECRET=... \
         python scripts/smoke_e2e.py
 API_URL defaults to http://localhost:8000. SMOKE_EMAIL and SMOKE_PASSWORD are an admin of a company kept for this
-test; create it once with `python -m app.bootstrap "Smoke test" smoke@example.com 'a-long-password'`. Every run adds
+test; create it once with `python -m app.bootstrap "Smoke test" smoke@example.com 'a-long-password' <GSTIN>`. Every run adds
 its own items, partners, warehouse and documents to that company and they stay (the ledger is append-only by
 design): prefer staging. Standard library only, so it runs in the production image. Exits non-zero on any failure.
 
@@ -134,11 +134,12 @@ def main():
 
     run = secrets.token_hex(4).upper()  # new codes every run, so the test can run again in the same company
     pnl_before = get("/reports/profit-and-loss")
-    steel = post("/items", {"sku": f"SMOKE-STEEL-{run}", "name": "Steel", "kind": "raw"})["id"]
-    widget = post("/items", {"sku": f"SMOKE-WIDGET-{run}", "name": "Widget", "kind": "finished"})["id"]
+    steel = post("/items", {"sku": f"SMOKE-STEEL-{run}", "name": "Steel", "kind": "raw", "gst_rate": "18"})["id"]
+    widget = post("/items", {"sku": f"SMOKE-WIDGET-{run}", "name": "Widget", "kind": "finished", "gst_rate": "18"})["id"]
+    state = get("/company/settings")["gst_state_code"]     # partners in the company's own state (roadmap 1.4)
     wh = post("/warehouses", {"code": f"SMOKE-{run}", "name": "Smoke test"})["id"]
-    vendor = post("/partners", {"kind": "vendor", "name": f"Smoke vendor {run}"})["id"]
-    cust = post("/partners", {"kind": "customer", "name": f"Smoke customer {run}"})["id"]
+    vendor = post("/partners", {"kind": "vendor", "name": f"Smoke vendor {run}", "state_code": state})["id"]
+    cust = post("/partners", {"kind": "customer", "name": f"Smoke customer {run}", "state_code": state})["id"]
     post("/boms", {"item_id": widget, "lines": [{"component_id": steel, "qty": "2"}]})
 
     po = post("/purchase-orders", {"vendor_id": vendor, "lines": [{"item_id": steel, "qty": "100", "unit_price": "10"}]})

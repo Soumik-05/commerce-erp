@@ -4,7 +4,8 @@ from decimal import Decimal
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base, Money, one_of, tenant_unique, tfk, utcnow
+from app.core.db import Base, Money, gst_state_check, one_of, pg_check, tenant_unique, tfk, utcnow
+from app.core.gst import GSTIN_PATTERN
 
 
 class Tenant(Base):
@@ -12,13 +13,20 @@ class Tenant(Base):
     limits of a supplier bill line against its PO line (0.2.7: beyond either the bill is held for approval)."""
     __tablename__ = "tenants"
     __table_args__ = (CheckConstraint("bill_price_tolerance_pct BETWEEN 0 AND 100", name="ck_tenants_bill_tolerance_pct"),
-                      CheckConstraint("bill_price_tolerance_amount >= 0", name="ck_tenants_bill_tolerance_amount"))
+                      CheckConstraint("bill_price_tolerance_amount >= 0", name="ck_tenants_bill_tolerance_amount"),
+                      gst_state_check("tenants", "gst_state_code"), pg_check(f"gstin ~ '{GSTIN_PATTERN}'", "ck_tenants_gstin"),
+                      CheckConstraint("(gstin IS NULL) = (gst_state_code IS NULL) AND "
+                                      "(gstin IS NULL OR gst_state_code = substr(gstin, 1, 2))", name="ck_tenants_gstin_state"))
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
     po_approval_threshold: Mapped[Decimal] = mapped_column(Money, default=Decimal("100000"))
     gst_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("18"))
     bill_price_tolerance_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("2"), server_default="2")
     bill_price_tolerance_amount: Mapped[Decimal] = mapped_column(Money, default=Decimal("500"), server_default="500")
+    # GST registration (roadmap 1.4): the GSTIN and its state (its first two digits). Required at signup and bootstrap;
+    # companies from before 1.4 set it in the company settings before their next sales order or supplier bill.
+    gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    gst_state_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
 
 
 ROLES = ("admin", "purchaser", "approver", "warehouse", "sales", "accountant")   # service.PERMISSIONS has one each

@@ -15,6 +15,7 @@ class RegisterTenant(BaseModel):
     company: str = Field(min_length=2, max_length=200)
     email: EmailStr
     password: str = Field(min_length=10)
+    gstin: str = Field(max_length=30)         # the company's GSTIN (roadmap 1.4), checked by the service
     _lower = field_validator("email")(lambda v: v.lower())
     _pw = field_validator("password")(_pw)
 
@@ -73,11 +74,12 @@ class CompanySettingsIn(BaseModel):
     po_approval_threshold: Price | None = None
     bill_price_tolerance_pct: Decimal | None = Field(default=None, ge=0, le=100, decimal_places=2)
     bill_price_tolerance_amount: Price | None = None
+    gstin: str | None = Field(default=None, max_length=30)   # roadmap 1.4: the state follows it; never removed
 
     @model_validator(mode="after")
     def _some(self):
         if not self.model_fields_set:
             raise ValueError("Give at least one setting to change")
-        if any(getattr(self, k) is None for k in self.model_fields_set):
+        if any(getattr(self, k) is None for k in self.model_fields_set - {"gstin"}):   # gstin: the service says why
             raise ValueError("A setting cannot be empty")
         return self

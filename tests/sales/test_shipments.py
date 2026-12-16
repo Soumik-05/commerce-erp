@@ -112,11 +112,12 @@ def test_shipment_numbers_run_per_company_and_financial_year_without_gaps(client
            ["SH-2026-27-00001", "SH-2026-27-00002", "SH-2027-28-00001", "SH-2026-27-00003"]
     other = signup(client, "Other Co", "boss@other.com")   # another company: its own series
     mk = lambda path, body: client.post(path, json=body, headers=other).json()["id"]
-    o = {"h": other, "steel": mk("/items", {"sku": "STEEL", "name": "Steel", "kind": "raw"}),
-         "bolt": mk("/items", {"sku": "BOLT", "name": "Bolt", "kind": "raw"}),
-         "widget": mk("/items", {"sku": "WIDGET", "name": "Widget", "kind": "finished"}),
+    o = {"h": other, "steel": mk("/items", {"sku": "STEEL", "name": "Steel", "kind": "raw", "gst_rate": "18"}),
+         "bolt": mk("/items", {"sku": "BOLT", "name": "Bolt", "kind": "raw", "gst_rate": "18"}),
+         "widget": mk("/items", {"sku": "WIDGET", "name": "Widget", "kind": "finished", "gst_rate": "18"}),
          "wh": mk("/warehouses", {"code": "MAIN", "name": "Main"}),
-         "vendor": mk("/partners", {"kind": "vendor", "name": "V"}), "cust": mk("/partners", {"kind": "customer", "name": "C"})}
+         "vendor": mk("/partners", {"kind": "vendor", "name": "V", "state_code": "27"}),
+         "cust": mk("/partners", {"kind": "customer", "name": "C", "state_code": "27"})}
     mk("/boms", {"item_id": o["widget"], "output_qty": "1", "lines": [{"component_id": o["steel"], "qty": "2"}]})
     shop(client, o, "1")
     theirs = sold(client, o, "1")

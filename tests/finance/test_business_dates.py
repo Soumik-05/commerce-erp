@@ -35,7 +35,8 @@ def test_every_posting_is_dated_with_the_company_date_in_india(client, world, bo
     bill_received(client, w, po["id"])
     assert client.post(f"/purchase-orders/{po['id']}/payments", headers=w["h"], json={"amount": "100"}).status_code == 200
     other = signup(client, "Beta Foods", "admin@beta.com")
-    workbook = book(Items=[["sku", "name", "kind", "uom", "reorder_level", "sale_price"], ["RICE", "Rice", "raw", "kg", 0, 0]],
+    workbook = book(Items=[["sku", "name", "kind", "uom", "reorder_level", "sale_price", "hsn_code", "gst_rate"],
+                           ["RICE", "Rice", "raw", "kg", 0, 0, None, 5]],
                     Warehouses=[["code", "name"], ["MAIN", "Main"]],
                     OpeningStock=[["sku", "warehouse_code", "qty", "unit_cost"], ["RICE", "MAIN", 10, 2]])
     r = client.post("/imports/commit", headers=other, files={"file": ("x.xlsx", workbook, "application/octet-stream")})

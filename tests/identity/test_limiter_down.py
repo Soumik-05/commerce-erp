@@ -31,7 +31,7 @@ def test_limited_endpoints_answer_503_and_the_rest_keep_working(client, world, r
         "login": client.post("/auth/login", data={"username": "admin@acme.com", "password": "supersecret1"}),
         "login code": client.post("/auth/login/code", json={"mfa_token": ticket["mfa_token"], "code": "123456"}),
         "signup": client.post("/auth/register-tenant", json={"company": "New", "email": "n@new.com",
-                                                             "password": "supersecret1"}),
+                                                             "password": "supersecret1", "gstin": "27AAPFU0939F1ZV"}),
         "reset request": client.post("/auth/password-reset/request", json={"email": "admin@acme.com"}),
         "reset confirm": client.post("/auth/password-reset/confirm", json={"token": "x" * 43,
                                                                            "password": "a-new-password-1"}),

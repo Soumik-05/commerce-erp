@@ -157,7 +157,8 @@ def test_disabled_sender_sends_nothing():
 
 # ---- the outbox: development and tests only, read by admins of the same company
 def company(client, name, email):
-    r = client.post("/auth/register-tenant", json={"company": name, "email": email, "password": "supersecret1"})
+    r = client.post("/auth/register-tenant", json={"company": name, "email": email, "password": "supersecret1",
+                                                    "gstin": "27AAPFU0939F1ZV"})
     assert r.status_code == 201, r.text
     return r.json()["tenant_id"], login(client, email)
 

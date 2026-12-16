@@ -120,7 +120,8 @@ def test_the_opening_stock_import_is_refused_in_a_closed_period(client, books_at
     h = signup(client)
     assert close(client, h, "2026-11").status_code == 200
     books_at("2026-11-30T06:30:00+00:00")
-    workbook = book(Items=[["sku", "name", "kind", "uom", "reorder_level", "sale_price"], ["RICE", "Rice", "raw", "kg", 0, 0]],
+    workbook = book(Items=[["sku", "name", "kind", "uom", "reorder_level", "sale_price", "hsn_code", "gst_rate"],
+                           ["RICE", "Rice", "raw", "kg", 0, 0, None, 5]],
                     Warehouses=[["code", "name"], ["MAIN", "Main"]],
                     OpeningStock=[["sku", "warehouse_code", "qty", "unit_cost"], ["RICE", "MAIN", 10, 2]])
     r = client.post("/imports/commit", headers=h, files={"file": ("x.xlsx", workbook, "application/octet-stream")})

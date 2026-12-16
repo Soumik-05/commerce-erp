@@ -49,7 +49,7 @@ def register_tenant(body: RegisterTenant, request: Request, db: Session = Depend
     with ratelimit.attempt({f"reg:{_ip(request)}": settings.rate_register_ip}, REGISTER_WINDOW,
                            "Too many signups from this address", every=True):
         try:
-            tenant, user = service.create_company(db, body.company, body.email, body.password)
+            tenant, user = service.create_company(db, body.company, body.email, body.password, body.gstin)
         except service.EmailTaken:
             raise HTTPException(409, "Email already registered") from None   # this endpoint's shape: {"detail": ...}
         db.commit()

@@ -1,6 +1,15 @@
 export interface Me { id: number; email: string; role: string; company: string; permissions: string[] }
-export interface Item { id: number; sku: string; name: string; kind: "raw" | "finished"; uom: string; reorder_level?: string; sale_price?: string }
-export interface Partner { id: number; kind: "vendor" | "customer"; name: string; gstin: string | null; payment_terms_days?: number }
+/** gst_rate: what new documents charge (0 to 40 %); hsn_code: 4, 6 or 8 digits or null (roadmap 1.4). */
+export interface Item {
+  id: number; sku: string; name: string; kind: "raw" | "finished"; uom: string; reorder_level?: string; sale_price?: string;
+  gst_rate: string; hsn_code: string | null;
+}
+/** state_code: the GST state (a customer's place of supply); b2b: it has a GSTIN (roadmap 1.4). */
+export interface Partner {
+  id: number; kind: "vendor" | "customer"; name: string; gstin: string | null; state_code: string | null; b2b: boolean;
+  payment_terms_days?: number;
+}
+export interface GstState { code: string; name: string }
 export interface Warehouse { id: number; code: string; name: string }
 export interface POLine { id: number; item_id: number; qty: string; unit_price: string; received_qty: string; billed_qty: string }
 export type POStatus = "draft" | "approved" | "partially_received" | "received" | "rejected" | "cancelled";
@@ -75,7 +84,10 @@ export type CloseCheckName = "trial_balance_balances" | "gl_inventory_equals_sto
 export interface CloseCheckRow { check: CloseCheckName; ok: boolean; detail: Record<string, unknown> }
 /** GET /periods/close-check, and the detail of a refused close. */
 export interface CloseCheck { through: string; as_of: string; ok: boolean; checks: CloseCheckRow[] }
-export interface CompanySettings { po_approval_threshold: string; bill_price_tolerance_pct: string; bill_price_tolerance_amount: string }
+export interface CompanySettings {
+  po_approval_threshold: string; bill_price_tolerance_pct: string; bill_price_tolerance_amount: string;
+  gstin: string | null; gst_state_code: string | null;   // the GST registration (roadmap 1.4)
+}
 export interface UserRow {
   id: number; email: string; role: string; active: boolean; mfa: boolean; invite_pending: boolean; invited_at: string | null;
 }

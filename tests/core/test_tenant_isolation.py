@@ -28,7 +28,7 @@ def test_lists_are_tenant_scoped_and_permissioned(client, world):
     po(client, w)
     other = login(client, "admin@acme.com")  # same tenant admin, sanity
     assert len(client.get("/purchase-orders", headers=other).json()) == 1
-    h2 = client.post("/auth/register-tenant", json={"company": "Other", "email": "o@o.com", "password": "supersecret1"})
+    h2 = client.post("/auth/register-tenant", json={"company": "Other", "email": "o@o.com", "password": "supersecret1", "gstin": "27AAPFU0939F1ZV"})
     assert h2.status_code == 201
     assert client.get("/purchase-orders", headers=login(client, "o@o.com")).json() == []
     assert client.get("/purchase-orders/1", headers=login(client, "o@o.com")).status_code == 404
@@ -44,7 +44,7 @@ def test_lists_are_tenant_scoped_and_permissioned(client, world):
 def test_cannot_reference_other_tenants_item_or_warehouse(client, world):
     a = world
     hb = signup(client, "B Co", "b@b.com")
-    b_item = client.post("/items", json={"sku": "BSTEEL", "name": "x", "kind": "raw"}, headers=hb).json()["id"]
+    b_item = client.post("/items", json={"sku": "BSTEEL", "name": "x", "kind": "raw", "gst_rate": "18"}, headers=hb).json()["id"]
     b_wh = client.post("/warehouses", json={"code": "B", "name": "b"}, headers=hb).json()["id"]
     line = lambda item: {"vendor_id": a["vendor"], "lines": [{"item_id": item, "qty": "999", "unit_price": "1"}]}
     assert client.post("/purchase-orders", headers=a["h"], json=line(b_item)).status_code == 404

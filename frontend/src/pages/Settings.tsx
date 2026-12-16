@@ -2,10 +2,11 @@ import { useState, type FormEvent } from "react";
 import { api } from "../api";
 import { compare, isMoney } from "../decimal";
 import { inr } from "../format";
+import { normaliseGstin } from "../gst";
 import type { CompanySettings } from "../types";
 import { ErrorBox, Page, useAction, useLoad } from "../ui";
 
-type Field = keyof CompanySettings;
+type Field = "po_approval_threshold" | "bill_price_tolerance_pct" | "bill_price_tolerance_amount";
 const FIELDS: { key: Field; label: string; hint: (v: string) => string }[] = [
   { key: "po_approval_threshold", label: "Purchase order approval limit (₹)",
     hint: (v) => `An approver may approve a supplier's orders up to ${inr(v)} in any 24 hours; above that an administrator must.` },
@@ -31,11 +32,15 @@ export default function Settings() {
 
 function SettingsForm({ saved, onSaved }: { saved: CompanySettings; onSaved: () => void }) {
   const [f, setF] = useState<CompanySettings>(saved);
+  const [gstin, setGstin] = useState(saved.gstin ?? "");
   const [done, setDone] = useState(false);
   const act = useAction();
   const changes = Object.fromEntries(FIELDS.filter(({ key }) => compare(f[key].trim(), saved[key], 2) !== 0)
     .map(({ key }) => [key, f[key].trim()])) as Partial<CompanySettings>;
-  const ok = FIELDS.every(({ key }) => valid(key, f[key]));
+  const g = normaliseGstin(gstin);
+  if (g !== "" && g !== saved.gstin) changes.gstin = g;
+  const gstinOk = g !== "" || saved.gstin === null;          // never emptied once set (a company from before 1.4 has none)
+  const ok = FIELDS.every(({ key }) => valid(key, f[key])) && gstinOk;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (await act.run((k) => api.changeCompanySettings(changes, k), `settings-${JSON.stringify(changes)}`)) { setDone(true); onSaved(); }
@@ -52,6 +57,14 @@ function SettingsForm({ saved, onSaved }: { saved: CompanySettings; onSaved: () 
             ? "Enter a percentage from 0 to 100, with at most 2 decimals." : "Enter an amount in rupees, with at most 2 decimals."}</span>
         </div>
       ))}
+      <div className="field">
+        <label htmlFor="gstin">GSTIN</label>
+        <input id="gstin" value={gstin} maxLength={20} aria-invalid={!gstinOk} aria-describedby="gstin-hint"
+               onChange={(e) => { setGstin(e.target.value); setDone(false); }} />
+        <span className="hint" id="gstin-hint">{!gstinOk ? "The company's GSTIN cannot be removed."
+          : saved.gst_state_code ? `Registered in state ${saved.gst_state_code}. Sales and bills compare it with each customer's and supplier's state.`
+          : "Not set yet: enter it before the next sales order or supplier bill."}</span>
+      </div>
       <ErrorBox error={act.error} />
       <button className="primary" disabled={!ok || Object.keys(changes).length === 0 || act.busy}>Save changes</button>
     </form>

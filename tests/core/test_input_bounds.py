@@ -18,7 +18,7 @@ def test_huge_order_total_is_422(client, world):
 
 def test_master_data_bounds(client, world):
     h = world["h"]
-    assert client.post("/items", headers=h, json={"sku": "X", "name": "n" * 201, "kind": "raw"}).status_code == 422
-    assert client.post("/items", headers=h, json={"sku": "X", "name": "n", "kind": "raw", "sale_price": "1e20"}).status_code == 422
+    assert client.post("/items", headers=h, json={"sku": "X", "name": "n" * 201, "kind": "raw", "gst_rate": "18"}).status_code == 422
+    assert client.post("/items", headers=h, json={"sku": "X", "name": "n", "kind": "raw", "sale_price": "1e20", "gst_rate": "18"}).status_code == 422
     assert client.post("/warehouses", headers=h, json={"code": "c" * 21, "name": "n"}).status_code == 422
     assert client.post("/sales-orders/1/payments", headers=h, json={"amount": "1e20"}).status_code == 422

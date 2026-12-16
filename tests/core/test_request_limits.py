@@ -26,7 +26,7 @@ def test_an_oversized_body_gets_413_before_authentication_and_the_endpoint_never
     r = client.post(f"/purchase-orders/{p['id']}/approve", headers=w["h"], content=big)   # takes no body at all
     assert r.status_code == 413 and r.json() == TOO_LARGE
     assert client.get(f"/purchase-orders/{p['id']}", headers=w["h"]).json()["status"] == "draft"
-    ok = client.post("/items", headers=w["h"], json={"sku": "NEW", "name": "New item", "kind": "raw"})
+    ok = client.post("/items", headers=w["h"], json={"sku": "NEW", "name": "New item", "kind": "raw", "gst_rate": "18"})
     assert ok.status_code == 201                                                 # normal requests unchanged
 
 

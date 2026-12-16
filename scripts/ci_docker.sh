@@ -143,7 +143,7 @@ if in_log api -- "-> 413\|rid=$RID413"; then fail "an oversized body reached the
 ok "1 MiB limit (declared and chunked), 6 MiB under /imports/; the API saw none of the refused bodies"
 
 echo "== the first admin; production settings"
-in_api api python -m app.bootstrap "CI Co" ci@example.com 'long-password-123' > /dev/null
+in_api api python -m app.bootstrap "CI Co" ci@example.com 'long-password-123' 27AAPFU0939F1ZV > /dev/null
 test "$(code -d 'username=ci@example.com&password=long-password-123' "$BASE/auth/login")" = 200 || fail "admin sign-in"
 grep -q '"mfa":"enrol"' "$work/answer" || fail "the admin is not asked to set up two-factor first"
 test "$(code "$BASE/docs")" = 404 || fail "the API docs are on in production"
@@ -152,7 +152,7 @@ test "$(code -H 'Content-Type: application/json' -d '{"email":"ci@example.com"}'
 ok "two-factor set up first, docs off, reset by email off"
 
 echo "== end-to-end smoke test through the proxy, from inside the API image (standard library only)"
-in_api -e BOOTSTRAP_TOTP_SECRET="$SMOKE_TOTP_SECRET" api python -m app.bootstrap "Smoke Co" smoke@example.com "$SMOKE_PASSWORD" > /dev/null
+in_api -e BOOTSTRAP_TOTP_SECRET="$SMOKE_TOTP_SECRET" api python -m app.bootstrap "Smoke Co" smoke@example.com "$SMOKE_PASSWORD" 27AAPFU0939F1ZV > /dev/null
 MSYS_NO_PATHCONV=1 docker compose exec -T api sh -c 'cat > /tmp/proxy-ca.pem' < "$work/cert.pem"   # the API image trusts the proxy's certificate
 MSYS_NO_PATHCONV=1 docker compose exec -T -e API_URL=https://proxy:8443 -e SSL_CERT_FILE=/tmp/proxy-ca.pem \
   -e SMOKE_EMAIL=smoke@example.com -e SMOKE_PASSWORD="$SMOKE_PASSWORD" -e SMOKE_TOTP_SECRET="$SMOKE_TOTP_SECRET" \

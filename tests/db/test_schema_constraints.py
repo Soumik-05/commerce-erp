@@ -179,9 +179,9 @@ def test_shipments_hold_only_what_the_code_writes_even_for_the_owner(client, wor
     assert client.post(f"/sales-orders/{so['id']}/confirm", headers=h).status_code == 200
     assert client.post(f"/sales-orders/{so['id']}/ship", headers=h).status_code == 200
     other = signup(client, "Other Co", "other@other.com")
-    theirs = client.post("/partners", headers=other, json={"kind": "customer", "name": "C"}).json()["id"]
+    theirs = client.post("/partners", headers=other, json={"kind": "customer", "name": "C", "state_code": "27"}).json()["id"]
     wh = client.post("/warehouses", headers=other, json={"code": "W", "name": "W"}).json()["id"]
-    item = client.post("/items", headers=other, json={"sku": "S", "name": "S", "kind": "raw"}).json()["id"]
+    item = client.post("/items", headers=other, json={"sku": "S", "name": "S", "kind": "raw", "gst_rate": "18"}).json()["id"]
     their_so = client.post("/sales-orders", headers=other, json={"customer_id": theirs, "warehouse_id": wh,
                            "lines": [{"item_id": item, "qty": "1", "unit_price": "1"}]}).json()["id"]
     with engine.connect() as c:

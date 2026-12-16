@@ -31,7 +31,7 @@ def user_id(email):
 
 def test_an_admin_without_two_factor_can_only_enrol(client):
     r = client.post("/auth/register-tenant", json={"company": "Acme Mfg", "email": "admin@acme.com",
-                                                   "password": "supersecret1"})
+                                                   "password": "supersecret1", "gstin": "27AAPFU0939F1ZV"})
     assert r.status_code == 201
     body = password_step(client, "admin@acme.com")
     assert set(body) == {"mfa", "mfa_token", "expires_in"} and body["mfa"] == "enrol"
@@ -144,7 +144,7 @@ def test_only_an_admin_of_the_same_company_resets_and_not_their_own(client, worl
 @BOTH_LIMITERS
 def test_failed_codes_at_enrolment_are_rate_limited(client, limiter_backend):
     client.post("/auth/register-tenant", json={"company": "Acme Mfg", "email": "admin@acme.com",
-                                               "password": "supersecret1"})
+                                               "password": "supersecret1", "gstin": "27AAPFU0939F1ZV"})
     ticket = password_step(client, "admin@acme.com")["mfa_token"]
     secret = client.post("/auth/login/enrol", json={"mfa_token": ticket}).json()["secret"]
     bad = f"{(int(fresh_code(secret)) + 1) % 10**6:06d}"
@@ -157,7 +157,7 @@ def test_failed_codes_at_enrolment_are_rate_limited(client, limiter_backend):
 
 def test_the_enrolment_answers_an_otpauth_uri_for_the_company_and_the_email(client):
     client.post("/auth/register-tenant", json={"company": "Acme & Sons", "email": "admin@acme.com",
-                                               "password": "supersecret1"})
+                                               "password": "supersecret1", "gstin": "27AAPFU0939F1ZV"})
     ticket = password_step(client, "admin@acme.com")["mfa_token"]
     r = client.post("/auth/login/enrol", json={"mfa_token": ticket}).json()
     assert re.fullmatch(r"otpauth://totp/Acme%20%26%20Sons:admin@acme\.com\?secret=[A-Z2-7]{32}&issuer=Acme%20%26%20Sons"

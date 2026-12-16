@@ -2,16 +2,45 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.audit import create_audited
+from decimal import Decimal
+
+from app.core.audit import audit, create_audited
 from app.core.context import Ctx
 from app.core.errors import DomainError
 
 from .models import Item
 
+_SCALE = {"gst_rate": Decimal("0.01"), "sale_price": Decimal("0.01"), "reorder_level": Decimal("0.0001")}
+
 
 def create_item(db: Session, ctx: Ctx, fields: dict) -> Item | None:
     """None if the SKU already exists (the transaction is rolled back)."""
     return create_audited(db, ctx, Item(tenant_id=ctx.tenant_id, **fields), "item")
+
+
+def _shown(field: str, value):
+    """A value as the audit log records it: numbers as strings at their column's scale."""
+    return str(Decimal(value).quantize(_SCALE[field])) if field in _SCALE and value is not None else value
+
+
+def update_item(db: Session, ctx: Ctx, item_id: int, changes: dict) -> Item:
+    """Changes an item's name, HSN code, GST rate, sale price or reorder level (master.write), the row locked; audits
+    the fields whose value changes, with old and new values. Documents already made keep the rate and HSN they were
+    computed with (roadmap 1.4). 404 for another company's item."""
+    item = db.scalar(select(Item).where(Item.id == item_id, Item.tenant_id == ctx.tenant_id).with_for_update()
+                     .execution_options(populate_existing=True))
+    if item is None:
+        raise DomainError(404, "Item not found")
+    done = {}
+    for field, value in changes.items():
+        old, new = _shown(field, getattr(item, field)), _shown(field, value)
+        if old != new:
+            setattr(item, field, value)
+            done[field] = {"from": old, "to": new}
+    if done:
+        db.flush()
+        audit(db, ctx, "item", item.id, "update", {"changes": done})
+    return item
 
 
 def list_items(db: Session, tenant_id: int):

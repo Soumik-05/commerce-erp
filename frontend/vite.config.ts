@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 const API = process.env.API_URL ?? "http://127.0.0.1:8000";
-const paths = ["/auth", "/me", "/company", "/users", "/items", "/partners", "/warehouses", "/boms", "/purchase-orders",
+const paths = ["/auth", "/me", "/company", "/users", "/items", "/partners", "/gst", "/warehouses", "/boms", "/purchase-orders",
   "/supplier-bills", "/sales-orders", "/production-orders", "/reports", "/periods", "/imports", "/dev", "/health"];
 
 // Served by the backend at /app (same origin as the API), so there is no CORS in production.

@@ -4,13 +4,17 @@ import zipfile
 
 import pytest
 
-from tests.conftest import book, login, signup
+from tests.conftest import book, gstin, login, signup
+
+ITEM_HEAD = ["sku", "name", "kind", "uom", "reorder_level", "sale_price", "hsn_code", "gst_rate"]
+WB = gstin("19")   # a supplier registered in West Bengal
 
 
 GOOD = dict(
-    Items=[["sku", "name", "kind", "uom", "reorder_level", "sale_price"],
-           ["STEEL", "Steel rod", "raw", "kg", 50, 0], ["BOLT", "Bolt", "raw", "pcs", 0, 0], ["WIDGET", "Widget", "finished", "pcs", 0, 500.5]],
-    Partners=[["kind", "name", "gstin"], ["vendor", "SteelCo", "19ABCDE1234F1Z5"], ["customer", "BuyerCo", None]],
+    Items=[ITEM_HEAD,
+           ["STEEL", "Steel rod", "raw", "kg", 50, 0, "7214", 18], ["BOLT", "Bolt", "raw", "pcs", 0, 0, None, 18],
+           ["WIDGET", "Widget", "finished", "pcs", 0, 500.5, "19059010", 5]],
+    Partners=[["kind", "name", "gstin", "state_code"], ["vendor", "SteelCo", WB, None], ["customer", "BuyerCo", None, "27"]],
     Warehouses=[["code", "name"], ["MAIN", "Main godown"]],
     BOMs=[["finished_sku", "output_qty", "component_sku", "qty"], ["WIDGET", 1, "STEEL", 2], ["WIDGET", 1, "BOLT", 4]],
     OpeningStock=[["sku", "warehouse_code", "qty", "unit_cost"], ["STEEL", "MAIN", 100, 10], ["BOLT", "MAIN", 400, 0.5]],
@@ -57,6 +61,10 @@ def test_commit_loads_everything_and_reconciles(client, admin):
     assert r["reconciliation"]["by_warehouse"] == [{"warehouse": "MAIN", "items": 2, "qty": "500.0000", "value": "1200.00"}]
     assert {i["sku"] for i in client.get("/items", headers=admin).json()} == {"STEEL", "BOLT", "WIDGET"}
     assert [p["name"] for p in client.get("/partners?kind=vendor", headers=admin).json()] == ["SteelCo"]
+    got = {i["sku"]: (i["hsn_code"], i["gst_rate"]) for i in client.get("/items", headers=admin).json()}
+    assert got == {"STEEL": ("7214", "18.00"), "BOLT": (None, "18.00"), "WIDGET": ("19059010", "5.00")}   # roadmap 1.4
+    got = {p["name"]: (p["gstin"], p["state_code"]) for p in client.get("/partners", headers=admin).json()}
+    assert got == {"SteelCo": (WB, "19"), "BuyerCo": (None, "27")}
     assert client.get("/reports/stock-ledger/reconcile", headers=admin).json()["consistent"]
     tb = {a["code"]: a for a in client.get("/reports/trial-balance", headers=admin).json()["accounts"]}
     assert tb["1200"]["balance"] == "1200.00" and tb["3000"]["balance"] == "-1200.00"
@@ -80,7 +88,7 @@ def test_reimporting_the_same_file_changes_nothing(client, admin):
 
 
 def test_one_bad_row_means_nothing_is_saved_and_all_problems_are_listed(client, admin):
-    bad = {**GOOD, "Items": GOOD["Items"] + [["BOLT", "dup", "raw", "pcs", 0, 0], ["X1", "", "weird", "pcs", "abc", -1]],
+    bad = {**GOOD, "Items": GOOD["Items"] + [["BOLT", "dup", "raw", "pcs", 0, 0, None, 18], ["X1", "", "weird", "pcs", "abc", -1, None, 18]],
            "OpeningStock": GOOD["OpeningStock"] + [["NOPE", "MAIN", 1, 1], ["STEEL", "ZZZ", 1.00001, 1]]}
     r = post(client, admin, "commit", book(**bad))
     j = r.json()
@@ -95,10 +103,25 @@ def test_one_bad_row_means_nothing_is_saved_and_all_problems_are_listed(client, 
 @pytest.mark.parametrize("sheets,needle", [
     ({"Items": [["sku", "name"], ["A", "b"]]}, "Missing column"),
     ({"Stuff": [["a"], [1]]}, "Unknown sheet"),
-    ({"Items": [["sku", "name", "kind", "uom", "reorder_level", "sale_price"], ["A", "a", "raw", "pcs", 0, "1e3"]]}, "sale_price"),
-    ({"Items": [["sku", "name", "kind", "uom", "reorder_level", "sale_price"], ["A", "a", "raw", "pcs", 0, 1.234]]}, "sale_price"),
-    ({"Items": [["sku", "name", "kind", "uom", "reorder_level", "sale_price"], ["A", "a", "raw", "pcs", 0, 0], ["B", "b", "finished", "pcs", 0, 0]],
+    ({"Items": [ITEM_HEAD, ["A", "a", "raw", "pcs", 0, "1e3", None, 18]]}, "sale_price"),
+    ({"Items": [ITEM_HEAD, ["A", "a", "raw", "pcs", 0, 1.234, None, 18]]}, "sale_price"),
+    ({"Items": [ITEM_HEAD, ["A", "a", "raw", "pcs", 0, 0, None, 18], ["B", "b", "finished", "pcs", 0, 0, None, 18]],
       "BOMs": [["finished_sku", "output_qty", "component_sku", "qty"], ["B", 1, "B", 1], ["A", 1, "A", 1]]}, "cannot contain itself"),
+    # roadmap 1.4: the rate is required, the HSN optional, partners need a state or a GSTIN naming it
+    ({"Items": [["sku", "name", "kind", "uom", "reorder_level", "sale_price"], ["A", "a", "raw", "pcs", 0, 0]]},
+     "Missing column(s): hsn_code, gst_rate"),
+    ({"Items": [ITEM_HEAD, ["A", "a", "raw", "pcs", 0, 0, None, None]]}, "gst_rate is required: a percentage from 0 to 40"),
+    ({"Items": [ITEM_HEAD, ["A", "a", "raw", "pcs", 0, 0, None, 40.01]]}, "gst_rate is required: a percentage from 0 to 40"),
+    ({"Items": [ITEM_HEAD, ["A", "a", "raw", "pcs", 0, 0, None, "12.345"]]}, "gst_rate is required: a percentage from 0 to 40"),
+    ({"Items": [ITEM_HEAD, ["A", "a", "raw", "pcs", 0, 0, "123", 5]]}, "hsn_code must have 4, 6 or 8 digits"),
+    ({"Partners": [["kind", "name", "gstin"], ["vendor", "V", None]]}, "Missing column(s): state_code"),
+    ({"Partners": [["kind", "name", "gstin", "state_code"], ["vendor", "V", None, None]]},
+     "A GST state code is needed (or a GSTIN, which names it)"),
+    ({"Partners": [["kind", "name", "gstin", "state_code"], ["vendor", "V", None, "25"]]}, "Not a GST state code: 25"),
+    ({"Partners": [["kind", "name", "gstin", "state_code"], ["vendor", "V", "27AAPFU0939F1ZW", None]]},
+     "This GSTIN's check character is wrong"),
+    ({"Partners": [["kind", "name", "gstin", "state_code"], ["vendor", "V", WB, "27"]]},
+     "This GSTIN is registered in state 19, not 27"),
 ])
 def test_validation_messages(client, admin, sheets, needle):
     r = post(client, admin, "preview", book(**sheets))
@@ -132,8 +155,19 @@ def test_bad_files_are_rejected_cleanly(client, admin):
 
 def test_import_is_tenant_scoped(client, admin):
     post(client, admin, "commit", book(**GOOD))
-    client.post("/auth/register-tenant", json={"company": "Other", "email": "o@o.com", "password": "supersecret1"})
-    other = login(client, "o@o.com")
+    other = signup(client, "Other", "o@o.com")
     r = post(client, other, "commit", book(**GOOD)).json()          # same SKUs are fine in another company
     assert r["ok"] and r["sheets"]["Items"]["create"] == 3
     assert len(client.get("/items", headers=other).json()) == 3 and len(client.get("/items", headers=admin).json()) == 3
+
+
+def test_the_sample_workbook_imports(client, admin):
+    """scripts/make_sample_import.py (README: try it locally) stays a valid import."""
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "scripts" / "make_sample_import.py"
+    spec = importlib.util.spec_from_file_location("make_sample_import", path)
+    sample = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sample)
+    r = post(client, admin, "preview", book(**sample.DATA)).json()
+    assert r["ok"], r["errors"]

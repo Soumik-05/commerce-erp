@@ -24,7 +24,7 @@ def test_completion_and_receipt_of_the_same_items_at_once_never_deadlock(client,
     receipt of both locked KIT and then PART. Run together, each waited on the other: PostgreSQL aborted one with a
     deadlock and the user got a 500. With one lock order (item, warehouse) both finish."""
     h, wh = world["h"], world["wh"]
-    item = lambda sku, kind: client.post("/items", headers=h, json={"sku": sku, "name": sku, "kind": kind}).json()["id"]
+    item = lambda sku, kind: client.post("/items", headers=h, json={"sku": sku, "name": sku, "kind": kind, "gst_rate": "18"}).json()["id"]
     kit, part = item("KIT", "finished"), item("PART", "raw")
     assert kit < part
     assert client.post("/boms", headers=h, json={"item_id": kit, "output_qty": "1", "lines": [

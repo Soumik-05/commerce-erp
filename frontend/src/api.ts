@@ -1,5 +1,5 @@
 import { ApiError, friendlyMessage } from "./errors";
-import type { Bill, BillIn, CloseCheck, CompanySettings, GrniRow, ImportReport, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss, Shipment,
+import type { Bill, BillIn, CloseCheck, CompanySettings, GrniRow, ImportReport, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss, Shipment, GstState,
   Receivable, SO, StockRow, TrialBalance, Warehouse } from "./types";
 
 /** The access token lives in memory only (R14): no script can read it from storage, and it is gone with the page.
@@ -130,9 +130,17 @@ export const api = {
   requestPasswordReset: (email: string) => request<{ detail: string }>("POST", "/auth/password-reset/request", { email }),
   confirmPasswordReset: (token: string, password: string) =>
     request<{ detail: string }>("POST", "/auth/password-reset/confirm", { token, password }),
-  createItem: (b: { sku: string; name: string; kind: string; uom: string; reorder_level: string; sale_price: string }) =>
+  createItem: (b: { sku: string; name: string; kind: string; uom: string; reorder_level: string; sale_price: string;
+                    gst_rate: string; hsn_code: string | null }) =>
     request<{ id: number }>("POST", "/items", b),
-  createPartner: (b: { kind: string; name: string; gstin: string | null }) => request<{ id: number }>("POST", "/partners", b),
+  /** Changes an item (roadmap 1.4: its GST rate and HSN code; documents already made keep theirs). */
+  updateItem: (id: number, changes: { name?: string; gst_rate?: string; hsn_code?: string | null; sale_price?: string }) =>
+    request<Item>("PATCH", `/items/${id}`, changes),
+  createPartner: (b: { kind: string; name: string; gstin: string | null; state_code: string | null }) =>
+    request<{ id: number }>("POST", "/partners", b),
+  updatePartner: (id: number, changes: { name?: string; gstin?: string | null; state_code?: string }) =>
+    request<Partner>("PATCH", `/partners/${id}`, changes),
+  gstStates: () => request<GstState[]>("GET", "/gst/states"),
   createWarehouse: (b: { code: string; name: string }) => request<{ id: number }>("POST", "/warehouses", b),
   importTemplate: () => request<Blob>("GET", "/imports/template"),
   importFile: (mode: "preview" | "commit", file: File) => {

@@ -158,23 +158,23 @@ def transcript(sql_log: list | None = None) -> str:
     call("health", "GET", "/health")
     call("no token", "GET", "/items")
     call("bad token", "GET", "/items", {"Authorization": "Bearer nope"})
-    call("signup A", "POST", "/auth/register-tenant", json={"company": "Acme", "email": "Admin@Acme.com", "password": "supersecret1"})
-    call("signup duplicate", "POST", "/auth/register-tenant", json={"company": "Acme 2", "email": "admin@acme.com", "password": "supersecret1"})
-    call("signup long password", "POST", "/auth/register-tenant", json={"company": "Acme 3", "email": "x@acme.com", "password": "p" * 73})
+    call("signup A", "POST", "/auth/register-tenant", json={"company": "Acme", "email": "Admin@Acme.com", "password": "supersecret1", "gstin": "27AAPFU0939F1ZV"})
+    call("signup duplicate", "POST", "/auth/register-tenant", json={"company": "Acme 2", "email": "admin@acme.com", "password": "supersecret1", "gstin": "27AAPFU0939F1ZV"})
+    call("signup long password", "POST", "/auth/register-tenant", json={"company": "Acme 3", "email": "x@acme.com", "password": "p" * 73, "gstin": "27AAPFU0939F1ZV"})
     call("login wrong password", "POST", "/auth/login", data={"username": "admin@acme.com", "password": "wrongwrong1"})
     a = token("admin@acme.com")
     call("me", "GET", "/me", a)
 
-    steel = j(call("item steel", "POST", "/items", a, json={"sku": "STEEL", "name": "Steel", "kind": "raw", "reorder_level": "500"}))["id"]
-    bolt = j(call("item bolt", "POST", "/items", a, json={"sku": "BOLT", "name": "Bolt", "kind": "raw", "uom": "pcs"}))["id"]
-    widget = j(call("item widget", "POST", "/items", a, json={"sku": "WIDGET", "name": "Widget", "kind": "finished", "sale_price": "500"}))["id"]
-    call("item duplicate", "POST", "/items", a, json={"sku": "STEEL", "name": "Steel again", "kind": "raw"})
-    call("item bad kind", "POST", "/items", a, json={"sku": "X", "name": "X", "kind": "liquid"})
-    call("item out of range", "POST", "/items", a, json={"sku": "Y", "name": "Y", "kind": "raw", "sale_price": "1e20"})
+    steel = j(call("item steel", "POST", "/items", a, json={"sku": "STEEL", "name": "Steel", "kind": "raw", "reorder_level": "500", "gst_rate": "18"}))["id"]
+    bolt = j(call("item bolt", "POST", "/items", a, json={"sku": "BOLT", "name": "Bolt", "kind": "raw", "uom": "pcs", "gst_rate": "18"}))["id"]
+    widget = j(call("item widget", "POST", "/items", a, json={"sku": "WIDGET", "name": "Widget", "kind": "finished", "sale_price": "500", "gst_rate": "18"}))["id"]
+    call("item duplicate", "POST", "/items", a, json={"sku": "STEEL", "name": "Steel again", "kind": "raw", "gst_rate": "18"})
+    call("item bad kind", "POST", "/items", a, json={"sku": "X", "name": "X", "kind": "liquid", "gst_rate": "18"})
+    call("item out of range", "POST", "/items", a, json={"sku": "Y", "name": "Y", "kind": "raw", "sale_price": "1e20", "gst_rate": "18"})
     wh = j(call("warehouse", "POST", "/warehouses", a, json={"code": "MAIN", "name": "Main"}))["id"]
     call("warehouse duplicate", "POST", "/warehouses", a, json={"code": "MAIN", "name": "Main again"})
-    vendor = j(call("vendor", "POST", "/partners", a, json={"kind": "vendor", "name": "SteelCo", "gstin": "19ABCDE1234F1Z5"}))["id"]
-    cust = j(call("customer", "POST", "/partners", a, json={"kind": "customer", "name": "BuyerCo"}))["id"]
+    vendor = j(call("vendor", "POST", "/partners", a, json={"kind": "vendor", "name": "SteelCo", "gstin": "19ABCDE1234F1ZX"}))["id"]
+    cust = j(call("customer", "POST", "/partners", a, json={"kind": "customer", "name": "BuyerCo", "state_code": "27"}))["id"]
     call("bom bad: raw item", "POST", "/boms", a, json={"item_id": steel, "lines": [{"component_id": bolt, "qty": "1"}]})
     call("bom bad: missing item", "POST", "/boms", a, json={"item_id": widget, "lines": [{"component_id": 999, "qty": "1"}]})
     call("bom", "POST", "/boms", a, json={"item_id": widget, "output_qty": "1", "lines": [
@@ -191,7 +191,7 @@ def transcript(sql_log: list | None = None) -> str:
     call("user duplicate", "POST", "/users", a, json={"email": "P1@acme.com", "password": "supersecret1", "role": "sales"})
     p1, p2, w1, s1, acc = (token(e) for e in ("p1@acme.com", "p2@acme.com", "w1@acme.com", "s1@acme.com", "acc@acme.com"))
     call("me purchaser", "GET", "/me", p1)
-    call("purchaser cannot create items", "POST", "/items", p1, json={"sku": "Z", "name": "Z", "kind": "raw"})
+    call("purchaser cannot create items", "POST", "/items", p1, json={"sku": "Z", "name": "Z", "kind": "raw", "gst_rate": "18"})
 
     po_body = {"vendor_id": vendor, "lines": [{"item_id": steel, "qty": "100", "unit_price": "10.5"},
                                               {"item_id": bolt, "qty": "400", "unit_price": "1"}]}
@@ -280,7 +280,7 @@ def transcript(sql_log: list | None = None) -> str:
     call("report forbidden", "GET", "/reports/trial-balance", s1)
     call("audit forbidden", "GET", "/reports/audit", acc)
 
-    call("signup B", "POST", "/auth/register-tenant", json={"company": "Bravo", "email": "admin@bravo.com", "password": "supersecret1"})
+    call("signup B", "POST", "/auth/register-tenant", json={"company": "Bravo", "email": "admin@bravo.com", "password": "supersecret1", "gstin": "27AAPFU0939F1ZV"})
     b = token("admin@bravo.com")
     call("B sees no items", "GET", "/items", b)
     call("B cannot read A's PO", "GET", f"/purchase-orders/{po['id']}", b)

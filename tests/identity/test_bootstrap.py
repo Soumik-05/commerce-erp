@@ -13,14 +13,17 @@ from app.core.audit import AuditLog
 from app.core.db import SessionLocal
 from app.modules.identity.models import User
 
-from tests.conftest import APP_DB_URL, REFUSED_SECRETS, ROOT, assert_secret_not_in, login, login_response
+from tests.conftest import (APP_DB_URL, COMPANY_GSTIN, REFUSED_SECRETS, ROOT, assert_secret_not_in, login,
+                            login_response)
 
 SECRET = base64.b32encode(b"0123456789abcdefghij").decode()   # 20 bytes, as the README's command makes them
 BACKUP = re.compile(r"\b[0-9a-hjkmnp-tv-z]{4}(?:-[0-9a-hjkmnp-tv-z]{4}){3}\b")
 
 
-def bootstrap(*args, **env):
+def bootstrap(*args, gstin=COMPANY_GSTIN, **env):
+    """python -m app.bootstrap company email password gstin (the GSTIN last, roadmap 1.4; None leaves it out)."""
     env = {**{k: v for k, v in os.environ.items() if k != "BOOTSTRAP_TOTP_SECRET"}, "DATABASE_URL": APP_DB_URL, **env}
+    args = [*args, gstin] if gstin is not None else list(args)
     return subprocess.run([sys.executable, "-m", "app.bootstrap", *args], cwd=ROOT, env=env, capture_output=True,
                           text=True, timeout=120)
 
@@ -73,3 +76,20 @@ def test_without_a_secret_the_admin_enrols_at_the_first_sign_in(client):
     r = client.post("/auth/login", data={"username": "admin@acme.com", "password": "supersecret1"})
     assert r.json()["mfa"] == "enrol"
     assert len(login_response(client, "admin@acme.com").json()["backup_codes"]) == 10
+
+
+def test_the_company_gets_the_gstin_given_and_its_state(client):
+    """Roadmap 1.4: the GSTIN is the 4th argument, checked like signup's; the state comes from it."""
+    r = bootstrap("Acme Mfg", "admin@acme.com", "supersecret1", gstin=" 27aapfu0939f1zv ", BOOTSTRAP_TOTP_SECRET="")
+    assert r.returncode == 0, r.stdout + r.stderr
+    from app.modules.identity.models import Tenant
+    with SessionLocal() as db:
+        assert db.execute(sa.select(Tenant.gstin, Tenant.gst_state_code)).one() == (COMPANY_GSTIN, "27")
+
+
+@pytest.mark.parametrize("gstin, says", [(None, "python -m app.bootstrap"),
+                                         ("27AAPFU0939F1ZW", "This GSTIN's check character is wrong")])
+def test_without_a_valid_gstin_nothing_is_created(client, gstin, says):
+    r = bootstrap("Acme Mfg", "admin@acme.com", "supersecret1", gstin=gstin, BOOTSTRAP_TOTP_SECRET="")
+    assert r.returncode != 0 and says in r.stderr, r.stdout + r.stderr
+    assert users() == []

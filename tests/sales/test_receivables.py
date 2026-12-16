@@ -29,7 +29,7 @@ def test_receivables_list_open_invoices_with_due_dates_and_equal_the_account(cli
     w = world
     acct = user(client, w, "acct@acme.com", "accountant")
     quick = client.post("/partners", headers=w["h"], json={"kind": "customer", "name": "QuickPay",
-                                                           "payment_terms_days": 15}).json()["id"]
+                                                           "payment_terms_days": 15, "state_code": "27"}).json()["id"]
     books_at("2026-11-01T06:30:00+00:00")
     stock_up(client, w)
     make_widgets(client, w, "10")

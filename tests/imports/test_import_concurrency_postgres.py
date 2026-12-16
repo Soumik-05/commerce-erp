@@ -27,9 +27,9 @@ def book(**sheets) -> bytes:
     return out.getvalue()
 
 
-ITEMS = ["sku", "name", "kind", "uom", "reorder_level", "sale_price"]
-FULL = book(Items=[ITEMS, ["STEEL", "Steel rod", "raw", "kg", 50, 0], ["BOLT", "Bolt", "raw", "pcs", 0, 0]],
-            Partners=[["kind", "name", "gstin"], ["vendor", "SteelCo", None]],
+ITEMS = ["sku", "name", "kind", "uom", "reorder_level", "sale_price", "hsn_code", "gst_rate"]
+FULL = book(Items=[ITEMS, ["STEEL", "Steel rod", "raw", "kg", 50, 0, None, 18], ["BOLT", "Bolt", "raw", "pcs", 0, 0, None, 18]],
+            Partners=[["kind", "name", "gstin", "state_code"], ["vendor", "SteelCo", None, "27"]],
             Warehouses=[["code", "name"], ["MAIN", "Main godown"]],
             OpeningStock=[["sku", "warehouse_code", "qty", "unit_cost"], ["STEEL", "MAIN", 100, 10], ["BOLT", "MAIN", 400, 0.5]])
 
@@ -78,8 +78,8 @@ def test_two_commits_of_one_file_at_once_give_one_load_and_one_unchanged(client)
 
 def test_an_import_racing_a_receipt_never_records_opening_stock_after_it(client):
     h = signup(client)
-    master = book(Items=[ITEMS, ["STEEL", "Steel rod", "raw", "kg", 50, 0]],
-                  Partners=[["kind", "name", "gstin"], ["vendor", "SteelCo", None]],
+    master = book(Items=[ITEMS, ["STEEL", "Steel rod", "raw", "kg", 50, 0, None, 18]],
+                  Partners=[["kind", "name", "gstin", "state_code"], ["vendor", "SteelCo", None, "27"]],
                   Warehouses=[["code", "name"], ["MAIN", "Main godown"]])
     r = client.post("/imports/commit", headers=h, files={"file": ("m.xlsx", master, "application/octet-stream")})
     assert r.status_code == 200 and r.json()["committed"]

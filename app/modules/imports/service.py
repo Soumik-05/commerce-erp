@@ -11,6 +11,7 @@ from openpyxl import Workbook, load_workbook
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core import gst
 from app.core.audit import audit
 from app.core.context import Ctx
 from app.core.errors import DomainError
@@ -24,8 +25,8 @@ MAX_BYTES, MAX_ROWS, MAX_ERRORS = 5 * 1024 * 1024, 5000, 200
 IMPORT_LOCK = 1229803599  # "IMPO": the advisory lock key space of committing imports, one lock per company
 CENT = Decimal("0.01")
 SHEETS: dict[str, list[str]] = {
-    "Items": ["sku", "name", "kind", "uom", "reorder_level", "sale_price"],
-    "Partners": ["kind", "name", "gstin"],
+    "Items": ["sku", "name", "kind", "uom", "reorder_level", "sale_price", "hsn_code", "gst_rate"],
+    "Partners": ["kind", "name", "gstin", "state_code"],
     "Warehouses": ["code", "name"],
     "BOMs": ["finished_sku", "output_qty", "component_sku", "qty"],
     "OpeningStock": ["sku", "warehouse_code", "qty", "unit_cost"],
@@ -33,6 +34,7 @@ SHEETS: dict[str, list[str]] = {
 README = [
     "Fill the sheets you need and leave the others empty. Do not rename sheets or column headings.",
     "Items: kind is raw or finished. Partners: kind is vendor or customer. BOMs: one row per component; repeat finished_sku and output_qty on each row.",
+    "GST: every item needs gst_rate, a percentage from 0 to 40 with at most 2 decimals (for example 0, 5, 18 or 40); hsn_code is optional (4, 6 or 8 digits). Partners need state_code, the 2-digit GST state code (27 for Maharashtra), or a gstin, which names it.",
     "OpeningStock: stock you hold today, per item and warehouse. It can only be loaded before any other stock movement for that item.",
     "Quantities allow 4 decimals, money 2 decimals (unit_cost 4). Importing the same file twice changes nothing.",
 ]
@@ -167,6 +169,8 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
         sku, name, kind, uom = v["sku"], v["name"], v["kind"].lower(), v["uom"] or "pcs"
         rl = _dec(v["reorder_level"] or "0", 4, 14, False)
         sp = _dec(v["sale_price"] or "0", 2, 14, False)
+        rate = _dec(v["gst_rate"], 2, 4, False) if v["gst_rate"] else None
+        hsn = v["hsn_code"] or None
         problems = []
         if not sku or len(sku) > 50: problems.append("sku is required (max 50)")
         if not name or len(name) > 200: problems.append("name is required (max 200)")
@@ -174,6 +178,9 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
         if len(uom) > 10: problems.append("uom is too long (max 10)")
         if rl is None: problems.append("reorder_level must be a number with up to 4 decimals")
         if sp is None: problems.append("sale_price must be a number with up to 2 decimals")
+        if rate is None or not gst.valid_rate(rate):
+            problems.append("gst_rate is required: a percentage from 0 to 40 with at most 2 decimals")
+        if hsn is not None and not gst.valid_hsn(hsn): problems.append("hsn_code must have 4, 6 or 8 digits")
         if sku in seen: problems.append(f"Duplicate sku {sku} in this file")
         if problems:
             rep.err("Items", n, "; ".join(problems)); continue
@@ -183,7 +190,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
             if items[sku].kind != kind:
                 rep.err("Items", n, f"{sku} already exists as {items[sku].kind}; kind cannot change")
         else:
-            rep.sheets["Items"]["create"] += 1; plan["items"].append((sku, name, kind, uom, rl, sp))
+            rep.sheets["Items"]["create"] += 1; plan["items"].append((sku, name, kind, uom, rl, sp, rate, hsn))
 
     def kind_of(sku):
         return items[sku].kind if sku in items else new_kind.get(sku)
@@ -191,9 +198,12 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     # ---- Partners
     seen = set()
     for n, v in rows.get("Partners", []):
-        kind, name, gstin = v["kind"].lower(), v["name"], v["gstin"] or None
-        if kind not in ("vendor", "customer") or not name or len(name) > 200 or (gstin and len(gstin) > 20):
-            rep.err("Partners", n, "kind must be vendor or customer; name is required (max 200); gstin max 20"); continue
+        kind, name = v["kind"].lower(), v["name"]
+        if kind not in ("vendor", "customer") or not name or len(name) > 200:
+            rep.err("Partners", n, "kind must be vendor or customer; name is required (max 200)"); continue
+        gstin, state, problem = partners.gst_problem(v["gstin"] or None, v["state_code"] or None)
+        if problem:
+            rep.err("Partners", n, problem); continue
         key = (kind, name.lower())
         if key in seen:
             rep.err("Partners", n, f"Duplicate {kind} {name} in this file"); continue
@@ -201,7 +211,7 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
         if key in partner_keys:
             rep.sheets["Partners"]["unchanged"] += 1
         else:
-            rep.sheets["Partners"]["create"] += 1; plan["partners"].append((kind, name, gstin))
+            rep.sheets["Partners"]["create"] += 1; plan["partners"].append((kind, name, gstin, state))
 
     # ---- BOMs
     groups: dict[str, dict] = {}
@@ -261,10 +271,11 @@ def run_import(db: Session, ctx: Ctx, data: bytes, commit: bool) -> dict:
     # ---- write everything in ONE transaction
     for code, name in plan["warehouses"]:
         whs[code] = inventory.add_warehouse(db, t, code, name)
-    for sku, name, kind, uom, rl, sp in plan["items"]:
-        items[sku] = catalog.add_item(db, t, sku=sku, name=name, kind=kind, uom=uom, reorder_level=rl, sale_price=sp)
-    for kind, name, gstin in plan["partners"]:
-        partners.add_partner(db, t, kind, name, gstin)
+    for sku, name, kind, uom, rl, sp, rate, hsn in plan["items"]:
+        items[sku] = catalog.add_item(db, t, sku=sku, name=name, kind=kind, uom=uom, reorder_level=rl, sale_price=sp,
+                                      gst_rate=rate, hsn_code=hsn)
+    for kind, name, gstin, state in plan["partners"]:
+        partners.add_partner(db, t, kind, name, gstin, state)
     db.flush()
     for fin, oq, lines in plan["boms"]:
         production.add_bom(db, t, items[fin].id, oq, [(items[c].id, q) for c, q in lines.items()])

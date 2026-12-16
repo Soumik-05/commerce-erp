@@ -191,7 +191,7 @@ def test_the_same_supplier_invoice_is_recorded_once(client, w):
         assert refused(bill(client, w, b, ref=ref, steel=("10", "10")), 409, DUPLICATE) == \
             {"bill_id": first["id"], "number": first["number"]}, ref
     assert posting_counts() == counts
-    other = client.post("/partners", headers=w["h"], json={"kind": "vendor", "name": "Other Steel"}).json()["id"]
+    other = client.post("/partners", headers=w["h"], json={"kind": "vendor", "name": "Other Steel", "state_code": "27"}).json()["id"]
     elsewhere = received(client, w, vendor=other)
     r = bill(client, w, elsewhere, ref="INV-001", steel=("10", "10"))           # another supplier's INV-001
     assert r.status_code == 201 and r.json()["vendor_ref"] == "INV-001"
@@ -204,7 +204,7 @@ def test_the_same_supplier_invoice_is_recorded_once(client, w):
 
 def test_a_bill_has_its_supplier_date_and_a_due_date(client, w):
     slow = client.post("/partners", headers=w["h"], json={"kind": "vendor", "name": "Slow Pay",
-                                                           "payment_terms_days": 45}).json()["id"]
+                                                           "payment_terms_days": 45, "state_code": "27"}).json()["id"]
     po = received(client, w, vendor=slow)
     got = bill(client, w, po, ref="S1", bill_date="2026-12-01", steel=("10", "10")).json()
     assert (got["bill_date"], got["due_date"], got["posting_date"]) == ("2026-12-01", "2027-01-15", TODAY)
@@ -573,7 +573,7 @@ def test_the_grni_report_lists_what_is_received_and_not_billed_and_equals_the_ac
     old = received(client, w, got={})
     before_bills(client, w, old, steel="7")                 # credited AP before bills: not in GRNI
     assert grni(client, w["h"]) == {"lines": [], "total": "0.00", "account_balance": "0.00"}
-    other = client.post("/partners", headers=w["h"], json={"kind": "vendor", "name": "Other Steel"}).json()["id"]
+    other = client.post("/partners", headers=w["h"], json={"kind": "vendor", "name": "Other Steel", "state_code": "27"}).json()["id"]
     a = received(client, w, got={"steel": "30", "bolt": "400"})
     receive(client, w, a, steel="30")
     assert bill(client, w, a, ref="A1", steel=("40", "10.20"), bolt=("400", "1")).json()["status"] == "posted"
@@ -627,7 +627,7 @@ def payables(client, h):
 def test_payables_list_open_bills_oldest_due_paid_first_and_equal_the_account(client, w, before_bills):
     acct = user(client, w, "acct@acme.com", "accountant")
     slow = client.post("/partners", headers=w["h"], json={"kind": "vendor", "name": "Slow Steel",
-                                                          "payment_terms_days": 45}).json()["id"]
+                                                          "payment_terms_days": 45, "state_code": "27"}).json()["id"]
     a = received(client, w, got={})
     before_bills(client, w, a, steel="60")                      # 600.00 payable from before bills, due 12 Jan
     receive(client, w, a, steel="40")

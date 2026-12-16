@@ -47,6 +47,15 @@ const KNOWN: Record<string, string> = {
   "This order's stock is reserved at another warehouse":
     "This order's stock is reserved at another warehouse. Ship it from the order's own warehouse.",
   "Shipment not found": "That shipment wasn't found on this order.",
+  "A GSTIN has 15 characters": "A GSTIN has 15 characters: 2 digits for the state, the 10-character PAN, then 3 more.",
+  "This is not a GSTIN": "This isn't a GSTIN: 2 digits for the state, the 10-character PAN, a digit or letter, Z, and a check character.",
+  "This GSTIN's state code is not valid": "This GSTIN's first two digits are not a GST state code. Check it against the registration certificate.",
+  "This GSTIN's check character is wrong":
+    "This GSTIN has a typing mistake: its last character does not match the rest. Check it against the registration certificate.",
+  "A GST state code is needed (or a GSTIN, which names it)": "Choose the state, or enter the GSTIN (which names the state).",
+  "The company's GSTIN cannot be removed": "The company's GSTIN cannot be removed. Enter the new one instead.",
+  "Item not found": "That item wasn't found. It may have been removed.",
+  "Partner not found": "That supplier or customer wasn't found. It may have been removed.",
   "Customer not found": "That customer wasn't found. It may have been removed.",
   "Warehouse not found": "That warehouse wasn't found. It may have been removed.",
   "Sales order not found": "That sales order wasn't found.",
@@ -108,6 +117,9 @@ const PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^Cannot (?:release|complete) an order in status (\w+)$/,
    (m) => `This order has already moved on: it is ${m[1]} now. Reload the page to see where it is.`],
   [/^Order is (\w+), expected (\w+)$/, (m) => `This order has already moved on: it is ${m[1]} now. Reload the page to see where it is.`],
+  [/^This GSTIN is registered in state (\d+), not (\d+)$/,
+   (m) => `This GSTIN is registered in state ${m[1]}, not ${m[2]}. Choose state ${m[1]}, or check the GSTIN.`],
+  [/^Not a GST state code: (.+)$/, (m) => `${m[1]} is not a GST state code. Choose a state from the list.`],
   [/^Only a held bill can be (?:approved|rejected) \(this one is (\w+)\)$/,
    (m) => `This bill has already been dealt with: it is ${m[1]} now. Reload the page to see it.`],
 ];

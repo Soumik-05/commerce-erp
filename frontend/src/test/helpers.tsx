@@ -28,12 +28,15 @@ export const PO = {
   lines: [{ id: 11, item_id: 5, qty: "10.0000", unit_price: "10.00", received_qty: "4.0000", billed_qty: "0.0000" },
           { id: 12, item_id: 6, qty: "3.0000", unit_price: "1.00", received_qty: "0.0000", billed_qty: "0.0000" }],
 };
-export const ITEMS = [{ id: 5, sku: "STEEL", name: "Steel rod", kind: "raw", uom: "pcs" }, { id: 6, sku: "BOLT", name: "Bolt", kind: "raw", uom: "pcs" }];
+export const ITEMS = [{ id: 5, sku: "STEEL", name: "Steel rod", kind: "raw", uom: "pcs", gst_rate: "18.00", hsn_code: "7214" },
+                      { id: 6, sku: "BOLT", name: "Bolt", kind: "raw", uom: "pcs", gst_rate: "18.00", hsn_code: null }];
 export const WAREHOUSES = [{ id: 3, code: "MAIN", name: "Main" }];
 
-export const WIDGET = { id: 8, sku: "WIDGET", name: "Widget", kind: "finished", uom: "pcs", sale_price: "500.00" };
-export const CUSTOMERS = [{ id: 2, kind: "customer", name: "BuyerCo", gstin: null, payment_terms_days: 30 }];
-export const VENDORS = [{ id: 1, kind: "vendor", name: "SteelCo", gstin: null, payment_terms_days: 30 }];
+export const WIDGET = { id: 8, sku: "WIDGET", name: "Widget", kind: "finished", uom: "pcs", sale_price: "500.00", gst_rate: "5.00", hsn_code: "19059010" };
+export const CUSTOMERS = [{ id: 2, kind: "customer", name: "BuyerCo", gstin: null, state_code: "27", b2b: false, payment_terms_days: 30 }];
+export const VENDORS = [{ id: 1, kind: "vendor", name: "SteelCo", gstin: "19ABCDE1234F1ZX", state_code: "19", b2b: true, payment_terms_days: 30 }];
+/** GET /gst/states (a few of them). */
+export const STATES = [{ code: "19", name: "West Bengal" }, { code: "27", name: "Maharashtra" }, { code: "29", name: "Karnataka" }];
 export const SO = {
   id: 9, number: "SO-00009", customer_id: 2, warehouse_id: 3, status: "draft", net_total: "1000.00", tax_total: "180.00",
   total: "1180.00", paid: "0.00", due: "1180.00",

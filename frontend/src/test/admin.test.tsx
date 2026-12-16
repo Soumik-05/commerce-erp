@@ -67,10 +67,12 @@ describe("master data screen", () => {
     await userEvent.clear(price); await userEvent.type(price, "10.555");
     expect(screen.getByRole("button", { name: "Add item" })).toBeDisabled();            // 3 decimals on money
     await userEvent.clear(price); await userEvent.type(price, "10.5");
+    await userEvent.type(screen.getByLabelText("GST rate (%)"), "18");
     await userEvent.click(screen.getByRole("button", { name: "Add item" }));
     await screen.findByLabelText("SKU");
     const post = calls.find((c) => c.method === "POST" && c.url === "/items")!;
-    expect(post.body).toEqual({ sku: "STEEL", name: "Steel rod", kind: "raw", uom: "pcs", reorder_level: "0", sale_price: "10.5" });
+    expect(post.body).toEqual({ sku: "STEEL", name: "Steel rod", kind: "raw", uom: "pcs", reorder_level: "0", sale_price: "10.5",
+                               gst_rate: "18", hsn_code: null });
     expect((screen.getByLabelText("SKU") as HTMLInputElement).value).toBe("");           // form cleared after success
   });
 
@@ -79,6 +81,7 @@ describe("master data screen", () => {
     items();
     await userEvent.type(await screen.findByLabelText("SKU"), "STEEL");
     await userEvent.type(screen.getByLabelText("Name"), "Steel rod");
+    await userEvent.type(screen.getByLabelText("GST rate (%)"), "18");
     await userEvent.click(screen.getByRole("button", { name: "Add item" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("An item with this SKU already exists");
   });

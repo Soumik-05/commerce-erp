@@ -99,6 +99,20 @@ def one_of(table: str, column: str, values: tuple[str, ...]) -> CheckConstraint:
     return CheckConstraint(f"{column} IN ({listed})", name=f"ck_{table}_{column}")
 
 
+def pg_check(sql: str, name: str) -> CheckConstraint:
+    """A CHECK that only PostgreSQL builds: a regular expression (`~`), which SQLite (dev only, create_all) cannot
+    parse. The models still list it, so tests/db/test_schema_constraints.py compares it with the database."""
+    return CheckConstraint(sql, name=name).ddl_if(dialect="postgresql")
+
+
+def gst_state_check(table: str, column: str) -> CheckConstraint:
+    """CHECK that column holds a GST state code a place of supply can have (app.core.gst.STATES), or NULL. A change
+    to that list comes with a migration that replaces the CHECK."""
+    from .gst import STATES
+    listed = ", ".join(f"'{v}'" for v in STATES)
+    return CheckConstraint(f"{column} IN ({listed})", name=f"ck_{table}_{column}")
+
+
 def tenant_unique(table):
     return UniqueConstraint("tenant_id", "id", name=f"uq_{table}_tenant_id")
 

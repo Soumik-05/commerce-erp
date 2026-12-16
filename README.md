@@ -267,7 +267,7 @@ concurrent-approval race:
     export TLS_CERT_FILE=/path/fullchain.pem TLS_KEY_FILE=/path/privkey.pem   # required: see "Behind the proxy" below
     docker compose up --build    # migrate: alembic as the owner; roles: db/roles.sql as the owner; then the API as erp_app,
                                  # reached only through the proxy on https://<host> (HTTPS_PORT, default 443)
-    docker compose exec api python -m app.bootstrap "Company" admin@example.com 'long-password'   # first admin
+    docker compose exec api python -m app.bootstrap "Company" admin@example.com 'long-password' <GSTIN>   # first admin
     # (they set up two-factor at their first sign-in; see "Two-factor authentication")
     # Without compose: as the owner run `alembic upgrade head` and
     #   psql -X -v ON_ERROR_STOP=1 -v app_password="$APP_DB_PASSWORD" -f db/roles.sql -d "$OWNER_URL"
@@ -323,7 +323,7 @@ Then, in one PowerShell window (the settings last as long as the window):
     $env:MFA_ENCRYPTION_KEY = python -c "import secrets; print(secrets.token_hex(32))"
     $env:EMAIL_BACKEND = "outbox"; $env:RATE_LIMIT_BACKEND = "memory"; $env:PUBLIC_URL = "http://localhost:8001"
     python -m alembic upgrade head
-    python -m app.bootstrap "Demo Foods" admin@example.com "demo-password-1"
+    python -m app.bootstrap "Demo Foods" admin@example.com "demo-password-1" 27AAPFU0939F1ZV   # a sample GSTIN
     python scripts/make_sample_import.py "$env:TEMP\sample_import.xlsx"
     python -m uvicorn app.main:app --port 8001
 
@@ -447,7 +447,7 @@ the `admin` and `approver` roles; optional for the others.
     `python -c "import base64, secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())"`
   - Locally: add `SMOKE_TOTP_SECRET=<value>` to `.env`, load it into the shell (`set -a; . ./.env; set +a`), and
     create the smoke admin with that secret: `docker compose exec -e BOOTSTRAP_TOTP_SECRET="$SMOKE_TOTP_SECRET" api
-    python -m app.bootstrap "Smoke Co" smoke@example.com '<password>'` (it prints the backup codes once; the secret
+    python -m app.bootstrap "Smoke Co" smoke@example.com '<password>' <GSTIN>` (it prints the backup codes once; the secret
     is read from the environment, never from the command line). For an admin that already exists, set
     `SMOKE_TOTP_SECRET` to the secret its enrolment screen shows instead.
   - CI: nothing to set. The docker job creates a smoke admin in its throwaway stack under a secret made for that run
@@ -496,6 +496,22 @@ fails the suite if code crosses these lines.
 - Partners have `payment_terms_days` (whole days, 0-365, default 30; `POST /partners`, listed by `GET /partners`):
   a supplier bill is due its bill date plus its supplier's terms unless the bill gives a due date. The Excel import
   leaves the default.
+- GST master data (roadmap 1.4):
+  - The company's GSTIN: required at signup (`gstin`) and by `python -m app.bootstrap` (its last argument); `GET` and
+    `PATCH /company/settings` give and change it (`gstin`; its `gst_state_code` follows: the first two digits). It is
+    never removed. A GSTIN is checked by format, state code and check character (422 naming what is wrong) and stored
+    upper case without spaces.
+  - Items: `gst_rate` is required (a percentage from 0 to 40 with at most 2 decimals; no default and no slab list:
+    GST 2.0 has 0, 5, 18 and 40 % and special rates such as 0.25 and 3 %), `hsn_code` optional (4, 6 or 8 digits).
+    `PATCH /items/{id}` (`master.write`) changes `name`, `hsn_code`, `gst_rate`, `sale_price` and `reorder_level`,
+    audited; documents already made keep the rate and HSN they were computed with.
+  - Partners: `state_code` (the GST state: a customer's place of supply, the state a supplier charges from) and an
+    optional `gstin`; with a GSTIN the state comes from it and must agree when both are given. `b2b` is true for a
+    partner with a GSTIN. `PATCH /partners/{id}` (`master.write`) changes `name`, `gstin`, `state_code` and
+    `payment_terms_days`, audited. `GET /gst/states`: the valid state codes with their names (25 and 28, retired, and
+    99 are not among them).
+  - Existing data: the migration gave every item its company's former flat rate and no HSN, normalised partners'
+    GSTINs and gave those with a valid one its state; it stops, changing nothing, on a GSTIN it cannot read.
 - `GET /reports/journals` (`reports.read`; `from`, `to` as YYYY-MM-DD, both included; `ref_type`; `limit`/`offset`):
   journal entries, newest first, each with its lines (account code and name, debit, credit), who posted it
   (`posted_by`, an email; null before 0.2.6), and `reverses_id` / `reversed_by_id`.
@@ -520,6 +536,8 @@ Opening stock goes through the stock ledger (`Dr Inventory / Cr 3000 Opening Bal
 stock movements (checked again under the stock row locks, so a receipt that lands mid-import makes it a 409 and nothing is saved), and the
 commit returns a reconciliation (stock value vs the books, per warehouse). Commits of one company run one at a time (PostgreSQL advisory
 lock), so the same file committed twice at once loads once. Limits: .xlsx only, 5 MB, 5000 rows per sheet.
+Items need `gst_rate` (0 to 40) and may give `hsn_code`; Partners need `state_code` or a `gstin` (roadmap 1.4). Type an HSN
+code with leading zeros as text, or Excel drops them.
 `python scripts/make_sample_import.py out.xlsx` writes a valid sample (fake data). Not done: updating existing records from a file (existing ones are left as they are).
 
 ## Frontend (`frontend/`, React + TypeScript + Vite)
