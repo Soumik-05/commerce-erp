@@ -136,7 +136,7 @@ live("UI client against the live backend", () => {
     expect([made.status, made.cost]).toEqual(["completed", "100.00"]);
     expect((await api.listMOs("completed")).map((o) => o.id)).toEqual([mo.id]);
 
-    // Sell 3 at 500, ship 1 then the rest (roadmap 1.3), invoice, get paid.
+    // Sell 3 at 500, ship 1 and invoice it (roadmap 1.5), then the rest, invoice, get paid.
     const so = await api.createSO(customer.id, wh.id, [{ item_id: widget.id, qty: "3", unit_price: "500" }], k());
     const confirmed = await api.confirmSO(so.id, k());
     const [line] = confirmed.lines;
@@ -144,11 +144,20 @@ live("UI client against the live backend", () => {
     const part = await api.createShipment(so.id, [{ line_id: line.id, qty: "1" }], k());
     expect([part.status, part.warehouse_id, part.value, part.order.status]).toEqual(["posted", wh.id, "20.00", "partially_shipped"]);
     expect(part.order.lines.map((l) => [l.id, l.shipped_qty, l.to_ship])).toEqual([[line.id, "1.0000", "2.0000"]]);
+    const first = await api.invoiceShipment(so.id, part.id, k());                 // 500 + 45 + 45
+    expect([first.number.length, first.total, first.order.status, first.order.payable]).toEqual([16, "590.00", "partially_shipped", "590.00"]);
     expect((await api.shipSO(so.id, k())).status).toBe("shipped");                // the rest
     const shipped = await api.soShipments(so.id);
     expect(shipped.map((s) => [s.id === part.id, s.status, s.lines.map((l) => [l.so_line_id, l.qty])]))
       .toEqual([[true, "posted", [[line.id, "1.0000"]]], [false, "posted", [[line.id, "2.0000"]]]]);
-    const invoiced = await api.invoiceSO(so.id, k());
+    const invoiced = await api.invoiceSO(so.id, k());                              // the second shipment's invoice
+    const invoices = await api.soInvoices(so.id);
+    expect(invoices.map((i) => [i.total, i.lines.map((l) => l.shipment_line_id)])).toEqual([
+      ["590.00", [part.lines[0].id]], ["1180.00", [shipped[1].lines[0].id]]]);
+    expect((await api.soShipments(so.id)).map((s) => s.invoice_number)).toEqual(invoices.map((i) => i.number));
+    const sheet = await api.getInvoice(first.id);
+    expect([sheet.seller.gstin, sheet.buyer.name, sheet.place_of_supply, sheet.lines[0].gst_rate]).toEqual([GSTIN, "BuyerCo", "27", "18.00"]);
+    expect((await api.listInvoices()).map((i) => i.id)).toEqual([invoices[1].id, invoices[0].id]);
     // roadmap 1.4: 3 x 500 at 18 % within Maharashtra: CGST 135 + SGST 135, frozen on the line, in the GST summary
     expect([invoiced.supply, invoiced.cgst_total, invoiced.sgst_total, invoiced.igst_total, invoiced.lines[0].gst_rate])
       .toEqual(["intra", "135.00", "135.00", "0.00", "18.00"]);
@@ -157,6 +166,7 @@ live("UI client against the live backend", () => {
     const due = await api.receivables();
     expect(due.lines.map((r) => [r.so_id, r.open])).toEqual([[so.id, invoiced.total]]);
     expect(due.total).toBe(invoiced.total);
+    expect([invoiced.status, invoiced.payable, invoiced.ordered_total]).toEqual(["invoiced", "1770.00", "1770.00"]);
     expect((await api.paySO(so.id, invoiced.total, k())).due).toBe("0.00");
     expect((await api.receivables()).total).toBe("0.00");
 
@@ -170,6 +180,15 @@ live("UI client against the live backend", () => {
     expect((await api.profitAndLoss()).net_profit).toBe("1440.00");           // 1500 net sales - 60 cost of goods
     const kinds = (await api.journals({ limit: 50, offset: 0 })).map((e) => e.ref_type);
     expect(kinds).toEqual(expect.arrayContaining(["PO_RECEIPT", "SUPPLIER_BILL", "SUPPLIER_PAYMENT", "SO_SHIP", "INVOICE", "PAYMENT"]));
+
+    // Cancel the unshipped rest (roadmap 1.5): 2 ordered, 1 shipped and invoiced, the other cancelled.
+    const rest = await api.createSO(customer.id, wh.id, [{ item_id: widget.id, qty: "2", unit_price: "500" }], k());
+    const restLine = (await api.confirmSO(rest.id, k())).lines[0];
+    const one = await api.createShipment(rest.id, [{ line_id: restLine.id, qty: "1" }], k());
+    expect((await api.invoiceShipment(rest.id, one.id, k())).order.status).toBe("partially_shipped");
+    const cut = await api.cancelSO(rest.id, "the customer needs no more", k());
+    expect([cut.status, cut.lines[0].cancelled_qty, cut.lines[0].to_ship, cut.total, cut.payable])
+      .toEqual(["invoiced", "1.0000", "0.0000", "590.00", "590.00"]);
   });
 
   it("invites a user, changes the role, and shows the admin's own two-factor", async () => {

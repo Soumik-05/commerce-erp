@@ -47,6 +47,11 @@ const KNOWN: Record<string, string> = {
   "This order's stock is reserved at another warehouse":
     "This order's stock is reserved at another warehouse. Ship it from the order's own warehouse.",
   "Shipment not found": "That shipment wasn't found on this order.",
+  "This shipment is already invoiced": "This shipment is already invoiced. Reload the page to see its invoice.",
+  "This shipment is reversed": "This shipment was reversed, so there is nothing to invoice.",
+  "This shipment is invoiced: it needs a credit note (roadmap 1.7)":
+    "This shipment is invoiced, so it can't be reversed. Its goods come back with a return and a credit note.",
+  "Invoice not found": "That invoice wasn't found.",
   "A GSTIN has 15 characters": "A GSTIN has 15 characters: 2 digits for the state, the 10-character PAN, then 3 more.",
   "This is not a GSTIN": "This isn't a GSTIN: 2 digits for the state, the 10-character PAN, a digit or letter, Z, and a check character.",
   "This GSTIN's state code is not valid": "This GSTIN's first two digits are not a GST state code. Check it against the registration certificate.",

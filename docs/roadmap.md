@@ -527,6 +527,16 @@ breakdown; it posts Dr AR / Cr Sales and Cr the GST accounts.
 - Decided 2026-12-16 (with 1.3): cancelling the unshipped rest of a partially shipped order, releasing its reservation,
   comes with this step (1.3 refuses it: the per-order invoice cannot bill part of an order). Numbering per company and
   Indian financial year, as shipments (`next_number(..., year=fy_label(day))`).
+- Decided 2026-12-27 (design-1.5): numbers `INV-26-27-000001`; one invoice per shipment, made by a user action;
+  company and partner addresses, frozen on each invoice; R25 closed as paid (paid = invoiced and nothing due); the
+  unshipped rest cancelled through `POST /sales-orders/{id}/cancel`, its audit and the screen saying whether the whole
+  order or only the rest was cancelled.
+- Status: done (2026-12-28). Commits "Addresses for tax invoices: the company's and each partner's (1.5)", "Invoice
+  documents: numbered, append-only, a line per shipment line; R25 closed (1.5)", "Invoices per shipment, cancel the
+  unshipped rest, payments on the invoices so far (1.5)" (`redteam_probe.py` attacks 42 to 44) and "Invoices on the
+  screens: per shipment on the order, the invoice list, the printable tax invoice, cancel the rest (1.5)". Payments
+  stay per order until 1.6 (an invoice shows no amount due of its own yet). The screens checked by component tests,
+  against a live API and in headless Chrome with sample answers (print to A4 too), not yet by a person.
 
 **1.6 Customer receipts.** A receipt document allocated to one or more invoices; partial and over-payment
 handling (the excess is a customer advance, a liability); unallocated receipts can be allocated later.

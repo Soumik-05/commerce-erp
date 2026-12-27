@@ -653,8 +653,14 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
 - Dev: `alembic upgrade head` (on PostgreSQL), `ENV=dev uvicorn app.main:app` and `cd frontend && npm ci && npm run
   dev` (proxies API calls to :8000; a test checks that every path the API client calls is proxied).
 - Build: `cd frontend && npm run build`; the backend then serves it at `/app` (same origin, no CORS). The Dockerfile builds it.
-- Tests: `npm run typecheck && npm test` (176 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
+- Tests: `npm run typecheck && npm test` (220 unit/screen tests); `LIVE_API=http://127.0.0.1:8000 npx vitest run src/test/live.test.ts` runs the UI's
   API client against a real backend (CI does this on PostgreSQL), enrolling its admin with codes it computes.
+- Invoices (Sales, roadmap 1.5): a sales order lists its invoices and gives each posted shipment an "Invoice" button,
+  or the invoice it has; "Cancel the rest..." on a partly shipped order (a reason required) says that only the unshipped
+  rest goes, "Cancel this order..." before anything ships that the whole order goes, and the answer says which. The
+  Invoices list links each invoice's printable tax invoice (`#/invoices/:id`: seller and buyer with GSTIN and address,
+  place of supply, lines with HSN, rate, taxable value and CGST + SGST or IGST, totals, reverse charge No, authorised
+  signatory); Print prints only the invoice, on A4.
 - Items, Warehouses, Suppliers and Customers: lists for everyone who works with them, add forms for admins
   (`master.write`). Supplier bills: every PO's bills by status, the held ones pointed out first.
 - Periods (Finance): the books' today and how far they are closed; admins run a month's pre-close checks, close it, or

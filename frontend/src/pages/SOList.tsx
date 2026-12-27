@@ -1,6 +1,7 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
+import { isPositive } from "../decimal";
 import { inr } from "../format";
 import type { SOStatus } from "../types";
 import { ErrorBox, Page, SO_STATUS_LABEL, SOBadge, useLoad } from "../ui";
@@ -33,7 +34,7 @@ export default function SOList() {
           <tbody>{list.data.map((o) => (
             <tr key={o.id}><td><Link to={`/sales/${o.id}`}>{o.number}</Link></td><td>{customerName(o.customer_id)}</td>
               <td><SOBadge status={o.status} /></td><td className="num">{inr(o.total)}</td>
-              <td className="num">{o.status === "invoiced" ? inr(o.due) : ""}</td></tr>
+              <td className="num">{isPositive(o.payable ?? "0", 2) ? inr(o.payable ?? "0") : ""}</td></tr>
           ))}</tbody>
         </table></div>
       )}

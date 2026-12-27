@@ -27,19 +27,23 @@ export interface ImportReport {
     by_warehouse: { warehouse: string; items: number; qty: string; value: string }[] };
 }
 export type SOStatus = "draft" | "confirmed" | "partially_shipped" | "shipped" | "invoiced" | "paid" | "cancelled";
-/** shipped_qty: what posted shipments hold; to_ship = qty - shipped_qty (both from the API, roadmap 1.3). */
+/** shipped_qty: what posted shipments hold; cancelled_qty: the unshipped rest once cancelled; invoiced_qty: what its
+ *  invoices bill; to_ship = qty - cancelled_qty - shipped_qty (all from the API, roadmaps 1.3 and 1.5). */
 export type Supply = "intra" | "inter";
 /** GST frozen on the line when the order was made (roadmap 1.4); null on a flat order's lines (before 1.4). */
 export interface SOLine {
   id: number; item_id: number; qty: string; unit_price: string; shipped_qty: string; to_ship: string;
+  cancelled_qty?: string; invoiced_qty?: string;
   hsn_code?: string | null; gst_rate?: string | null; taxable_value?: string | null; cgst?: string | null;
   sgst?: string | null; igst?: string | null; line_total?: string | null;
 }
-/** total: net plus GST; due: total less paid. GST (roadmap 1.4): place of supply, intra (CGST + SGST) or inter (IGST),
+/** total: net plus GST (what is invoiced once it has invoices); due: total less paid; ordered_total, invoiced_total and
+ *  payable (what a payment can take now) from roadmap 1.5. GST (roadmap 1.4): place of supply, intra (CGST + SGST) or inter (IGST),
  *  the customer's GSTIN on the order (B2B) and the totals per type; tax_mode flat for orders from before 1.4. */
 export interface SO {
   id: number; number: string; customer_id: number; warehouse_id: number; status: SOStatus; net_total: string;
   tax_total: string; total: string; paid: string; due: string; lines: SOLine[];
+  ordered_total?: string; invoiced_total?: string; payable?: string;
   place_of_supply?: string | null; supply?: Supply | null; tax_mode?: "flat" | "line"; customer_gstin?: string | null;
   b2b?: boolean | null; cgst_total?: string | null; sgst_total?: string | null; igst_total?: string | null;
 }
@@ -48,7 +52,21 @@ export interface SO {
 export interface Shipment {
   id: number; number: string; so_id: number; warehouse_id: number; posting_date: string; value: string;
   status: "posted" | "reversed"; created_by: number;
+  invoice_id?: number | null; invoice_number?: string | null;     // its invoice (roadmap 1.5); null while not invoiced
   lines: { id: number; so_line_id: number; item_id: number; qty: string; value: string }[];
+}
+/** The seller or the buyer as an invoice froze them. */
+export interface InvoiceParty { name: string; address: string | null; gstin: string | null; state: string | null }
+/** A tax invoice (roadmap 1.5): one per shipment, numbered INV-26-27-000001, append-only; its lines with HSN, rate and
+ *  the GST split (null on a flat invoice, from before GST per item). */
+export interface Invoice {
+  id: number; number: string; so_id: number; so_number: string | null; customer_id: number; invoice_date: string;
+  due_date: string; tax_mode: "flat" | "line"; place_of_supply: string | null; supply: Supply | null; b2b: boolean;
+  net_total: string; cgst_total: string; sgst_total: string; igst_total: string; tax_total: string; total: string;
+  seller: InvoiceParty; buyer: InvoiceParty; created_by: number | null;
+  lines: { id: number; so_line_id: number; shipment_line_id: number; item_id: number; description: string; uom: string;
+           hsn_code: string | null; gst_rate: string | null; qty: string; unit_price: string; taxable_value: string;
+           cgst: string | null; sgst: string | null; igst: string | null; tax: string; total: string }[];
 }
 /** A customer or supplier payment: its journal entry id, business date, amount and whether it was reversed. */
 export interface Payment { id: number; posting_date: string; amount: string; reversed: boolean }

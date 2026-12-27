@@ -46,7 +46,8 @@ describe("tables", () => {
 
   it("shows sales orders as a table, with what is still to be paid on invoiced ones", async () => {
     mockApi({ ...session(ME.sales), "GET /partners": partners,
-      "GET /sales-orders": [{ ...SO, status: "invoiced", total: "118000.00", due: "18000.00" }, { ...SO, id: 10, number: "SO-00010" }] });
+      "GET /sales-orders": [{ ...SO, status: "invoiced", total: "118000.00", due: "18000.00", payable: "18000.00" },
+                            { ...SO, id: 10, number: "SO-00010", payable: "0.00" }] });
     renderAt("/sales", { "/sales": <SOList /> });
     const row = await screen.findByRole("row", { name: /SO-00009/ });
     expect([...row.querySelectorAll("td")].map((c) => c.textContent)).toEqual(

@@ -17,6 +17,7 @@ import { ReceiveForm, ReceiveList } from "./pages/Receive";
 import ResetPassword from "./pages/ResetPassword";
 import NewSO from "./pages/NewSO";
 import SODetail from "./pages/SODetail";
+import { InvoiceList, InvoicePrint } from "./pages/Invoices";
 import SOList from "./pages/SOList";
 import { ShipForm, ShipList } from "./pages/Ship";
 import { BillList, HeldBills, NewBill } from "./pages/Bills";
@@ -99,6 +100,8 @@ function Shell() {
           <Route path="/sales/:id" element={<SODetail />} />
           <Route path="/sales/:id/ship" element={<ShipForm />} />
           <Route path="/ship" element={<ShipList />} />
+          <Route path="/invoices" element={<InvoiceList />} />
+          <Route path="/invoices/:id" element={<InvoicePrint />} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/reports/trial-balance" element={<TrialBalance />} />
           <Route path="/reports/profit-and-loss" element={<ProfitAndLoss />} />

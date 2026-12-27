@@ -170,3 +170,34 @@ main { flex: 1; min-width: 0; max-width: 1140px; margin: 0 auto; padding: var(--
   .figures { grid-template-columns: 1fr; gap: 0; }
   .backup-codes { columns: 1; }
 }
+
+/* a printable tax invoice (roadmap 1.5): on screen a white sheet; printed, only the sheet, black on white, A4 */
+.invoice { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: var(--s5); margin: var(--s4) 0; }
+.invoice-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s4); align-items: flex-start; }
+.invoice-title { margin: 0; font-size: 1.5rem; text-transform: uppercase; letter-spacing: .05em; }
+.invoice-facts, .invoice-totals { display: grid; grid-template-columns: auto auto; gap: var(--s1) var(--s4); margin: 0; }
+.invoice-facts dt, .invoice-totals dt { color: var(--muted); }
+.invoice-facts dd, .invoice-totals dd { margin: 0; font-weight: 600; }
+.invoice-totals { margin: var(--s4) 0 0 auto; width: max-content; }
+.parties { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--s4); margin: var(--s4) 0; }
+.party h2 { margin: 0 0 var(--s1); font-size: 1rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.party p { margin: var(--s1) 0; }
+.address { white-space: pre-line; }
+.warning { color: var(--bad); font-weight: 600; }
+.signatory { margin-top: var(--s6); text-align: right; }
+.sign-line { margin-top: 3rem; display: inline-block; border-top: 1px solid var(--fg); padding-top: var(--s1); min-width: 14rem; }
+
+@page { size: A4; margin: 15mm; }
+@media print {
+  body { background: #fff; color: #000; font-size: 11pt; }
+  .topbar, .sidebar, .crumbs, .no-print, main > section > h1 { display: none !important; }
+  .frame, main { display: block; max-width: none; margin: 0; padding: 0; }
+  .invoice { border: 0; border-radius: 0; padding: 0; margin: 0; }
+  .table-wrap { overflow: visible; border: 0; }
+  table { font-size: 10pt; }
+  thead th { position: static; background: #fff; color: #000; }
+  th, td { border: 1px solid #000; }
+  tbody tr:nth-child(even) { background: #fff; }
+  .invoice-facts dt, .invoice-totals dt, .party h2 { color: #000; }
+  a { color: #000; text-decoration: none; }
+}

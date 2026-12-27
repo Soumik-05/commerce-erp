@@ -24,17 +24,17 @@ describe("the menu", () => {
   it.each([
     ["admin", ME.admin, [["home", ["Home"]],
       ["purchasing", ["Purchase orders", "Receive goods", "Supplier bills", "Bills to approve", "Goods to bill", "Suppliers"]],
-      ["sales", ["Sales orders", "Ship orders", "Customers"]], ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]],
+      ["sales", ["Sales orders", "Ship orders", "Invoices", "Customers"]], ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]],
       ["finance", ["Reports", "Periods"]],
       ["admin", ["Users", "Import from Excel", "Company settings"]]]],
     ["accountant", ME.accountant, [["home", ["Home"]],
-      ["purchasing", ["Purchase orders", "Supplier bills", "Goods to bill", "Suppliers"]], ["sales", ["Sales orders", "Customers"]],
+      ["purchasing", ["Purchase orders", "Supplier bills", "Goods to bill", "Suppliers"]], ["sales", ["Sales orders", "Invoices", "Customers"]],
       ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]], ["finance", ["Reports", "Periods"]]]],
     ["approver", ME.approver, [["home", ["Home"]],
       ["purchasing", ["Purchase orders", "Supplier bills", "Bills to approve", "Suppliers"]], ["inventory", ["Items", "Warehouses"]]]],
     ["warehouse", ME.warehouse, [["home", ["Home"]], ["purchasing", ["Purchase orders", "Receive goods", "Supplier bills", "Suppliers"]],
       ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]]]],
-    ["sales", ME.sales, [["home", ["Home"]], ["sales", ["Sales orders", "Ship orders", "Customers"]], ["inventory", ["Items", "Warehouses", "Stock"]]]],
+    ["sales", ME.sales, [["home", ["Home"]], ["sales", ["Sales orders", "Ship orders", "Invoices", "Customers"]], ["inventory", ["Items", "Warehouses", "Stock"]]]],
   ])("shows %s only what the role may use", async (_name, me, expected) => {
     expect(menuOf((await openAt("#/", me)).nav)).toEqual(expected);
   });

@@ -9,7 +9,7 @@ import { CUSTOMERS, ITEMS, ME, mockApi, partners, renderAt, session, SHIPMENT, S
 
 const master = { "GET /items": [...ITEMS, WIDGET], "GET /warehouses": WAREHOUSES, "GET /partners": partners };
 const detail = { "/sales/:id": <SODetail />, "/sales/:id/ship": <ShipForm />, "/sales": <p>list</p>, "/ship": <p>orders to ship</p> };
-const none = { "GET /sales-orders/9/payments": [], "GET /sales-orders/9/shipments": [] };
+const none = { "GET /sales-orders/9/payments": [], "GET /sales-orders/9/shipments": [], "GET /sales-orders/9/invoices": [] };
 
 describe("sales orders", () => {
   it("creates an order at the item's sale price, with an idempotency key, then opens it", async () => {
@@ -35,14 +35,15 @@ describe("sales orders", () => {
     const to = (status: string, extra = {}) => () => { so = { ...so, status, ...extra }; return { body: so }; };
     const calls = mockApi({ ...session(ME.admin), ...master, "GET /sales-orders/9": () => ({ body: so }),
       "GET /sales-orders/9/payments": () => ({ body: so.status === "paid" ? [{ id: 40, posting_date: "2026-12-14", amount: "1180.00", reversed: false }] : [] }),
-      "GET /sales-orders/9/shipments": () => ({ body: shipments }),
+      "GET /sales-orders/9/shipments": () => ({ body: shipments }), "GET /sales-orders/9/invoices": [],
       "POST /sales-orders/9/confirm": to("confirmed"),
       "POST /sales-orders/9/shipments": () => {
         so = { ...so, status: "shipped", lines: [{ ...SO.lines[0], shipped_qty: "2.0000", to_ship: "0.0000" }] };
         shipments = [SHIPMENT];
         return { status: 201, body: { ...SHIPMENT, order: so } };
       },
-      "POST /sales-orders/9/invoice": to("invoiced"), "POST /sales-orders/9/payments": to("paid", { paid: "1180.00", due: "0.00" }) });
+      "POST /sales-orders/9/invoice": to("invoiced", { payable: "1180.00" }),
+      "POST /sales-orders/9/payments": to("paid", { paid: "1180.00", due: "0.00", payable: "0.00" }) });
     renderAt("/sales/9", detail);
     await userEvent.click(await screen.findByRole("button", { name: "Confirm order" }));
     await userEvent.click(await screen.findByRole("link", { name: "Ship…" }));
@@ -131,7 +132,7 @@ describe("sales orders", () => {
   it("shows what has shipped and what is left, and each shipment, on a partly shipped order", async () => {
     const order = { ...SO, status: "partially_shipped", lines: [{ ...SO.lines[0], qty: "5.0000", shipped_qty: "2.0000", to_ship: "3.0000" }] };
     mockApi({ ...session(ME.sales), ...master, "GET /sales-orders/9": order, "GET /sales-orders/9/payments": [],
-      "GET /sales-orders/9/shipments": [SHIPMENT, { ...SHIPMENT, id: 32, number: "SH-2026-27-00002", status: "reversed",
+      "GET /sales-orders/9/invoices": [], "GET /sales-orders/9/shipments": [SHIPMENT, { ...SHIPMENT, id: 32, number: "SH-2026-27-00002", status: "reversed",
         lines: [{ ...SHIPMENT.lines[0], qty: "1.0000" }] }] });
     renderAt("/sales/9", detail);
     expect(await screen.findByText("Partly shipped, to ship the rest")).toBeInTheDocument();
@@ -140,11 +141,12 @@ describe("sales orders", () => {
     expect([...within(lines).getAllByRole("row")[1].querySelectorAll("td")].map((c) => c.textContent)).toEqual(["Widget", "5", "2", "3", "₹ 500.00"]);
     const shipped = await screen.findByRole("table", { name: "Shipments" });
     expect(within(shipped).getAllByRole("row").slice(1).map((r) => [...r.querySelectorAll("td")].map((c) => c.textContent))).toEqual([
-      ["SH-2026-27-00001", "16-12-2026", "MAIN", "Widget 2", "Posted"],
-      ["SH-2026-27-00002", "16-12-2026", "MAIN", "Widget 1", "Reversed"]]);
+      ["SH-2026-27-00001", "16-12-2026", "MAIN", "Widget 2", "Posted", "Invoice"],
+      ["SH-2026-27-00002", "16-12-2026", "MAIN", "Widget 1", "Reversed", ""]]);
     expect(screen.getByRole("link", { name: "Ship…" })).toHaveAttribute("href", "/sales/9/ship");
     expect(screen.queryByRole("button", { name: "Create invoice" })).toBeNull();
-    expect(screen.getByText("Invoice once everything has shipped.")).toBeInTheDocument();
+    expect(screen.getByText("Invoice each shipment below as it leaves; the order is invoiced once nothing is left to ship.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel the rest…" })).toBeInTheDocument();
   });
 
   it("lists the orders waiting to be shipped, partly shipped first", async () => {
@@ -165,7 +167,7 @@ describe("sales orders", () => {
   });
 
   it("explains a refused payment in plain language", async () => {
-    const calls = mockApi({ ...session(ME.accountant), ...master, "GET /sales-orders/9": { ...SO, status: "invoiced" }, ...none,
+    const calls = mockApi({ ...session(ME.accountant), ...master, "GET /sales-orders/9": { ...SO, status: "invoiced", payable: "1180.00" }, ...none,
       "POST /sales-orders/9/payments": () => ({ status: 409, body: { error: "Payment must be positive and not exceed the amount due", detail: { due: "1180.00" } } }) });
     renderAt("/sales/9", detail);
     const amount = await screen.findByLabelText("Payment received (₹)");
@@ -176,7 +178,7 @@ describe("sales orders", () => {
   });
 
   it("offers each step only to whom may take it", async () => {
-    mockApi({ ...session(ME.sales), ...master, "GET /sales-orders/9": { ...SO, status: "invoiced" }, ...none });
+    mockApi({ ...session(ME.sales), ...master, "GET /sales-orders/9": { ...SO, status: "invoiced", payable: "1180.00" }, ...none });
     const { unmount } = renderAt("/sales/9", detail);
     expect(await screen.findByText(/Accounts records the customer's payment/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Record payment" })).toBeNull();
