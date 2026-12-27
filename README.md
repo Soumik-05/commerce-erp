@@ -65,6 +65,28 @@ order is not cancelled (409): its goods come back by a return.
   `matches`, true when every total equals its account's movement. Its code lives in `app/modules/taxes`, which owns no
   tables and reads through the sales, procurement and finance services.
 
+## Sales invoices (roadmap 1.5)
+- A tax invoice is a document: one per shipment, numbered `INV-26-27-000001` per company and Indian financial year
+  (16 characters, rule 46; up to 999 999 a year; no gaps: the counter is taken in the posting's transaction), dated
+  its posting date, due that date plus the customer's payment terms then. Its lines bill exactly its shipment's lines,
+  at the order line's price, with the order line's frozen HSN code and GST rate: each line's tax is
+  `app/core/gst.py` on the shipped quantity, and the invoice that completes an order line takes what is left of the
+  line's frozen tax, so a line's invoices add up to it exactly. Orders from before 1.4 (flat) are invoiced at their
+  own rate, the last invoice taking what is left of the order's net and tax (posted to 2100).
+- It keeps the seller (the company's name, address, GSTIN, state) and the buyer (the customer's name, address, GSTIN on
+  the order, state) as they were when it was made. It posts its own entry: `Dr 1100` its total, `Cr 4000` its net,
+  `Cr 2101 / 2102 / 2103` its CGST, SGST, IGST; its total equals the entry.
+- Append-only: the database refuses any UPDATE or DELETE of `invoices` and `invoice_lines`, even for the owner, and
+  the app's role has no UPDATE on them; a credit note corrects an invoice (1.7). The database also refuses an invoice
+  line that does not bill exactly its posted shipment line of its own order line, a shipment line billed twice, and
+  reversing a shipment whose lines are invoiced.
+- `POST /sales-orders/{id}/invoice` invoices a fully shipped order: one invoice per posted shipment not invoiced yet.
+  The order is then `invoiced`, or `paid` when nothing is due (an order at price 0: R25). `GET
+  /sales-orders/{id}/invoices`, `GET /invoices` (`customer_id`, `from`, `to`, paging) and `GET /invoices/{id}`
+  (`sales.read`): everything a printed invoice needs. No route changes or deletes an invoice.
+- Existing data: every order invoiced before 1.5 got one invoice for its invoice entry, a line per shipment line by
+  the rule above, numbered in date order; invoiced orders with nothing due became paid.
+
 ## Business dates
 Every journal entry and stock movement has a business date, `entry_date`: the company's own date when it was posted,
 in its time zone (`finance_settings.timezone`, `Asia/Kolkata` unless changed; no endpoint changes it yet), kept apart

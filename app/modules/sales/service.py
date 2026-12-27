@@ -2,14 +2,14 @@ import logging
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core import gst
 from app.core.audit import audit
 from app.core.context import Ctx
 from app.core.errors import DomainError
-from app.core.numbering import fy_label, next_number
+from app.core.numbering import fy_label, fy_short, next_number
 from app.core.types import MAX_DOC_TOTAL
 from app.modules.catalog import service as catalog
 from app.modules.finance import service as finance
@@ -17,7 +17,7 @@ from app.modules.identity import service as identity
 from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
 
-from .models import SalesOrder, Shipment, ShipmentLine, SOLine
+from .models import Invoice, InvoiceLine, SalesOrder, Shipment, ShipmentLine, SOLine
 
 CENT, Q4 = Decimal("0.01"), Decimal("0.0001")
 log = logging.getLogger("erp.sales")
@@ -92,16 +92,6 @@ def list_sos(db: Session, tenant_id: int, status: str | None, customer_id: int |
         q = q.where(SalesOrder.customer_id == customer_id)
     q = q.options(selectinload(SalesOrder.lines))
     return db.scalars(q.order_by(SalesOrder.id.desc()).limit(limit).offset(offset))
-
-
-def orders_by_ids(db: Session, tenant_id: int, ids) -> dict[int, SalesOrder]:
-    """{id: order} of the company's orders among ids, lines loaded (reports)."""
-    ids = list(ids)
-    if not ids:
-        return {}
-    return {so.id: so for so in db.scalars(select(SalesOrder).where(SalesOrder.tenant_id == tenant_id,
-                                                                    SalesOrder.id.in_(ids))
-                                           .options(selectinload(SalesOrder.lines)))}
 
 
 def find_so(db: Session, tenant_id: int, so_id: int) -> SalesOrder:
@@ -251,24 +241,163 @@ def _post_shipment(db: Session, ctx: Ctx, so: SalesOrder, wh_id: int, lines: lis
 
 
 def invoice(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None):
+    """Invoices a fully shipped order: one invoice per posted shipment not invoiced yet (roadmap 1.5), dated
+    posting_date (default the company's today). The order is then invoiced, or paid when nothing is due (an order at
+    price 0: R25)."""
     so = get_so(db, ctx, so_id)
-    _move(so, "shipped", "invoiced")
+    if so.status != "shipped":
+        raise DomainError(409, f"Order is {so.status}, expected shipped")
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
-    gross = so.net_total + so.tax_total
-    finance.post_journal(db, ctx.tenant_id, "INVOICE", so.id, f"Invoice {so.number}",
-                         [("1100", gross, 0), ("4000", 0, so.net_total), *_output_tax(so)], entry_date=day,
-                         user_id=ctx.user_id)
-    audit(db, ctx, "sales_order", so.id, "invoice", {"gross": str(gross), "posting_date": day.isoformat()})
+    made = [_invoice_shipment(db, ctx, so, s, day) for s in _uninvoiced_shipments(db, ctx.tenant_id, so.id)]
+    so.status = "paid" if so.paid == so.net_total + so.tax_total else "invoiced"
+    audit(db, ctx, "sales_order", so.id, "invoice", {"invoices": [i.number for i in made],
+          "gross": str(sum((i.total for i in made), Decimal("0"))), "posting_date": day.isoformat()})
     return so
 
 
-def _output_tax(so: SalesOrder) -> list[tuple]:
-    """The invoice's tax credits: per line orders to 2101 CGST, 2102 SGST/UTGST and 2103 IGST (sums of the lines;
-    post_journal skips zeros); flat orders from before 1.4 to 2100 GST Payable, as they were."""
-    if so.tax_mode == "flat":
-        return [("2100", 0, so.tax_total)]
-    return [(code, 0, sum((getattr(ln, part) for ln in so.lines), Decimal("0")))
-            for code, part in (("2101", "cgst"), ("2102", "sgst"), ("2103", "igst"))]
+ZERO = Decimal("0.00")
+TAX_PARTS = ("cgst", "sgst", "igst")
+
+
+def _uninvoiced_shipments(db: Session, tenant_id: int, so_id: int) -> list[Shipment]:
+    """The order's posted shipments none of whose lines is on an invoice, oldest first."""
+    billed = select(InvoiceLine.shipment_line_id).where(InvoiceLine.tenant_id == tenant_id)
+    return [s for s in _posted_shipments(db, tenant_id, so_id)
+            if not db.scalar(select(func.count()).select_from(ShipmentLine).where(
+                ShipmentLine.tenant_id == tenant_id, ShipmentLine.shipment_id == s.id, ShipmentLine.id.in_(billed)))]
+
+
+def _invoiced_so_far(db: Session, tenant_id: int, so_id: int) -> dict[int, dict]:
+    """{order line id: quantity and amounts its invoices took so far}."""
+    rows = db.execute(select(InvoiceLine.so_line_id, func.sum(InvoiceLine.qty), func.sum(InvoiceLine.taxable_value),
+                             func.sum(InvoiceLine.cgst), func.sum(InvoiceLine.sgst), func.sum(InvoiceLine.igst),
+                             func.sum(InvoiceLine.tax))
+                      .join(Invoice, (Invoice.tenant_id == InvoiceLine.tenant_id) & (Invoice.id == InvoiceLine.invoice_id))
+                      .where(InvoiceLine.tenant_id == tenant_id, Invoice.so_id == so_id)
+                      .group_by(InvoiceLine.so_line_id)).all()
+    return {r[0]: {"qty": Decimal(r[1]), "taxable": Decimal(r[2]), "cgst": Decimal(r[3] or 0), "sgst": Decimal(r[4] or 0),
+                   "igst": Decimal(r[5] or 0), "tax": Decimal(r[6])} for r in rows}
+
+
+def final_qty(ln: SOLine) -> Decimal:
+    """What a line will ship and bill in the end: ordered, less any cancelled rest (roadmap 1.5)."""
+    return ln.qty - (getattr(ln, "cancelled_qty", None) or Decimal("0"))
+
+
+def _invoice_lines(so: SalesOrder, shipment: Shipment, prev: dict, items: dict) -> list[InvoiceLine]:
+    """The invoice lines of one shipment (roadmap 1.5). Per-line orders: each line taxed as its order line was (its
+    frozen rate, the order's supply) on the shipped quantity; the invoice that completes an order line takes what is
+    left of the line's amounts for its final quantity, so a line's invoices add up exactly to its frozen tax. Flat
+    orders (before 1.4): the order's own rate (tax / net) on each line; the invoice that completes the order takes what
+    is left of its net and tax."""
+    by_id, zero = {ln.id: ln for ln in so.lines}, {"qty": ZERO, "taxable": ZERO, "cgst": ZERO, "sgst": ZERO, "igst": ZERO,
+                                                   "tax": ZERO}
+    out = []
+    for sl in sorted(shipment.lines, key=lambda x: x.id):
+        ol, before = by_id[sl.so_line_id], prev.get(sl.so_line_id, zero)
+        item = items[ol.item_id]
+        common = dict(tenant_id=so.tenant_id, so_line_id=ol.id, shipment_line_id=sl.id, item_id=ol.item_id,
+                      description=item.name, uom=item.uom, qty=sl.qty, unit_price=ol.unit_price)
+        if so.tax_mode == "flat":
+            taxable = gst.round_paisa(sl.qty * ol.unit_price)
+            tax = gst.round_paisa(taxable * so.tax_total / so.net_total) if so.net_total else ZERO
+            out.append(InvoiceLine(**common, taxable_value=taxable, tax=tax))
+            continue
+        if before["qty"] + sl.qty == final_qty(ol):           # this invoice completes the line: it takes the rest
+            target = gst.split_tax(final_qty(ol), ol.unit_price, ol.gst_rate, so.supply)
+            amounts = {"taxable": target.taxable - before["taxable"],
+                       **{p: getattr(target, p) - before[p] for p in TAX_PARTS}}
+        else:
+            t = gst.split_tax(sl.qty, ol.unit_price, ol.gst_rate, so.supply)
+            amounts = {"taxable": t.taxable, **{p: getattr(t, p) for p in TAX_PARTS}}
+        out.append(InvoiceLine(**common, hsn_code=ol.hsn_code, gst_rate=ol.gst_rate, taxable_value=amounts["taxable"],
+                               cgst=amounts["cgst"], sgst=amounts["sgst"], igst=amounts["igst"],
+                               tax=amounts["cgst"] + amounts["sgst"] + amounts["igst"]))
+    if so.tax_mode == "flat":                                # the invoice that completes the order takes the rest
+        done = {ln.id: prev.get(ln.id, zero)["qty"] for ln in so.lines}
+        for il in out:
+            done[il.so_line_id] += il.qty
+        if out and all(done[ln.id] == final_qty(ln) for ln in so.lines):
+            net = sum((p["taxable"] for p in prev.values()), ZERO) + sum((il.taxable_value for il in out), ZERO)
+            tax = sum((p["tax"] for p in prev.values()), ZERO) + sum((il.tax for il in out), ZERO)
+            out[-1].taxable_value += so.net_total - net
+            out[-1].tax += so.tax_total - tax
+    return out
+
+
+def _invoice_shipment(db: Session, ctx: Ctx, so: SalesOrder, shipment: Shipment, day: date) -> Invoice:
+    """One shipment's invoice (roadmap 1.5), dated day, due day plus the customer's payment terms, the seller and the
+    buyer as they are now, posted Dr 1100 / Cr 4000 / Cr 2101, 2102, 2103 (flat: 2100), numbered last."""
+    company = identity.get_tenant(db, ctx.tenant_id)
+    if not company.gstin:
+        raise DomainError(409, GSTIN_MISSING, {"code": "gstin_missing"})
+    customer = partners.get_partner(db, so.customer_id)
+    items = catalog.items_by_ids(db, ctx.tenant_id, [ln.item_id for ln in so.lines])
+    lines = _invoice_lines(so, shipment, _invoiced_so_far(db, ctx.tenant_id, so.id), items)
+    net = sum((il.taxable_value for il in lines), ZERO)
+    split = {p: sum((getattr(il, p) or ZERO for il in lines), ZERO) for p in TAX_PARTS}
+    tax = sum((il.tax for il in lines), ZERO)
+    number = next_number(db, ctx.tenant_id, "INV", fy_short(day), width=6)
+    credits = [("2100", 0, tax)] if so.tax_mode == "flat" else \
+        [(code, 0, split[p]) for code, p in (("2101", "cgst"), ("2102", "sgst"), ("2103", "igst"))]
+    entry = finance.post_journal(db, ctx.tenant_id, "INVOICE", so.id, f"Invoice {number} ({so.number})",
+                                 [("1100", net + tax, 0), ("4000", 0, net), *credits], entry_date=day, user_id=ctx.user_id)
+    inv = Invoice(tenant_id=ctx.tenant_id, number=number, so_id=so.id, customer_id=so.customer_id, invoice_date=day,
+                  due_date=day + timedelta(days=customer.payment_terms_days), tax_mode=so.tax_mode,
+                  place_of_supply=so.place_of_supply, supply=so.supply, net_total=net, cgst_total=split["cgst"],
+                  sgst_total=split["sgst"], igst_total=split["igst"], tax_total=tax, total=net + tax, entry_id=entry.id,
+                  seller_name=company.name, seller_address=company.address, seller_gstin=company.gstin,
+                  seller_state=company.gst_state_code, buyer_name=customer.name, buyer_address=customer.address,
+                  buyer_gstin=so.customer_gstin if so.tax_mode == "line" else customer.gstin,
+                  buyer_state=customer.state_code, created_by=ctx.user_id, lines=lines)
+    db.add(inv)
+    db.flush()
+    return inv
+
+
+def invoices(db: Session, tenant_id: int, so_id: int) -> list[Invoice]:
+    """The order's invoices, oldest first, lines loaded."""
+    so = find_so(db, tenant_id, so_id)
+    return list(db.scalars(select(Invoice).where(Invoice.tenant_id == tenant_id, Invoice.so_id == so.id)
+                           .options(selectinload(Invoice.lines)).order_by(Invoice.id)))
+
+
+def list_invoices(db: Session, tenant_id: int, customer_id: int | None, start: date | None, end: date | None,
+                  limit: int, offset: int) -> list[tuple[Invoice, str]]:
+    """The company's invoices, newest first, with their order's number: of one customer, dated start to end."""
+    if start and end and start > end:
+        raise DomainError(422, "The start date is after the end date")
+    q = select(Invoice, SalesOrder.number).join(SalesOrder, (SalesOrder.tenant_id == Invoice.tenant_id)
+                                                & (SalesOrder.id == Invoice.so_id)).where(Invoice.tenant_id == tenant_id)
+    if customer_id is not None:
+        q = q.where(Invoice.customer_id == customer_id)
+    if start:
+        q = q.where(Invoice.invoice_date >= start)
+    if end:
+        q = q.where(Invoice.invoice_date <= end)
+    q = q.options(selectinload(Invoice.lines)).order_by(Invoice.invoice_date.desc(), Invoice.id.desc())
+    return [tuple(r) for r in db.execute(q.limit(limit).offset(offset)).all()]
+
+
+def get_invoice(db: Session, tenant_id: int, invoice_id: int) -> tuple[Invoice, str]:
+    """One invoice with its order's number; 404 for another company's or an unknown one."""
+    row = db.execute(select(Invoice, SalesOrder.number).join(SalesOrder, (SalesOrder.tenant_id == Invoice.tenant_id)
+                                                             & (SalesOrder.id == Invoice.so_id))
+                     .where(Invoice.tenant_id == tenant_id, Invoice.id == invoice_id)
+                     .options(selectinload(Invoice.lines))).first()
+    if row is None:
+        raise DomainError(404, "Invoice not found")
+    return tuple(row)
+
+
+def invoices_by_entries(db: Session, tenant_id: int, entry_ids) -> dict[int, Invoice]:
+    """{entry id: invoice} of the company's invoices posted by those journal entries, lines loaded (reports)."""
+    ids = list(entry_ids)
+    if not ids:
+        return {}
+    return {i.entry_id: i for i in db.scalars(select(Invoice).where(Invoice.tenant_id == tenant_id,
+                                                                    Invoice.entry_id.in_(ids))
+                                              .options(selectinload(Invoice.lines)))}
 
 
 def receive_payment(db: Session, ctx: Ctx, so_id: int, amount: Decimal, posting_date: date | None = None):

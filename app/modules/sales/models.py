@@ -114,7 +114,8 @@ class ShipmentLine(Base):
                       UniqueConstraint("ledger_id", name="uq_shipment_lines_ledger_id"),
                       tfk("shipment_lines", "shipment_id", "shipments"), tfk("shipment_lines", "so_line_id", "so_lines"),
                       tfk("shipment_lines", "item_id", "items"), tfk("shipment_lines", "ledger_id", "stock_ledger"),
-                      Index("ix_shipment_lines_so_line", "tenant_id", "so_line_id"))
+                      Index("ix_shipment_lines_so_line", "tenant_id", "so_line_id"),
+                      tenant_unique("shipment_lines"))       # the target of invoice lines' composite key (1.5)
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(Integer)
     shipment_id: Mapped[int] = mapped_column(Integer)
@@ -123,3 +124,95 @@ class ShipmentLine(Base):
     qty: Mapped[Decimal] = mapped_column(Qty)
     value: Mapped[Decimal] = mapped_column(Value)
     ledger_id: Mapped[int] = mapped_column(Integer)
+
+
+INVOICE_MODES = ("flat", "line")
+
+
+class Invoice(Base):
+    """A tax invoice (roadmap 1.5): numbered INV-26-27-000001 per company and financial year (16 characters, rule 46),
+    dated its posting, due its date plus the customer's payment terms then, its amounts the sums of its lines, posted by
+    its own journal entry (INVOICE, ref the order) and append-only: never changed once made (a credit note corrects
+    it, 1.7). The seller and the buyer as they were when it was made (name, address, GSTIN, state). One per shipment
+    through the API; those from before 1.5 may cover every shipment of their order."""
+    __tablename__ = "invoices"
+    __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("invoices"), UniqueConstraint("entry_id", name="uq_invoices_entry_id"),
+                      tfk("invoices", "so_id", "sales_orders"), tfk("invoices", "customer_id", "partners"),
+                      tfk("invoices", "entry_id", "journal_entries"), tfk("invoices", "created_by", "users"),
+                      one_of("invoices", "tax_mode", INVOICE_MODES), one_of("invoices", "supply", SUPPLIES),
+                      gst_state_check("invoices", "place_of_supply"),
+                      CheckConstraint("due_date >= invoice_date", name="ck_invoices_due_date"),
+                      CheckConstraint("total = net_total + tax_total AND cgst_total = sgst_total AND net_total >= 0 AND "
+                                      "tax_total >= 0 AND cgst_total >= 0 AND igst_total >= 0 AND ("
+                                      "(tax_mode = 'line' AND tax_total = cgst_total + sgst_total + igst_total) OR "
+                                      "(tax_mode = 'flat' AND cgst_total = 0 AND igst_total = 0))", name="ck_invoices_amounts"),
+                      CheckConstraint("(tax_mode = 'flat') = (place_of_supply IS NULL) AND "
+                                      "(place_of_supply IS NULL) = (supply IS NULL)", name="ck_invoices_gst"),
+                      Index("ix_invoices_so", "tenant_id", "so_id"), Index("ix_invoices_date", "tenant_id", "invoice_date"),
+                      Index("ix_invoices_customer", "tenant_id", "customer_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    number: Mapped[str] = mapped_column(String(16))
+    so_id: Mapped[int] = mapped_column(Integer)
+    customer_id: Mapped[int] = mapped_column(Integer)
+    invoice_date: Mapped[date] = mapped_column(Date)
+    due_date: Mapped[date] = mapped_column(Date)
+    tax_mode: Mapped[str] = mapped_column(String(4))
+    place_of_supply: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    supply: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    net_total: Mapped[Decimal] = mapped_column(Money)
+    cgst_total: Mapped[Decimal] = mapped_column(Money)
+    sgst_total: Mapped[Decimal] = mapped_column(Money)
+    igst_total: Mapped[Decimal] = mapped_column(Money)
+    tax_total: Mapped[Decimal] = mapped_column(Money)
+    total: Mapped[Decimal] = mapped_column(Money)
+    entry_id: Mapped[int] = mapped_column(Integer)
+    seller_name: Mapped[str] = mapped_column(String(200))
+    seller_address: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    seller_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)   # NULL only on flat invoices from before 1.4
+    seller_state: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    buyer_name: Mapped[str] = mapped_column(String(200))
+    buyer_address: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    buyer_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)    # NULL: a consumer (B2C)
+    buyer_state: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)        # NULL: an invoice entry before 0.2.6
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    lines: Mapped[list["InvoiceLine"]] = relationship(order_by="InvoiceLine.id")
+
+
+class InvoiceLine(Base):
+    """What an invoice bills of one shipment line: exactly its quantity (a database trigger checks it against the posted
+    shipment line; UNIQUE shipment_line_id: once), at the order line's price, with the order line's frozen HSN and rate
+    and its tax (roadmap 1.5: line_tax on this quantity; the invoice that completes the order line takes the
+    remainder). description and uom: the item's then. NULL rate and split on flat invoices (before 1.4)."""
+    __tablename__ = "invoice_lines"
+    __table_args__ = (UniqueConstraint("shipment_line_id", name="uq_invoice_lines_shipment_line_id"), tfk("invoice_lines", "invoice_id", "invoices"),
+                      tfk("invoice_lines", "so_line_id", "so_lines"), tfk("invoice_lines", "shipment_line_id", "shipment_lines"),
+                      tfk("invoice_lines", "item_id", "items"),
+                      CheckConstraint("qty > 0", name="ck_invoice_lines_qty"),
+                      CheckConstraint("taxable_value >= 0 AND tax >= 0", name="ck_invoice_lines_amounts"),
+                      CheckConstraint("(gst_rate IS NULL) = (cgst IS NULL) AND (gst_rate IS NULL) = (sgst IS NULL) AND "
+                                      "(gst_rate IS NULL) = (igst IS NULL) AND (gst_rate IS NULL OR "
+                                      "(tax = cgst + sgst + igst AND cgst = sgst AND (cgst = 0 OR igst = 0)))",
+                                      name="ck_invoice_lines_gst"),
+                      CheckConstraint("gst_rate >= 0 AND gst_rate <= 40", name="ck_invoice_lines_gst_rate"),
+                      pg_check(f"hsn_code ~ '{HSN_PATTERN}'", "ck_invoice_lines_hsn_code"),
+                      Index("ix_invoice_lines_invoice", "tenant_id", "invoice_id"),
+                      Index("ix_invoice_lines_so_line", "tenant_id", "so_line_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(Integer)
+    invoice_id: Mapped[int] = mapped_column(Integer)
+    so_line_id: Mapped[int] = mapped_column(Integer)
+    shipment_line_id: Mapped[int] = mapped_column(Integer)
+    item_id: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(String(200))
+    uom: Mapped[str] = mapped_column(String(10))
+    hsn_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    gst_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    qty: Mapped[Decimal] = mapped_column(Qty)
+    unit_price: Mapped[Decimal] = mapped_column(Money)
+    taxable_value: Mapped[Decimal] = mapped_column(Money)
+    cgst: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    sgst: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    igst: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    tax: Mapped[Decimal] = mapped_column(Money)

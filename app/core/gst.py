@@ -92,9 +92,16 @@ class LineTax:
 def line_tax(qty: Decimal, unit_price: Decimal, rate: Decimal, supplier_state: str, place_of_supply: str) -> LineTax:
     """One line's taxable value and tax. ValueError on a rate or state code that is not valid (callers check first and
     answer 422; this is the last line of defence)."""
+    return split_tax(qty, unit_price, rate, supply(supplier_state, place_of_supply))
+
+
+def split_tax(qty: Decimal, unit_price: Decimal, rate: Decimal, kind: str) -> LineTax:
+    """line_tax for a supply already decided (intra or inter): an invoice taxes its lines as their order was taxed
+    (roadmap 1.5), whatever the company's state is now."""
     if not valid_rate(rate):
         raise ValueError(f"not a GST rate: {rate}")
-    kind = supply(supplier_state, place_of_supply)
+    if kind not in ("intra", "inter"):
+        raise ValueError(f"not a supply: {kind!r}")
     taxable = round_paisa(qty * unit_price)
     if kind == "intra":
         half = round_paisa(taxable * rate / 200)

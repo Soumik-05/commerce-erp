@@ -26,7 +26,14 @@ def fy_label(day: date) -> str:
     return f"{start}-{(start + 1) % 100:02d}"
 
 
-def next_number(db: Session, tenant_id: int, prefix: str, year: str | None = None) -> str:
+def fy_short(day: date) -> str:
+    """The financial year as "26-27" (2026-04-01 to 2027-03-31): invoices' series, INV-26-27-000001, 16 characters
+    (rule 46; roadmap 1.5)."""
+    start = day.year if day.month >= 4 else day.year - 1
+    return f"{start % 100:02d}-{(start + 1) % 100:02d}"
+
+
+def next_number(db: Session, tenant_id: int, prefix: str, year: str | None = None, width: int = 5) -> str:
     """The next number of prefix in the company, its counter row locked until the transaction ends; with year (a
     fy_label), of that year's own series: SH-2026-27-00001, at most 16 characters up to 99 999 a year. The number
     belongs to the posting's transaction, so a refused posting rolls it back and a series has no gaps. The first one:
@@ -41,4 +48,4 @@ def next_number(db: Session, tenant_id: int, prefix: str, year: str | None = Non
         row = db.scalar(counter)
     row.last += 1
     db.flush()
-    return f"{prefix}-{row.last:05d}"
+    return f"{prefix}-{row.last:0{width}d}"

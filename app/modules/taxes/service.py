@@ -36,25 +36,25 @@ def _totals(rows: list[dict]) -> dict:
 
 
 def gst_summary(db: Session, tenant_id: int, start: date, end: date) -> dict:
-    """Output tax: the invoices posted start to end (both included), per line by rate, intra/inter and B2B (the
-    customer's GSTIN on the order) or B2C; orders from before 1.4 apart (flat: one rate on the total, unsplit). Input
+    """Output tax: the invoices posted start to end (both included), per invoice line by rate, intra/inter and B2B
+    (the buyer's GSTIN on the invoice) or B2C; orders from before 1.4 apart (flat: one rate on the total, unsplit). Input
     tax: the supplier bills posted in the range less those reversed in it, per line by rate and intra/inter
     (unregistered suppliers' bills carry none). Net per type: output - input (set-off rules are out of scope). Each
     total is checked against its account's movement in the range: matches."""
     if start > end:
         raise DomainError(422, "The start date is after the end date")
     entries = finance.entries_between(db, tenant_id, ("INVOICE", "SUPPLIER_BILL"), start, end)
-    invoices = [e for e in entries if e["ref_type"] == "INVOICE"]
-    orders = sales.orders_by_ids(db, tenant_id, {e["ref_id"] for e in invoices})
+    posted_invoices = [e for e in entries if e["ref_type"] == "INVOICE"]
+    invoices = sales.invoices_by_entries(db, tenant_id, {e["reverses_id"] or e["id"] for e in posted_invoices})
     out, flat = defaultdict(_amounts), {"taxable": ZERO, "tax": ZERO}
-    for e in invoices:
-        sign, so = (-1 if e["reverses_id"] else 1), orders[e["ref_id"]]
-        if so.tax_mode == "flat":
-            flat["taxable"] += sign * so.net_total
-            flat["tax"] += sign * so.tax_total
+    for e in posted_invoices:                 # each invoice's own lines (roadmap 1.5: an order may have several)
+        sign, inv = (-1 if e["reverses_id"] else 1), invoices[e["reverses_id"] or e["id"]]
+        if inv.tax_mode == "flat":
+            flat["taxable"] += sign * inv.net_total
+            flat["tax"] += sign * inv.tax_total
             continue
-        for ln in so.lines:
-            row = out[(ln.gst_rate, so.supply, "B2B" if so.customer_gstin else "B2C")]
+        for ln in inv.lines:
+            row = out[(ln.gst_rate, inv.supply, "B2B" if inv.buyer_gstin else "B2C")]
             row["taxable"] += sign * ln.taxable_value
             for p in PARTS:
                 row[p] += sign * getattr(ln, p)

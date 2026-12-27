@@ -266,6 +266,7 @@ def test_migration_refuses_confirmed_orders_it_cannot_reserve_and_changes_nothin
 
 
 BEFORE_SHIPMENTS = "8f3a6b2c5d71"   # the last revision before shipment documents (roadmap 1.3)
+BEFORE_INVOICES = "c971c9c9199f"    # the last revision before invoice documents (roadmap 1.5)
 
 
 class Seq:
@@ -359,7 +360,9 @@ def test_migration_backfill_of_shipments(scratch):
                           "ref_id,user_id,created_at,entry_date) VALUES (900,1,10,10,-1,0,'SO_SHIP',5,1,now(),'2026-11-04')"))
         post_entry(c, 901, 1, 5, "2026-11-04", Decimal("0"))
         c.commit()
-    r = alembic(scratch, "upgrade", HEAD)
+    # up to the revision before invoices (1.5): these invoiced and paid orders have no invoice entries, which 1.5's
+    # migration rightly refuses (tested in test_invoice_migration_refuses_orders_it_cannot_record)
+    r = alembic(scratch, "upgrade", BEFORE_INVOICES)
     assert r.returncode == 0, r.stderr
     with conn(scratch) as c:
         q = lambda sql: [tuple(row) for row in c.execute(sa.text(sql)).all()]
@@ -686,6 +689,149 @@ def test_addresses_start_empty_for_existing_companies_and_partners(scratch):
     assert alembic(scratch, "downgrade", "b7d78b168355").returncode == 0
     with conn(scratch) as c:
         assert "address" not in columns(c, "tenants") and "address" not in columns(c, "partners")
+
+
+def seed_invoiced_line_order(c):
+    """At BEFORE_INVOICES, as 1.3 and 1.4's code wrote it: order 7 of company 1, 3 x 33.33 at 5 % within the state,
+    shipped as 1 then 2 (two posted shipments), invoiced once for the whole order (Dr 1100 104.99 / Cr 4000 99.99 /
+    Cr 2101 2.50 / Cr 2102 2.50, dated 2026-12-05), 15 days' terms."""
+    for i, code, typ in ((40, "1100", "asset"), (41, "4000", "income"), (42, "2101", "liability"), (43, "2102", "liability")):
+        c.execute(sa.text("INSERT INTO accounts(id,tenant_id,code,name,type) VALUES (:i,1,:c,:c,:t)"), {"i": i, "c": code, "t": typ})
+    c.execute(sa.text("UPDATE partners SET state_code = '27', payment_terms_days = 15 WHERE id = 6"))
+    c.execute(sa.text("UPDATE tenants SET gstin = '27AAPFU0939F1ZV', gst_state_code = '27' WHERE id = 1"))
+    c.execute(sa.text("INSERT INTO sales_orders(id,tenant_id,number,customer_id,warehouse_id,status,net_total,tax_total,"
+                      "paid,created_at,tax_mode,place_of_supply,supply) VALUES (7,1,'SO-7',6,10,'invoiced',99.99,5.00,0,"
+                      "now(),'line','27','intra')"))
+    c.execute(sa.text("INSERT INTO so_lines(id,tenant_id,so_id,item_id,qty,unit_price,shipped_qty,gst_rate,taxable_value,"
+                      "cgst,sgst,igst) VALUES (70,1,7,10,3,33.33,3,5,99.99,2.50,2.50,0)"))
+    for n, qty in ((1, 1), (2, 2)):
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id) "
+                          "VALUES (:e,1,'SO_SHIP',7,'',now(),:d,1)"), {"e": 700 + n, "d": f"2026-12-0{n}"})
+        c.execute(sa.text("INSERT INTO stock_ledger(id,tenant_id,item_id,warehouse_id,qty_delta,value_delta,ref_type,ref_id,"
+                          "user_id,created_at,entry_date) VALUES (:m,1,10,10,:q,0,'SO_SHIP',7,1,now(),:d)"),
+                  {"m": 710 + n, "q": -qty, "d": f"2026-12-0{n}"})
+        c.execute(sa.text("INSERT INTO shipments(id,tenant_id,number,so_id,warehouse_id,entry_date,value,entry_id,status,"
+                          "created_by,created_at) VALUES (:s,1,:num,7,10,:d,0,:e,'posted',1,now())"),
+                  {"s": 720 + n, "num": f"SH-2026-27-0000{n}", "d": f"2026-12-0{n}", "e": 700 + n})
+        c.execute(sa.text("INSERT INTO shipment_lines(id,tenant_id,shipment_id,so_line_id,item_id,qty,value,ledger_id) "
+                          "VALUES (:l,1,:s,70,10,:q,0,:m)"), {"l": 730 + n, "s": 720 + n, "q": qty, "m": 710 + n})
+    c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id) "
+                      "VALUES (750,1,'INVOICE',7,'Invoice SO-7',now(),'2026-12-05',1)"))
+    for account, dr, cr in ((40, "104.99", "0"), (41, "0", "99.99"), (42, "0", "2.50"), (43, "0", "2.50")):
+        c.execute(sa.text("INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES (1,750,:a,:d,:c)"),
+                  {"a": account, "d": dr, "c": cr})
+
+
+def test_invoice_migration_records_each_earlier_invoice_with_the_remainder_rule(scratch):
+    """Roadmap 1.5: an order invoiced before invoice documents gets one invoice for its entry, a line per posted
+    shipment line: the first shipment's chip taxed on its own (33.33: 0.83 + 0.83), the last taking the rest of the
+    line's frozen tax (66.66: 1.67 + 1.67), so the invoice equals its entry; numbered INV-26-27-000001, due 15 days
+    after its date, the counter set. Then the database holds it: never changed, its shipments never reversed."""
+    assert alembic(scratch, "upgrade", BEFORE_INVOICES).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        seed_invoiced_line_order(c)
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode == 0, r.stderr[-3000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT number, so_id, invoice_date::text, due_date::text, tax_mode, supply, net_total, "
+                                 "cgst_total, sgst_total, total, entry_id, seller_gstin, buyer_name, created_by "
+                                 "FROM invoices")).one() == (
+            "INV-26-27-000001", 7, "2026-12-05", "2026-12-20", "line", "intra", Decimal("99.99"), Decimal("2.50"),
+            Decimal("2.50"), Decimal("104.99"), 750, "27AAPFU0939F1ZV", "c", 1)
+        assert [tuple(r) for r in c.execute(sa.text(
+            "SELECT shipment_line_id, qty, taxable_value, cgst, sgst, igst, tax FROM invoice_lines ORDER BY id")).all()] == [
+            (731, Decimal("1.0000"), Decimal("33.33"), Decimal("0.83"), Decimal("0.83"), Decimal("0.00"), Decimal("1.66")),
+            (732, Decimal("2.0000"), Decimal("66.66"), Decimal("1.67"), Decimal("1.67"), Decimal("0.00"), Decimal("3.34"))]
+        assert c.execute(sa.text("SELECT last FROM doc_counters WHERE tenant_id = 1 AND prefix = 'INV-26-27'")).scalar() == 1
+        assert c.execute(sa.text("SELECT status FROM sales_orders WHERE id = 7")).scalar() == "invoiced"
+        for statement, says in (("UPDATE invoices SET total = 0", "append-only"),
+                                ("UPDATE shipments SET status = 'reversed' WHERE id = 721", "is invoiced: it is not reversed")):
+            with pytest.raises(sa.exc.DBAPIError, match=says):
+                c.execute(sa.text(statement))
+            c.rollback()
+    assert alembic(scratch, "downgrade", BEFORE_INVOICES).returncode == 0          # one invoice per invoiced order
+    with conn(scratch) as c:
+        assert "invoices" not in sa.inspect(c).get_table_names()
+
+
+def test_invoice_migration_turns_flat_orders_into_invoices_and_closes_r25(scratch):
+    """The natural path from before shipment documents: a flat order invoiced in March (financial year 2025-26) and a
+    zero order invoiced in November, each with its entry. The flat one's invoice takes its net and tax; the zero one is
+    paid (R25); numbers run per financial year."""
+    assert alembic(scratch, "upgrade", BEFORE_SHIPMENTS).returncode == 0
+    ids = Seq()
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        for i, code, typ in ((40, "1100", "asset"), (41, "4000", "income"), (42, "2100", "liability")):
+            c.execute(sa.text("INSERT INTO accounts(id,tenant_id,code,name,type) VALUES (:i,1,:c,:c,:t)"), {"i": i, "c": code, "t": typ})
+        seed_shipped(c, ids, 1, 1, "invoiced", [(1, "4")], [{"day": "2026-03-30"}])
+        c.execute(sa.text("UPDATE sales_orders SET net_total = 4.00, tax_total = 0.72 WHERE id = 1"))
+        seed_shipped(c, ids, 1, 2, "invoiced", [(2, "1")], [{"day": "2026-11-01"}])          # at price 0: nothing due
+        c.execute(sa.text("UPDATE so_lines SET unit_price = 0 WHERE id = 2"))
+        for so, day, lines in ((1, "2026-03-31", ((40, "4.72", "0"), (41, "0", "4.00"), (42, "0", "0.72"))), (2, "2026-11-02", ())):
+            e = ids()
+            c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id) "
+                              "VALUES (:e,1,'INVOICE',:so,'',now(),:d,1)"), {"e": e, "so": so, "d": day})
+            for account, dr, cr in lines:
+                c.execute(sa.text("INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES (1,:e,:a,:d,:c)"),
+                          {"e": e, "a": account, "d": dr, "c": cr})
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode == 0, r.stderr[-3000:]
+    with conn(scratch) as c:
+        assert [tuple(r) for r in c.execute(sa.text("SELECT number, so_id, tax_mode, net_total, tax_total, total FROM invoices "
+                                                    "ORDER BY id")).all()] == [
+            ("INV-25-26-000001", 1, "flat", Decimal("4.00"), Decimal("0.72"), Decimal("4.72")),
+            ("INV-26-27-000001", 2, "flat", Decimal("0.00"), Decimal("0.00"), Decimal("0.00"))]
+        assert [tuple(r) for r in c.execute(sa.text("SELECT gst_rate, cgst, taxable_value, tax FROM invoice_lines ORDER BY id")).all()] \
+            == [(None, None, Decimal("4.00"), Decimal("0.72")), (None, None, Decimal("0.00"), Decimal("0.00"))]
+        assert c.execute(sa.text("SELECT id, status FROM sales_orders ORDER BY id")).all() == [(1, "invoiced"), (2, "paid")]
+
+
+def test_invoice_migration_refuses_orders_it_cannot_record(scratch):
+    assert alembic(scratch, "upgrade", BEFORE_INVOICES).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        seed_invoiced_line_order(c)
+        c.execute(sa.text("UPDATE sales_orders SET net_total = 99.98 WHERE id = 7"))      # its entry is not its total
+        c.execute(sa.text("INSERT INTO sales_orders(id,tenant_id,number,customer_id,warehouse_id,status,net_total,tax_total,"
+                          "paid,created_at) VALUES (8,1,'SO-8',6,10,'paid',0,0,0,now())"))               # no entry
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode != 0
+    for says in ("SO-7 of company 1: its invoice entry debits 104.99 to receivables, not its total 104.98",
+                 "SO-8 of company 1 is paid with 0 invoice entries", "Nothing was changed"):
+        assert says in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == BEFORE_INVOICES
+
+
+def test_invoice_migration_downgrade_refuses_an_order_with_several_invoices(scratch):
+    assert alembic(scratch, "upgrade", BEFORE_INVOICES).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        seed_invoiced_line_order(c)
+        c.commit()
+    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+    with conn(scratch) as c:                                 # a second invoice of the order, as 1.5's code may write
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id) "
+                          "VALUES (760,1,'INVOICE',7,'',now(),'2026-12-06',1)"))
+        c.execute(sa.text("INSERT INTO invoices (tenant_id, number, so_id, customer_id, invoice_date, due_date, tax_mode, "
+                          "place_of_supply, supply, net_total, cgst_total, sgst_total, igst_total, tax_total, total, entry_id, "
+                          "seller_name, buyer_name, created_at) VALUES (1, 'INV-26-27-000002', 7, 6, '2026-12-06', "
+                          "'2026-12-06', 'line', '27', 'intra', 0, 0, 0, 0, 0, 0, 760, 't', 'c', now())"))
+        c.commit()
+        head = c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
+    r = alembic(scratch, "downgrade", BEFORE_INVOICES)
+    assert r.returncode != 0 and "several, or not fully invoiced): SO-7 of company 1" in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
 
 
 # ---------------------------------------------------------------- DB-enforced guarantees

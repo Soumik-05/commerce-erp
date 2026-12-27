@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends
+from datetime import date
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.context import Ctx
@@ -9,7 +12,7 @@ from app.core.idempotency import _run
 from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
 from . import service as sales
-from .schemas import ShipmentIn, SOCancelIn, SOIn, shipment_dict, so_dict
+from .schemas import ShipmentIn, SOCancelIn, SOIn, invoice_dict, shipment_dict, so_dict
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
@@ -76,6 +79,26 @@ def so_shipments(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Sess
     """The order's shipments, oldest first: id (to reverse one), number, warehouse, posting_date, value (cost of goods
     sold), status (posted or reversed), who posted it, and its lines."""
     return out([shipment_dict(s) for s in sales.shipments(db, ctx.tenant_id, so_id)])
+
+
+@router.get("/sales-orders/{so_id}/invoices")
+def so_invoices(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
+    """The order's tax invoices, oldest first, with their lines (roadmap 1.5)."""
+    return out([invoice_dict(i) for i in sales.invoices(db, ctx.tenant_id, so_id)])
+
+
+@router.get("/invoices")
+def list_invoices(customer_id: int | None = None, start: Annotated[date | None, Query(alias="from")] = None,
+                  to: date | None = None, limit: int = Page["limit"], offset: int = Page["offset"],
+                  ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
+    """The company's tax invoices, newest first: of one customer, dated from..to (both included), paged."""
+    return out([invoice_dict(i, n) for i, n in sales.list_invoices(db, ctx.tenant_id, customer_id, start, to, limit, offset)])
+
+
+@router.get("/invoices/{invoice_id}")
+def get_invoice(invoice_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
+    """One tax invoice with everything its print needs: seller and buyer as they were, lines and GST (roadmap 1.5)."""
+    return out(invoice_dict(*sales.get_invoice(db, ctx.tenant_id, invoice_id)))
 
 
 @router.post("/sales-orders/{so_id}/shipments", status_code=201)
