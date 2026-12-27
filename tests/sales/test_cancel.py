@@ -1,6 +1,7 @@
 """Sales order cancel (roadmap 1.2, with 1.1's "cancel restores availability"): a draft or confirmed order is cancelled
 with a reason, kept in the audit log; a confirmed order's stock reservation is released. A shipped order is not
-cancelled (returns, 1.7), nor one already cancelled; a cancelled order takes no further step. Idempotent."""
+cancelled (returns, 1.7), nor one already cancelled; a cancelled order takes no further step. Idempotent. A partially
+shipped order's unshipped rest is cancelled (1.5): tests/sales/test_invoices.py."""
 from decimal import Decimal
 
 import pytest
@@ -67,17 +68,17 @@ def test_a_draft_or_confirmed_order_is_cancelled_with_its_reason_in_the_audit_lo
     r = cancel(client, w, so)
     assert r.status_code == 200 and r.json()["status"] == "cancelled"
     assert client.get(f"/sales-orders/{so}", headers=w["h"]).json()["status"] == "cancelled"
-    assert [(a["entity_id"], a["detail"]) for a in cancels(client, w)] == [(so, {"reason": REASON["reason"]})]
+    assert [(a["entity_id"], a["detail"]) for a in cancels(client, w)] == [
+        (so, {"reason": REASON["reason"], "scope": "whole order"})]
     assert posting_counts() == counts                                # no journal entry, no stock movement
     assert widgets(client, w) == (10, 0, 10)
     assert [s["status"] for s in client.get("/sales-orders", headers=w["h"], params={"status": "cancelled"}).json()] == [
         "cancelled"]
 
 
-@pytest.mark.parametrize("status", ["partially_shipped", "shipped", "invoiced", "paid", "cancelled"])
+@pytest.mark.parametrize("status", ["shipped", "invoiced", "paid", "cancelled"])
 def test_shipped_invoiced_paid_and_cancelled_orders_are_not_cancelled(client, shop, status):
-    """A partially shipped order neither (roadmap 1.3): cancelling the rest would invoice less than was ordered, which
-    waits for invoices per shipment (1.5)."""
+    """A partially shipped order is: its unshipped rest (roadmap 1.5, tests/sales/test_invoices.py)."""
     w = shop
     so = at(client, w, status)
     counts, before, audits = posting_counts(), widgets(client, w), len(cancels(client, w))

@@ -20,6 +20,7 @@ class SalesOrder(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("sales_orders"),
                       one_of("sales_orders", "status", SO_STATUSES), one_of("sales_orders", "tax_mode", TAX_MODES),
                       one_of("sales_orders", "price_basis", PRICE_BASES), one_of("sales_orders", "supply", SUPPLIES),
+                      CheckConstraint("paid >= 0 AND paid <= invoiced", name="ck_sales_orders_paid"),
                       gst_state_check("sales_orders", "place_of_supply"),
                       pg_check(f"customer_gstin ~ '{GSTIN_PATTERN}'", "ck_sales_orders_customer_gstin"),
                       CheckConstraint("(tax_mode = 'flat') = (place_of_supply IS NULL) AND "
@@ -35,6 +36,8 @@ class SalesOrder(Base):
     net_total: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
     tax_total: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
     paid: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
+    # the sum of the order's invoices (roadmap 1.5): payments go up to it (CHECK paid <= invoiced)
+    invoiced: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # GST (roadmap 1.4), frozen when the order is made: the place of supply (a GST state code: the customer's, or the
     # ship-to state the request gave), intra (CGST + SGST) or inter (IGST) against the company's state, prices exclusive
@@ -49,10 +52,13 @@ class SalesOrder(Base):
 
 
 class SOLine(Base):
-    """shipped_qty: what the order's posted shipments of this line hold, never above qty (roadmap 1.3)."""
+    """shipped_qty: what the order's posted shipments of this line hold (roadmap 1.3); cancelled_qty: its unshipped rest
+    cancelled (1.5), so it ships and bills qty - cancelled_qty in the end; invoiced_qty: what its invoices bill, never
+    more than shipped (an invoiced shipment is not reversed)."""
     __tablename__ = "so_lines"
     __table_args__ = (CheckConstraint("qty > 0", name="ck_so_qty"), tfk("so_lines", "so_id", "sales_orders"),
-                      CheckConstraint("shipped_qty >= 0 AND shipped_qty <= qty", name="ck_so_lines_shipped"),
+                      CheckConstraint("shipped_qty >= 0 AND cancelled_qty >= 0 AND shipped_qty + cancelled_qty <= qty AND "
+                                      "invoiced_qty >= 0 AND invoiced_qty <= shipped_qty", name="ck_so_lines_shipped"),
                       tfk("so_lines", "item_id", "items"), Index("ix_so_lines_so", "so_id"), tenant_unique("so_lines"),
                       CheckConstraint("(gst_rate IS NULL) = (taxable_value IS NULL) AND (gst_rate IS NULL) = (cgst IS NULL) "
                                       "AND (gst_rate IS NULL) = (sgst IS NULL) AND (gst_rate IS NULL) = (igst IS NULL)",
@@ -68,6 +74,8 @@ class SOLine(Base):
     qty: Mapped[Decimal] = mapped_column(Qty)
     unit_price: Mapped[Decimal] = mapped_column(Money)
     shipped_qty: Mapped[Decimal] = mapped_column(Qty, default=Decimal("0"), server_default="0")
+    cancelled_qty: Mapped[Decimal] = mapped_column(Qty, default=Decimal("0"), server_default="0")
+    invoiced_qty: Mapped[Decimal] = mapped_column(Qty, default=Decimal("0"), server_default="0")
     # GST (roadmap 1.4), frozen at the order's creation: the item's HSN code and rate then, the taxable value (qty x
     # price to the paisa) and the tax (app.core.gst.line_tax). NULL on a flat order's lines (before 1.4).
     hsn_code: Mapped[str | None] = mapped_column(String(8), nullable=True)

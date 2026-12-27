@@ -201,6 +201,8 @@ def test_line_ids_in_answers_and_the_shipments_one_order_has(client):
     listed = next(o for o in client.get("/sales-orders", headers=w["h"]).json() if o["id"] == so["id"])
     assert listed["lines"] == [{"id": line["id"], "item_id": w["a"], "qty": "5.0000", "unit_price": "100.00",
                                 "shipped_qty": "2.0000", "to_ship": "3.0000",
+                                # a cancelled rest and what invoices bill (roadmap 1.5)
+                                "cancelled_qty": "0.0000", "invoiced_qty": "0.0000",
                                 # GST frozen on the line (roadmap 1.4): 18 %, within the company's state
                                 "hsn_code": None, "gst_rate": "18.00", "taxable_value": "500.00", "cgst": "45.00",
                                 "sgst": "45.00", "igst": "0.00", "line_total": "590.00"}]

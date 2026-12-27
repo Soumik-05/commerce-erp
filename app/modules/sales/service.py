@@ -130,27 +130,92 @@ def confirm(db: Session, ctx: Ctx, so_id: int):
 
 
 def cancel(db: Session, ctx: Ctx, so_id: int, reason: str):
-    """Cancels a draft or confirmed order (roadmap 1.2), the reason in the audit log; a confirmed order's stock
-    reservation is released. Nothing was posted yet, so nothing is reversed. A shipped order is not cancelled: its goods
-    come back by a return (1.7); a cancelled order takes no further step."""
+    """Cancels a draft or confirmed order whole (roadmap 1.2), or a partially shipped order's unshipped rest (1.5), the
+    reason and which of the two (scope) in the audit log; the stock reserved for what is cancelled is released. Nothing
+    was posted for it, so nothing is reversed. A shipped order is not cancelled: its goods come back by a return (1.7);
+    a cancelled order takes no further step."""
     so = get_so(db, ctx, so_id)
+    if so.status == "partially_shipped":
+        return _cancel_rest(db, ctx, so, reason)
     if so.status not in ("draft", "confirmed"):
         raise DomainError(409, f"Cannot cancel an order in status {so.status}")
     if so.status == "confirmed":
         inventory.unreserve(db, ctx, "SO", so.id, "RELEASE")
     so.status = "cancelled"
-    audit(db, ctx, "sales_order", so.id, "cancel", {"reason": reason})
+    audit(db, ctx, "sales_order", so.id, "cancel", {"reason": reason, "scope": "whole order"})
     return so
+
+
+def _cancel_rest(db: Session, ctx: Ctx, so: SalesOrder, reason: str) -> SalesOrder:
+    """Cancels what is left to ship of each line (cancelled_qty), releases the stock reserved for it, prices the order
+    for what it ships in the end (_reprice) and settles its status: shipped, or invoiced (paid) when every shipment is
+    invoiced. The order is locked; lock order: order, the stock rows (unreserve)."""
+    rest = {ln.id: final_qty(ln) - ln.shipped_qty for ln in so.lines}
+    held = inventory.reserved_for(db, ctx.tenant_id, "SO", so.id)
+    missing = [i for i, q in rest.items() if held.get(i, 0) != q]
+    if missing:   # only data written by hand: confirm and the 1.1 migration reserve every confirmed order
+        log.warning("sales order %s of company %s cannot cancel its rest: reservation_missing on lines %s", so.id,
+                    ctx.tenant_id, missing)
+        raise DomainError(409, "This order's stock is not reserved", {"code": "reservation_missing", "line_ids": missing})
+    inventory.unreserve(db, ctx, "SO", so.id, "RELEASE")
+    before = {"net": str(so.net_total.quantize(CENT)), "tax": str(so.tax_total.quantize(CENT))}
+    for ln in so.lines:
+        ln.cancelled_qty += rest[ln.id]
+    _reprice(db, so)
+    _settle(so)
+    audit(db, ctx, "sales_order", so.id, "cancel", {
+        "reason": reason, "scope": "unshipped rest",
+        "lines": [{"line_id": i, "cancelled_qty": str(q.quantize(Q4))} for i, q in sorted(rest.items()) if q > 0],
+        "before": before, "after": {"net": str(so.net_total.quantize(CENT)), "tax": str(so.tax_total.quantize(CENT))}})
+    return so
+
+
+def _reprice(db: Session, so: SalesOrder) -> None:
+    """The order's amounts for its final quantities, once a rest is cancelled (roadmap 1.5), so that its invoices add up
+    to it. A line whose final quantity is all invoiced is what its invoices took; any other line is taxed again on its
+    final quantity (its frozen rate and the order's supply), which its last invoice completes. A flat order (before 1.4)
+    all invoiced is what its invoices took; otherwise its lines' final value at its own rate."""
+    done = _invoiced_so_far(db, so.tenant_id, so.id)
+    if so.tax_mode == "flat":
+        if all(ln.invoiced_qty == final_qty(ln) for ln in so.lines):
+            net = sum((d["taxable"] for d in done.values()), ZERO)
+            tax = sum((d["tax"] for d in done.values()), ZERO)
+        else:
+            net = sum((gst.round_paisa(final_qty(ln) * ln.unit_price) for ln in so.lines), ZERO)
+            tax = gst.round_paisa(net * so.tax_total / so.net_total) if so.net_total else ZERO
+        so.net_total, so.tax_total = net, tax
+        return
+    for ln in so.lines:
+        if ln.invoiced_qty == final_qty(ln):
+            d = done.get(ln.id)
+            amounts = (d["taxable"], d["cgst"], d["sgst"], d["igst"]) if d else (ZERO, ZERO, ZERO, ZERO)
+        else:
+            t = gst.split_tax(final_qty(ln), ln.unit_price, ln.gst_rate, so.supply)
+            amounts = (t.taxable, t.cgst, t.sgst, t.igst)
+        ln.taxable_value, ln.cgst, ln.sgst, ln.igst = amounts
+    so.net_total = sum((ln.taxable_value for ln in so.lines), ZERO)
+    so.tax_total = sum((ln.cgst + ln.sgst + ln.igst for ln in so.lines), ZERO)
 
 
 SHIPPABLE = ("confirmed", "partially_shipped")
 
 
 def _shipped_status(so: SalesOrder) -> str:
-    """Derived from the lines (roadmap 1.3): everything shipped, nothing shipped, or some."""
-    if all(ln.shipped_qty == ln.qty for ln in so.lines):
+    """Derived from the lines (roadmap 1.3): everything shipped (of the final quantities, 1.5), nothing shipped, or
+    some."""
+    if all(ln.shipped_qty == final_qty(ln) for ln in so.lines):
         return "shipped"
     return "confirmed" if all(ln.shipped_qty == 0 for ln in so.lines) else "partially_shipped"
+
+
+def _settle(so: SalesOrder) -> None:
+    """The status of a confirmed or later order from its lines and payments (roadmap 1.5): partially shipped, shipped
+    or confirmed as its shipments leave it (_shipped_status); invoiced once nothing is left to ship and every posted
+    shipment is invoiced; paid once it is invoiced and nothing is due (an order invoiced at 0 too: R25)."""
+    status = _shipped_status(so)
+    if status == "shipped" and all(ln.invoiced_qty == ln.shipped_qty for ln in so.lines):
+        status = "paid" if so.paid == so.invoiced else "invoiced"
+    so.status = status
 
 
 def ship(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None):
@@ -158,7 +223,7 @@ def ship(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None):
     shipped one its rest)."""
     so = get_so(db, ctx, so_id)
     _ensure_shippable(so)
-    _ship(db, ctx, so, so.warehouse_id, [(ln, ln.qty - ln.shipped_qty) for ln in so.lines], posting_date)
+    _ship(db, ctx, so, so.warehouse_id, [(ln, final_qty(ln) - ln.shipped_qty) for ln in so.lines], posting_date)
     return so
 
 
@@ -196,14 +261,14 @@ def _ship(db: Session, ctx: Ctx, so: SalesOrder, wh_id: int, lines: list[tuple[S
     shipment's lines in one sorted pass, then the number counter (in _post_shipment)."""
     lines = [(ln, qty) for ln, qty in lines if qty > 0]
     for ln, qty in lines:
-        if ln.shipped_qty + qty > ln.qty:
+        if ln.shipped_qty + qty > final_qty(ln):
             raise DomainError(409, "Shipment exceeds the quantity left to ship", {
                 "line_id": ln.id, "ordered": str(ln.qty.quantize(Q4)), "shipped": str(ln.shipped_qty.quantize(Q4)),
-                "to_ship": str((ln.qty - ln.shipped_qty).quantize(Q4))})
+                "to_ship": str((final_qty(ln) - ln.shipped_qty).quantize(Q4))})
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
     inventory.lock_balances(db, ctx.tenant_id, issues=[(ln.item_id, wh_id) for ln, _ in lines])
     held = inventory.reserved_for(db, ctx.tenant_id, "SO", so.id)
-    missing = [ln.id for ln in so.lines if held.get(ln.id, 0) != ln.qty - ln.shipped_qty]
+    missing = [ln.id for ln in so.lines if held.get(ln.id, 0) != final_qty(ln) - ln.shipped_qty]
     if missing:   # only data written by hand: confirm and the 1.1 migration reserve every confirmed order
         log.warning("sales order %s of company %s cannot ship: reservation_missing on lines %s", so.id, ctx.tenant_id,
                     missing)
@@ -212,7 +277,7 @@ def _ship(db: Session, ctx: Ctx, so: SalesOrder, wh_id: int, lines: list[tuple[S
     inventory.unreserve(db, ctx, "SO", so.id, "CONSUME",
                         [inventory.ReservationLine(ln.id, ln.item_id, wh_id, qty) for ln, qty in lines])
     shipment = _post_shipment(db, ctx, so, wh_id, lines, day)
-    so.status = _shipped_status(so)
+    _settle(so)
     audit(db, ctx, "sales_order", so.id, "ship", {"shipment_id": shipment.id, "number": shipment.number,
           "cogs": str(shipment.value), "posting_date": day.isoformat()})
     return shipment
@@ -249,7 +314,7 @@ def invoice(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None)
         raise DomainError(409, f"Order is {so.status}, expected shipped")
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
     made = [_invoice_shipment(db, ctx, so, s, day) for s in _uninvoiced_shipments(db, ctx.tenant_id, so.id)]
-    so.status = "paid" if so.paid == so.net_total + so.tax_total else "invoiced"
+    _settle(so)
     audit(db, ctx, "sales_order", so.id, "invoice", {"invoices": [i.number for i in made],
           "gross": str(sum((i.total for i in made), Decimal("0"))), "posting_date": day.isoformat()})
     return so
@@ -259,12 +324,51 @@ ZERO = Decimal("0.00")
 TAX_PARTS = ("cgst", "sgst", "igst")
 
 
+def invoice_shipment(db: Session, ctx: Ctx, so_id: int, shipment_id: int,
+                     posting_date: date | None = None) -> tuple[Invoice, SalesOrder]:
+    """Invoices one posted shipment of the order (roadmap 1.5), dated posting_date (default the company's today, on or
+    after the order's last posting): its invoice and the order, whose status follows (partially shipped or shipped
+    while other shipments wait; invoiced, or paid with nothing due, by the last). 404 another order's or an unknown
+    shipment; 409 a reversed shipment or one already invoiced (detail: its invoice). Lock order: order, shipment,
+    finance settings, the number counter."""
+    so = get_so(db, ctx, so_id)
+    shipment = db.scalar(select(Shipment).where(Shipment.tenant_id == ctx.tenant_id, Shipment.id == shipment_id,
+                                                Shipment.so_id == so.id)
+                         .with_for_update().execution_options(populate_existing=True))
+    if shipment is None:
+        raise DomainError(404, "Shipment not found")
+    if shipment.status != "posted":
+        raise DomainError(409, "This shipment is reversed")
+    done = shipment_invoices(db, ctx.tenant_id, [shipment.id]).get(shipment.id)
+    if done:
+        raise DomainError(409, "This shipment is already invoiced", {"invoice_id": done[0], "number": done[1]})
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
+    inv = _invoice_shipment(db, ctx, so, shipment, day)
+    _settle(so)
+    audit(db, ctx, "sales_order", so.id, "invoice", {"invoices": [inv.number], "shipment_id": shipment.id,
+          "gross": str(inv.total), "posting_date": day.isoformat()})
+    return inv, so
+
+
+def shipment_invoices(db: Session, tenant_id: int, shipment_ids) -> dict[int, tuple[int, str]]:
+    """{shipment id: (invoice id, number)} of those shipments that are invoiced (an invoice from before 1.5 may cover
+    several shipments of its order)."""
+    ids = list(shipment_ids)
+    if not ids:
+        return {}
+    rows = db.execute(select(ShipmentLine.shipment_id, Invoice.id, Invoice.number)
+                      .join(InvoiceLine, (InvoiceLine.tenant_id == ShipmentLine.tenant_id)
+                            & (InvoiceLine.shipment_line_id == ShipmentLine.id))
+                      .join(Invoice, (Invoice.tenant_id == InvoiceLine.tenant_id) & (Invoice.id == InvoiceLine.invoice_id))
+                      .where(ShipmentLine.tenant_id == tenant_id, ShipmentLine.shipment_id.in_(ids)).distinct()).all()
+    return {r[0]: (r[1], r[2]) for r in rows}
+
+
 def _uninvoiced_shipments(db: Session, tenant_id: int, so_id: int) -> list[Shipment]:
     """The order's posted shipments none of whose lines is on an invoice, oldest first."""
-    billed = select(InvoiceLine.shipment_line_id).where(InvoiceLine.tenant_id == tenant_id)
-    return [s for s in _posted_shipments(db, tenant_id, so_id)
-            if not db.scalar(select(func.count()).select_from(ShipmentLine).where(
-                ShipmentLine.tenant_id == tenant_id, ShipmentLine.shipment_id == s.id, ShipmentLine.id.in_(billed)))]
+    posted = _posted_shipments(db, tenant_id, so_id)
+    billed = shipment_invoices(db, tenant_id, [s.id for s in posted])
+    return [s for s in posted if s.id not in billed]
 
 
 def _invoiced_so_far(db: Session, tenant_id: int, so_id: int) -> dict[int, dict]:
@@ -281,13 +385,14 @@ def _invoiced_so_far(db: Session, tenant_id: int, so_id: int) -> dict[int, dict]
 
 def final_qty(ln: SOLine) -> Decimal:
     """What a line will ship and bill in the end: ordered, less any cancelled rest (roadmap 1.5)."""
-    return ln.qty - (getattr(ln, "cancelled_qty", None) or Decimal("0"))
+    return ln.qty - (ln.cancelled_qty or ZERO)
 
 
 def _invoice_lines(so: SalesOrder, shipment: Shipment, prev: dict, items: dict) -> list[InvoiceLine]:
     """The invoice lines of one shipment (roadmap 1.5). Per-line orders: each line taxed as its order line was (its
     frozen rate, the order's supply) on the shipped quantity; the invoice that completes an order line takes what is
-    left of the line's amounts for its final quantity, so a line's invoices add up exactly to its frozen tax. Flat
+    left of the line's amounts (its frozen tax, or after a cancelled rest that of its final quantity: _reprice), so a
+    line's invoices add up exactly to it. Flat
     orders (before 1.4): the order's own rate (tax / net) on each line; the invoice that completes the order takes what
     is left of its net and tax."""
     by_id, zero = {ln.id: ln for ln in so.lines}, {"qty": ZERO, "taxable": ZERO, "cgst": ZERO, "sgst": ZERO, "igst": ZERO,
@@ -304,9 +409,8 @@ def _invoice_lines(so: SalesOrder, shipment: Shipment, prev: dict, items: dict) 
             out.append(InvoiceLine(**common, taxable_value=taxable, tax=tax))
             continue
         if before["qty"] + sl.qty == final_qty(ol):           # this invoice completes the line: it takes the rest
-            target = gst.split_tax(final_qty(ol), ol.unit_price, ol.gst_rate, so.supply)
-            amounts = {"taxable": target.taxable - before["taxable"],
-                       **{p: getattr(target, p) - before[p] for p in TAX_PARTS}}
+            amounts = {"taxable": ol.taxable_value - before["taxable"],
+                       **{p: getattr(ol, p) - before[p] for p in TAX_PARTS}}
         else:
             t = gst.split_tax(sl.qty, ol.unit_price, ol.gst_rate, so.supply)
             amounts = {"taxable": t.taxable, **{p: getattr(t, p) for p in TAX_PARTS}}
@@ -351,6 +455,10 @@ def _invoice_shipment(db: Session, ctx: Ctx, so: SalesOrder, shipment: Shipment,
                   buyer_gstin=so.customer_gstin if so.tax_mode == "line" else customer.gstin,
                   buyer_state=customer.state_code, created_by=ctx.user_id, lines=lines)
     db.add(inv)
+    by_id = {ln.id: ln for ln in so.lines}
+    for il in lines:
+        by_id[il.so_line_id].invoiced_qty += il.qty
+    so.invoiced += inv.total
     db.flush()
     return inv
 
@@ -400,20 +508,27 @@ def invoices_by_entries(db: Session, tenant_id: int, entry_ids) -> dict[int, Inv
                                               .options(selectinload(Invoice.lines)))}
 
 
+def takes_payment(so: SalesOrder) -> bool:
+    """Whether the order takes a customer payment now (roadmap 1.5): it has invoices and is not paid or cancelled; up to
+    what they leave due (invoiced - paid)."""
+    return so.status in ("partially_shipped", "shipped", "invoiced") and any(ln.invoiced_qty for ln in so.lines)
+
+
 def receive_payment(db: Session, ctx: Ctx, so_id: int, amount: Decimal, posting_date: date | None = None):
+    """A customer payment of the order (until receipts, roadmap 1.6): once it has invoices, up to what they leave due
+    (invoiced - paid), also while other shipments wait (1.5); the order is paid once invoiced with nothing due."""
     so = get_so(db, ctx, so_id)
-    if so.status != "invoiced":
+    if not takes_payment(so):
         raise DomainError(409, "Only invoiced orders can be paid")
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
-    due = so.net_total + so.tax_total - so.paid
+    due = so.invoiced - so.paid
     if amount <= 0 or amount > due:
         raise DomainError(409, "Payment must be positive and not exceed the amount due",
                           {"due": str(due)})
     finance.post_journal(db, ctx.tenant_id, "PAYMENT", so.id, f"Payment {so.number}",
                          [("1000", amount, 0), ("1100", 0, amount)], entry_date=day, user_id=ctx.user_id)
     so.paid += amount
-    if so.paid == so.net_total + so.tax_total:
-        so.status = "paid"
+    _settle(so)
     audit(db, ctx, "sales_order", so.id, "payment", {"amount": str(amount), "posting_date": day.isoformat()})
     return so
 
@@ -449,7 +564,7 @@ def reverse_one_shipment(db: Session, ctx: Ctx, so_id: int, shipment_id: int, re
                          posting_date: date | None = None):
     """Undoes one shipment of the order: its stock comes back at the cost it left with, its COGS entry is reversed and
     its quantities are reserved again and no longer count as shipped; the order is partially shipped, or confirmed
-    when no shipment stays posted. Only before the order is invoiced: an invoice needs a credit note (1.7)."""
+    when no shipment stays posted. Only a shipment not invoiced: an invoice needs a credit note (1.7)."""
     so = get_so(db, ctx, so_id)
     shipment = _locked_shipment(db, ctx, so, shipment_id)
     _ensure_reversible(so)
@@ -479,6 +594,8 @@ def _reverse(db: Session, ctx: Ctx, so: SalesOrder, shipment_id: int, reason: st
     and no longer count as shipped; the order's status follows its lines. Lock order: order, shipment, finance
     settings, the stock rows (reverse() locks them in one sorted pass; reserve() adds none)."""
     shipment = _locked_shipment(db, ctx, so, shipment_id)
+    if shipment_invoices(db, ctx.tenant_id, [shipment.id]):
+        raise DomainError(409, "This shipment is invoiced: it needs a credit note (roadmap 1.7)")
     identity.ensure_may_reverse(ctx, {shipment.created_by})
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
     value = inventory.reverse(db, ctx, [ln.ledger_id for ln in shipment.lines], entry_date=day)
@@ -491,7 +608,7 @@ def _reverse(db: Session, ctx: Ctx, so: SalesOrder, shipment_id: int, reason: st
     for ln in shipment.lines:
         by_id[ln.so_line_id].shipped_qty -= ln.qty
     shipment.status = "reversed"
-    so.status = _shipped_status(so)
+    _settle(so)
     audit(db, ctx, "sales_order", so.id, "reverse_shipment", {"shipment_id": shipment.id, "number": shipment.number,
           "reason": reason, "value": str(value), "posting_date": day.isoformat()})
     return shipment
@@ -517,29 +634,38 @@ def reverse_payment(db: Session, ctx: Ctx, so_id: int, payment_id: int, reason: 
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
     finance.reverse_entry(db, ctx, payment_id, f"Reversal of payment {so.number}", entry_date=day)
     so.paid -= payment["amount"]
-    if so.status == "paid":
-        so.status = "invoiced"
+    _settle(so)
     audit(db, ctx, "sales_order", so.id, "reverse_payment", {"payment_id": payment_id, "reason": reason,
           "amount": str(payment["amount"]), "posting_date": day.isoformat()})
     return so
 
 
 def receivables(db: Session, tenant_id: int) -> dict:
-    """Invoiced orders not fully paid: each with its invoice date (its invoice's posting date), due date (that plus the
-    customer's payment terms), days overdue as of the company's today, total, paid and open. Most overdue first. Their
-    total is the receivables account's balance, returned with it (account_balance)."""
-    orders = db.scalars(select(SalesOrder).where(SalesOrder.tenant_id == tenant_id, SalesOrder.status == "invoiced")
+    """Orders whose invoices are not fully paid (also while other shipments wait, roadmap 1.5): each with its invoice
+    date (its first invoice's), due date (that of its oldest invoice payments have not covered, paid oldest first),
+    days overdue as of the company's today, total (what is invoiced), paid and open. Most overdue first. Their total is
+    the receivables account's balance, returned with it (account_balance)."""
+    orders = db.scalars(select(SalesOrder).where(SalesOrder.tenant_id == tenant_id, SalesOrder.invoiced > SalesOrder.paid)
                         .order_by(SalesOrder.id)).all()
-    invoiced = finance.first_posting_dates(db, tenant_id, "INVOICE", [so.id for so in orders])
+    by_order: dict[int, list[Invoice]] = {}
+    for inv in db.scalars(select(Invoice).where(Invoice.tenant_id == tenant_id, Invoice.so_id.in_([so.id for so in orders]))
+                          .order_by(Invoice.invoice_date, Invoice.id)):
+        by_order.setdefault(inv.so_id, []).append(inv)
     customers = {p.id: p for p in partners.list_partners(db, tenant_id, "customer")}
     today = finance.today(db, tenant_id)
     rows = []
     for so in orders:
-        total = (so.net_total + so.tax_total).quantize(CENT)
-        if total - so.paid <= 0:
-            continue
-        customer, day = customers.get(so.customer_id), invoiced.get(so.id)
-        due = day + timedelta(days=customer.payment_terms_days if customer else 30) if day else None
+        total, invs, left = so.invoiced.quantize(CENT), by_order.get(so.id, []), so.paid
+        open_inv = None
+        for inv in invs:                                    # payments cover the oldest invoices first
+            if left >= inv.total:
+                left -= inv.total
+                continue
+            open_inv = inv
+            break
+        customer = customers.get(so.customer_id)
+        day = invs[0].invoice_date if invs else None
+        due = open_inv.due_date if open_inv else None
         rows.append({"so_id": so.id, "so_number": so.number, "customer_id": so.customer_id,
                      "customer": customer.name if customer else None, "invoice_date": day, "due_date": due,
                      "days_overdue": max((today - due).days, 0) if due else 0, "total": total,

@@ -7,6 +7,8 @@ from app.core.config import settings
 from app.core.schemas import Line
 from app.core.types import Qty, StateCode
 
+from .service import takes_payment
+
 
 class SOIn(BaseModel):
     customer_id: int
@@ -36,16 +38,22 @@ CENT, Q4 = Decimal("0.01"), Decimal("0.0001")
 
 
 def so_dict(so):
-    """total: net plus GST; due: total less what has been paid (a payment is taken once the order is invoiced). Money
-    to the cent (a new order's paid is the default 0 until it is read back). Each line gives its id, what posted
-    shipments hold (shipped_qty) and what is left to ship (to_ship), roadmap 1.3."""
-    total, paid = (so.net_total + so.tax_total).quantize(CENT), so.paid.quantize(CENT)
+    """ordered_total: net plus GST (for the final quantities once a rest is cancelled, roadmap 1.5); invoiced_total: the
+    sum of its invoices; total: what is invoiced once it has invoices, the ordered total before; due: total less what
+    has been paid (a payment is taken once the order has invoices, up to due). Money to the cent. Each line gives its
+    id, what posted shipments hold (shipped_qty), its cancelled rest (cancelled_qty), what its invoices bill
+    (invoiced_qty) and what is left to ship (to_ship), roadmaps 1.3 and 1.5. payable: what a payment can take now (what
+    its invoices leave due; 0 before any invoice and once paid)."""
+    ordered, paid = (so.net_total + so.tax_total).quantize(CENT), (so.paid or Decimal("0")).quantize(CENT)
+    invoiced = (so.invoiced or Decimal("0")).quantize(CENT)    # a new order's defaults are 0 until it is read back
+    total = invoiced if any(l.invoiced_qty for l in so.lines) else ordered
     per_line = so.tax_mode != "flat"
     split = {f"{k}_total": sum((getattr(l, k) for l in so.lines), Decimal("0")).quantize(CENT) if per_line else None
              for k in ("cgst", "sgst", "igst")}
     return {"id": so.id, "number": so.number, "customer_id": so.customer_id, "warehouse_id": so.warehouse_id,
             "status": so.status, "net_total": so.net_total.quantize(CENT), "tax_total": so.tax_total.quantize(CENT),
-            "total": total, "paid": paid, "due": total - paid,
+            "total": total, "paid": paid, "due": total - paid, "ordered_total": ordered, "invoiced_total": invoiced,
+            "payable": invoiced - paid if takes_payment(so) else Decimal("0.00"),
             "place_of_supply": so.place_of_supply, "supply": so.supply, "tax_mode": so.tax_mode,
             "customer_gstin": so.customer_gstin, "b2b": None if not per_line else so.customer_gstin is not None,
             "price_basis": so.price_basis, **split,
@@ -53,22 +61,26 @@ def so_dict(so):
 
 
 def _line(l) -> dict:
-    shipped = (l.shipped_qty or Decimal("0")).quantize(Q4)   # a new line's is the default 0 until it is read back
+    zero = Decimal("0")                                        # a new line's are the default 0 until it is read back
+    shipped, cancelled = (l.shipped_qty or zero).quantize(Q4), (l.cancelled_qty or zero).quantize(Q4)
     money = lambda v: None if v is None else v.quantize(CENT)
     return {"id": l.id, "item_id": l.item_id, "qty": l.qty.quantize(Q4), "unit_price": l.unit_price.quantize(CENT),
-            "shipped_qty": shipped, "to_ship": (l.qty - shipped).quantize(Q4),
+            "shipped_qty": shipped, "cancelled_qty": cancelled, "invoiced_qty": (l.invoiced_qty or zero).quantize(Q4),
+            "to_ship": (l.qty - cancelled - shipped).quantize(Q4),
             # GST frozen on the line (roadmap 1.4); null on a flat order's lines
             "hsn_code": l.hsn_code, "gst_rate": money(l.gst_rate), "taxable_value": money(l.taxable_value),
             "cgst": money(l.cgst), "sgst": money(l.sgst), "igst": money(l.igst),
             "line_total": None if l.taxable_value is None else (l.taxable_value + l.cgst + l.sgst + l.igst).quantize(CENT)}
 
 
-def shipment_dict(s):
+def shipment_dict(s, invoice: tuple[int, str] | None = None):
     """A shipment: number, warehouse, posting date, cost of goods sold (value), status (posted or reversed), who posted
-    it, and its lines (the order line each ships, qty and the cost it left stock with)."""
+    it, its invoice (invoice_id and invoice_number, null while not invoiced: roadmap 1.5) and its lines (the order line
+    each ships, qty and the cost it left stock with)."""
     return {"id": s.id, "number": s.number, "so_id": s.so_id, "warehouse_id": s.warehouse_id,
             "posting_date": s.entry_date, "value": s.value.quantize(CENT), "status": s.status,
-            "created_by": s.created_by,
+            "created_by": s.created_by, "invoice_id": invoice[0] if invoice else None,
+            "invoice_number": invoice[1] if invoice else None,
             "lines": [{"id": l.id, "so_line_id": l.so_line_id, "item_id": l.item_id, "qty": l.qty.quantize(Q4),
                        "value": l.value.quantize(CENT)} for l in s.lines]}   # as read back, also on the POST's answer
 

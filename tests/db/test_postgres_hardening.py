@@ -834,6 +834,75 @@ def test_invoice_migration_downgrade_refuses_an_order_with_several_invoices(scra
         assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
 
 
+BEFORE_ORDER_INVOICED = "d34e8007dbb1"   # the last revision before orders kept their invoiced amounts (roadmap 1.5)
+
+
+def test_order_invoiced_amounts_are_backfilled_from_the_invoices(scratch):
+    """The order invoiced before 1.5 gets invoiced = its invoice's total and each line invoiced_qty = what its invoice
+    lines bill; nothing is cancelled. The database then refuses a payment above what is invoiced and an invoiced
+    quantity above what shipped."""
+    assert alembic(scratch, "upgrade", BEFORE_INVOICES).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        seed_invoiced_line_order(c)
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode == 0, r.stderr[-3000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT invoiced, paid FROM sales_orders WHERE id = 7")).one() == (Decimal("104.99"), 0)
+        assert c.execute(sa.text("SELECT invoiced_qty, cancelled_qty FROM so_lines WHERE id = 70")).one() == (
+            Decimal("3.0000"), 0)
+        for statement, says in (("UPDATE sales_orders SET paid = 105 WHERE id = 7", "ck_sales_orders_paid"),
+                                ("UPDATE so_lines SET invoiced_qty = 4 WHERE id = 70", "ck_so_lines_shipped"),
+                                ("UPDATE so_lines SET cancelled_qty = 1 WHERE id = 70", "ck_so_lines_shipped")):
+            with pytest.raises(sa.exc.IntegrityError, match=says):
+                c.execute(sa.text(statement))
+            c.rollback()
+
+
+def test_order_invoiced_amounts_migration_refuses_overpaid_orders_and_changes_nothing(scratch):
+    assert alembic(scratch, "upgrade", BEFORE_INVOICES).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        seed_invoiced_line_order(c)
+        c.commit()
+    assert alembic(scratch, "upgrade", BEFORE_ORDER_INVOICED).returncode == 0
+    with conn(scratch) as c:
+        c.execute(sa.text("UPDATE sales_orders SET paid = 200 WHERE id = 7"))           # by hand: more than invoiced
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode != 0
+    for says in ("SO-7 of company 1 is paid 200.00, more than its invoices' 104.99", "Nothing was changed"):
+        assert says in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == BEFORE_ORDER_INVOICED
+        assert "invoiced" not in columns(c, "sales_orders")
+
+
+def test_order_invoiced_amounts_downgrade_refuses_a_cancelled_rest(scratch):
+    assert alembic(scratch, "upgrade", BEFORE_INVOICES).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        seed_invoiced_line_order(c)
+        c.commit()
+    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+    with conn(scratch) as c:                                   # 4 ordered, 3 shipped, the rest cancelled (1.5)
+        c.execute(sa.text("UPDATE so_lines SET qty = 4, cancelled_qty = 1 WHERE id = 70"))
+        c.commit()
+    r = alembic(scratch, "downgrade", BEFORE_ORDER_INVOICED)
+    assert r.returncode != 0 and "with a cancelled rest, which the earlier schema cannot hold: SO-7 of company 1" in r.stderr, \
+        r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() != BEFORE_ORDER_INVOICED
+        c.execute(sa.text("UPDATE so_lines SET qty = 3, cancelled_qty = 0 WHERE id = 70"))
+        c.commit()
+    assert alembic(scratch, "downgrade", BEFORE_ORDER_INVOICED).returncode == 0
+    with conn(scratch) as c:
+        assert "cancelled_qty" not in columns(c, "so_lines") and "invoiced" not in columns(c, "sales_orders")
+
 # ---------------------------------------------------------------- DB-enforced guarantees
 BEFORE_CHECKS = "9baa26e9dbe6"   # the head before R11's three migrations
 

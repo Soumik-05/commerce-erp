@@ -15,8 +15,8 @@ shipment consumes its lines' quantities from the reservation, `Dr COGS / Cr Inve
 (see "GST"), `Dr Cash / Cr AR`. `GET /reports/stock` shows
 each item's on hand (`qty`), `reserved` and `available`; production, receipt reversals and every other movement that
 takes stock out use only what is available (409). `POST /sales-orders/{id}/cancel` with a `reason` (audited,
-`Idempotency-Key`) cancels a draft or confirmed order and releases its reservation; a shipped or partially shipped
-order is not cancelled (409): its goods come back by a return.
+`Idempotency-Key`) cancels a draft or confirmed order and releases its reservation, or the unshipped rest of a
+partially shipped one (see "Sales invoices"); a shipped order is not cancelled (409): its goods come back by a return.
 
 ### Shipments (roadmap 1.3)
 - `POST /sales-orders/{id}/shipments` (`sales.write`, `Idempotency-Key`): `{"lines": [{"line_id", "qty"}],
@@ -31,8 +31,8 @@ order is not cancelled (409): its goods come back by a return.
   ships from the order's warehouse. The order page shows the same per line and each shipment (posted or reversed).
 - `POST /sales-orders/{id}/ship` ships everything still to ship as one shipment (the whole order, or the rest of a
   partially shipped one), as before.
-- The invoice is still the whole order's (until invoices per shipment, roadmap 1.5): a partially shipped order is not
-  invoiced (409 "Order is partially_shipped, expected shipped").
+- Each shipment is invoiced on its own (roadmap 1.5, "Sales invoices"); `POST /sales-orders/{id}/invoice` waits for
+  the last one (409 "Order is partially_shipped, expected shipped").
 - Cost of goods sold, per shipment: each line leaves stock at the item's moving-average cost at that moment, valued to
   the paisa (the last units at a warehouse take all its remaining value). Rule: two partial shipments equal one full
   shipment in stock and GL; their COGS may differ by at most 0.01 per line per extra shipment when the average cost is
@@ -80,8 +80,28 @@ order is not cancelled (409): its goods come back by a return.
   the app's role has no UPDATE on them; a credit note corrects an invoice (1.7). The database also refuses an invoice
   line that does not bill exactly its posted shipment line of its own order line, a shipment line billed twice, and
   reversing a shipment whose lines are invoiced.
+- `POST /sales-orders/{id}/shipments/{shipment_id}/invoice` (`sales.write`, `Idempotency-Key`, optional
+  `posting_date`): one posted shipment's invoice, 201 with the invoice and the order as it now stands. 409 "This
+  shipment is already invoiced" (`detail`: its `invoice_id` and `number`) or "This shipment is reversed"; another
+  order's shipment 404 "Shipment not found". `GET /sales-orders/{id}/shipments` gives each shipment's `invoice_id` and
+  `invoice_number` (null while not invoiced).
 - `POST /sales-orders/{id}/invoice` invoices a fully shipped order: one invoice per posted shipment not invoiced yet.
-  The order is then `invoiced`, or `paid` when nothing is due (an order at price 0: R25). `GET
+- Statuses: an order stays `partially_shipped` (or `shipped`) while some shipments are invoiced and others wait; it is
+  `invoiced` once nothing is left to ship and every posted shipment is invoiced, and `paid` once invoiced with nothing
+  due (an order at price 0 at once: R25). The order gives `ordered_total` (net plus GST), `invoiced_total` (its
+  invoices), `total` (what is invoiced once it has invoices, the ordered total before), `due` (total less paid) and
+  `payable` (what a payment can take now: what its invoices leave due, 0 before any); each line `cancelled_qty` and
+  `invoiced_qty`. Payments (until receipts, roadmap 1.6) are taken once an order has
+  invoices, up to what they leave due (409 "Payment must be positive and not exceed the amount due"); the database
+  holds `paid <= invoiced` and, per line, invoiced <= shipped and shipped + cancelled <= ordered.
+- Cancel the rest: `POST /sales-orders/{id}/cancel` on a partially shipped order cancels what is left to ship of each
+  line (`cancelled_qty`), releases its reservation and prices the order for what it ships in the end (a line all
+  invoiced at what its invoices took, any other on its final quantity, which its last invoice completes), so its
+  invoices add up to it. The audit entry gives `scope` ("whole order" or "unshipped rest"), the lines and the amounts
+  before and after. The order is then `shipped`, or `invoiced` / `paid` when every shipment is invoiced.
+- `GET /reports/receivables` lists every order whose invoices are not fully paid, also while other shipments wait: its
+  total is what is invoiced, its invoice date the first invoice's, its due date that of the oldest invoice payments
+  have not covered (paid oldest first). `GET
   /sales-orders/{id}/invoices`, `GET /invoices` (`customer_id`, `from`, `to`, paging) and `GET /invoices/{id}`
   (`sales.read`): everything a printed invoice needs. No route changes or deletes an invoice.
 - Existing data: every order invoiced before 1.5 got one invoice for its invoice entry, a line per shipment line by
@@ -154,8 +174,9 @@ books end where they were before it.
   if the PO would then be paid more than it owes; 409 for a held or rejected bill.
 - `POST /sales-orders/{id}/shipments/{shipment_id}/reverse`: one shipment. Its stock comes back at the cost it left
   with, its COGS entry is reversed and its quantities are reserved again and count as not shipped; the order is
-  `partially_shipped`, or `confirmed` when no shipment stays posted, and can ship again. Only before the order is
-  invoiced: then it needs a credit note (roadmap 1.7); 409 "Order is invoiced, expected shipped". Any other id is 404
+  `partially_shipped`, or `confirmed` when no shipment stays posted, and can ship again. Only a shipment not invoiced:
+  an invoiced one needs a credit note (roadmap 1.7), 409 "This shipment is invoiced: it needs a credit note (roadmap
+  1.7)" (an order invoiced in full: "Order is invoiced, expected shipped"). Any other id is 404
   "Shipment not found", a reversed one 409 "Already reversed". `POST /sales-orders/{id}/shipment/reverse` reverses the
   order's one shipment; with more than one, 409 "This order has more than one shipment: reverse each one by its id"
   (`detail.shipment_ids`). Every shipment is recorded (roadmap 1.3;
@@ -580,14 +601,15 @@ fails the suite if code crosses these lines.
 - `GET /reports/journals` (`reports.read`; `from`, `to` as YYYY-MM-DD, both included; `ref_type`; `limit`/`offset`):
   journal entries, newest first, each with its lines (account code and name, debit, credit), who posted it
   (`posted_by`, an email; null before 0.2.6), and `reverses_id` / `reversed_by_id`.
-- `GET /reports/receivables` (`reports.read`): invoiced sales orders not fully paid, with the invoice date, due date
-  (that plus the customer's payment terms), days overdue, total, paid and open, most overdue first; `total` equals
-  `account_balance` (the 1100 balance).
+- `GET /reports/receivables` (`reports.read`): sales orders whose invoices are not fully paid, with the invoice date,
+  due date (the oldest open invoice's: its date plus the customer's payment terms then), days overdue, total
+  (invoiced), paid and open, most overdue first; `total` equals `account_balance` (the 1100 balance).
 - A PO also gives `cycle`, where it is from ordering to paying: `ordered`, `approved`, `partly_received`, `received`,
   `partly_billed`, `billed`, `partly_paid`, `paid` (everything received, billed and paid), `rejected`, `cancelled`.
   Derived on every answer from the status, line quantities and amounts (no column); billed counts posted bills, not
   held ones. `GET /purchase-orders?cycle=...` filters on it (with `status`, both apply).
-- A sales order also gives `warehouse_id`, `total` (net plus GST) and `due` (total less paid); a production order gives
+- A sales order also gives `warehouse_id`, `total` (net plus GST; once it has invoices, what they total: roadmap
+  1.5) and `due` (total less paid); a production order gives
   `warehouse_id`. Creating and releasing a production order take an `Idempotency-Key`, like the other order actions.
 - Numbers are bounded (qty 4 dp, money 2 dp, document total) so bad input is a 422, never a 500.
 - Compose sets `FORWARDED_ALLOW_IPS` to its proxy's fixed address ("Behind the proxy"). Without compose, set it to your

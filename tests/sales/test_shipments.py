@@ -249,21 +249,23 @@ def test_a_shipment_is_idempotent_and_bound_to_its_lines(client, world):
     assert r.status_code == 422 and r.json()["error"] == "Idempotency-Key was already used for a different request"
 
 
-def test_partially_shipped_orders_are_neither_invoiced_nor_cancelled(client, world):
-    """Until 1.5 the invoice is the whole order's: it waits for the last shipment. Cancelling the unshipped rest would
-    invoice less than was ordered, which needs 1.4 and 1.5: refused, as for shipped orders."""
+def test_a_partially_shipped_order_is_not_invoiced_whole_but_its_rest_can_be_cancelled(client, world):
+    """The order's invoice call waits for the last shipment (each shipment is invoiced on its own: roadmap 1.5), and
+    nothing is paid before an invoice. Cancel takes the unshipped rest (1.5): the order is then shipped, and invoiced
+    for what it shipped."""
     w = world
     shop(client, w)
     so = sold(client, w, "4")
     assert ship_lines(client, w, so, {"widget": "1"}).status_code == 201
     r = client.post(f"/sales-orders/{so}/invoice", headers=w["h"])
     assert r.status_code == 409 and r.json()["error"] == "Order is partially_shipped, expected shipped"
-    r = client.post(f"/sales-orders/{so}/cancel", headers=w["h"], json=REASON)
-    assert r.status_code == 409 and r.json()["error"] == "Cannot cancel an order in status partially_shipped"
     r = client.post(f"/sales-orders/{so}/payments", headers=w["h"], json={"amount": "1"})
-    assert r.status_code == 409
-    assert ship_lines(client, w, so, {"widget": "3"}).status_code == 201
-    assert client.post(f"/sales-orders/{so}/invoice", headers=w["h"]).status_code == 200
+    assert r.status_code == 409 and r.json()["error"] == "Only invoiced orders can be paid"
+    r = client.post(f"/sales-orders/{so}/cancel", headers=w["h"], json=REASON)
+    assert r.status_code == 200 and r.json()["status"] == "shipped", r.text
+    assert ship_lines(client, w, so, {"widget": "1"}).status_code == 409
+    r = client.post(f"/sales-orders/{so}/invoice", headers=w["h"])
+    assert r.status_code == 200 and (r.json()["status"], r.json()["total"]) == ("invoiced", "59.00"), r.text
 
 
 @pytest.mark.parametrize("status", ["draft", "invoiced", "paid", "cancelled"])

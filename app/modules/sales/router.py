@@ -48,7 +48,9 @@ def confirm_so(so_id: int, ctx: Ctx = Depends(require("sales.write")), db: Sessi
 @router.post("/sales-orders/{so_id}/cancel")
 def cancel_so(so_id: int, b: SOCancelIn, ctx: Ctx = Depends(require("sales.write")), db: Session = Depends(get_db),
               key: str | None = Idem):
-    """A draft or confirmed order, with a reason (audited); a confirmed order's stock reservation is released."""
+    """A draft or confirmed order whole, or a partially shipped order's unshipped rest (roadmap 1.5), with a reason
+    (audited with its scope: "whole order" or "unshipped rest"); the stock reserved for what is cancelled is
+    released. The order as it now stands."""
     return _run(db, ctx, key, f"so.cancel.{so_id}", lambda: sales.cancel(db, ctx, so_id, b.reason), so_dict,
                 b.model_dump_json())
 
@@ -77,8 +79,11 @@ def pay_so(so_id: int, b: PaymentIn, ctx: Ctx = Depends(require("finance.write")
 @router.get("/sales-orders/{so_id}/shipments")
 def so_shipments(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
     """The order's shipments, oldest first: id (to reverse one), number, warehouse, posting_date, value (cost of goods
-    sold), status (posted or reversed), who posted it, and its lines."""
-    return out([shipment_dict(s) for s in sales.shipments(db, ctx.tenant_id, so_id)])
+    sold), status (posted or reversed), who posted it, its invoice (id and number, null while not invoiced) and its
+    lines."""
+    found = sales.shipments(db, ctx.tenant_id, so_id)
+    invoiced = sales.shipment_invoices(db, ctx.tenant_id, [s.id for s in found])
+    return out([shipment_dict(s, invoiced.get(s.id)) for s in found])
 
 
 @router.get("/sales-orders/{so_id}/invoices")
@@ -109,6 +114,16 @@ def create_shipment(so_id: int, b: ShipmentIn, ctx: Ctx = Depends(require("sales
     return _run(db, ctx, key, f"so.shipment.{so_id}", lambda: sales.create_shipment(
         db, ctx, so_id, [l.model_dump() for l in b.lines], b.warehouse_id, b.posting_date),
         lambda r: {**shipment_dict(r[0]), "order": so_dict(r[1])}, b.model_dump_json(exclude_none=True))
+
+
+@router.post("/sales-orders/{so_id}/shipments/{shipment_id}/invoice", status_code=201)
+def invoice_so_shipment(so_id: int, shipment_id: int, b: PostingIn | None = None,
+                        ctx: Ctx = Depends(require("sales.write")), db: Session = Depends(get_db), key: str | None = Idem):
+    """Invoices one posted shipment of the order (roadmap 1.5): its tax invoice, with the order as it now stands. 409
+    "This shipment is already invoiced" (detail: its invoice) or "This shipment is reversed"; 404 another order's."""
+    return _run(db, ctx, key, f"so.shipment.invoice.{so_id}.{shipment_id}",
+                lambda: sales.invoice_shipment(db, ctx, so_id, shipment_id, b and b.posting_date),
+                lambda r: {**invoice_dict(r[0], r[1].number), "order": so_dict(r[1])}, posting_body(b))
 
 
 @router.post("/sales-orders/{so_id}/shipments/{shipment_id}/reverse")

@@ -313,4 +313,37 @@ seen = [gst(hB).json()["output"]["totals"], gst(hB, tenant_id=f_tid).json()["out
 clerk = gst(login("sales@f.com")).status_code
 rec("41 another company's GST summary is visible", any(t["taxable"] != "0.00" for t in seen) or clerk == 200,
     f"F's own output {own}; B sees {seen[0]} (and {seen[1]} with a tenant_id); F's sales clerk -> {clerk}")
+# 42-44 tax invoices (roadmap 1.5): an invoice is seen and made only within its company, never changed or deleted, and
+# never bills more than was shipped
+ratelimit.current().reset()
+hH = signup("H Co", "h@h.com"); H = tenant(hH, "H")
+buy(H, H["steel"], "10")
+so = c.post("/sales-orders", headers=hH, json={"customer_id": H["cust"], "warehouse_id": H["wh"],
+            "lines": [{"item_id": H["steel"], "qty": "4", "unit_price": "50"}]}).json()
+c.post(f"/sales-orders/{so['id']}/confirm", headers=hH)
+line_id = so["lines"][0]["id"]
+s1, s2 = (c.post(f"/sales-orders/{so['id']}/shipments", headers=hH, json={"lines": [{"line_id": line_id, "qty": "1"}]}).json()
+          for _ in range(2))
+inv = c.post(f"/sales-orders/{so['id']}/shipments/{s1['id']}/invoice", headers=hH).json()
+codes = [c.get(f"/invoices/{inv['id']}", headers=hB).status_code,
+         c.post(f"/sales-orders/{so['id']}/shipments/{s2['id']}/invoice", headers=hB).status_code]
+seen = [i["number"] for i in c.get("/invoices", headers=hB).json()]
+rec("42 another company's invoice is read, or its shipment invoiced", any(x < 300 for x in codes) or bool(seen),
+    f"read, invoice -> {codes}; B lists {seen}")
+codes = [c.request(m, f"/invoices/{inv['id']}", headers=hH, json={"total": "0"}).status_code
+         for m in ("PATCH", "PUT", "DELETE")]
+total = c.get(f"/invoices/{inv['id']}", headers=hH).json()["total"]
+rec("43 a posted invoice is changed or deleted", any(x < 300 for x in codes) or total != inv["total"],
+    f"patch, put, delete -> {codes}; total {inv['total']} -> {total}")
+other = c.post("/sales-orders", headers=hH, json={"customer_id": H["cust"], "warehouse_id": H["wh"],
+               "lines": [{"item_id": H["steel"], "qty": "1", "unit_price": "50"}]}).json()
+c.post(f"/sales-orders/{other['id']}/confirm", headers=hH)
+s3 = c.post(f"/sales-orders/{other['id']}/shipments", headers=hH, json={"lines": [{"line_id": other["lines"][0]["id"], "qty": "1"}]}).json()
+c.post(f"/sales-orders/{so['id']}/shipments/{s2['id']}/reverse", headers=hH, json={"reason": "probe"})
+codes = [c.post(f"/sales-orders/{so['id']}/shipments/{s1['id']}/invoice", headers={**hH, "Idempotency-Key": "probe-again"}).status_code,
+         c.post(f"/sales-orders/{so['id']}/shipments/{s2['id']}/invoice", headers=hH).status_code,    # reversed
+         c.post(f"/sales-orders/{so['id']}/shipments/{s3['id']}/invoice", headers=hH).status_code]    # another order's
+billed = sum(D(l["qty"]) for i in c.get(f"/sales-orders/{so['id']}/invoices", headers=hH).json() for l in i["lines"])
+rec("44 more is invoiced than was shipped", any(x < 300 for x in codes) or billed != 1,
+    f"invoice again, a reversed shipment, another order's -> {codes}; billed {billed} of 1 shipped and not reversed")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

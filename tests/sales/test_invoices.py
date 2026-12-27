@@ -249,3 +249,229 @@ def test_an_order_from_before_per_line_gst_is_invoiced_at_its_flat_tax(client, s
         ("flat", "99.99", "18.00", "0.00", "117.99")
     assert (inv["lines"][0]["gst_rate"], inv["lines"][0]["cgst"], inv["lines"][0]["tax"]) == (None, None, "18.00")
     assert entry_total(client, w, inv["number"]) == D("117.99")
+
+
+# ---------------------------------------------------------------- one shipment at a time, cancel the rest (roadmap 1.5)
+def shipments_of(client, w, so_id):
+    return client.get(f"/sales-orders/{so_id}/shipments", headers=w["h"]).json()
+
+
+def invoice_shipment(client, w, so_id, shipment_id, h=None, key=None, **body):
+    headers = {**(h or w["h"]), **({"Idempotency-Key": key} if key else {})}
+    return client.post(f"/sales-orders/{so_id}/shipments/{shipment_id}/invoice", headers=headers, json=body or None)
+
+
+def get_order(client, w, so_id):
+    return client.get(f"/sales-orders/{so_id}", headers=w["h"]).json()
+
+
+def pay(client, w, so_id, amount, h=None):
+    return client.post(f"/sales-orders/{so_id}/payments", headers=h or w["h"], json={"amount": amount})
+
+
+def stock_of(client, w, sku) -> tuple[D, D]:
+    row = next(r for r in client.get("/reports/stock", headers=w["h"]).json() if r["sku"] == sku)
+    return D(row["qty"]), D(row["reserved"])
+
+
+def test_a_shipment_is_invoiced_by_itself_and_the_order_follows(client, shop):
+    """Inter-state (IGST): 1 chip and both widgets shipped and invoiced while 2 chips wait; the order stays partially
+    shipped, owes what is invoiced, and is invoiced once the last shipment is."""
+    w = shop
+    so = order(client, w, "ka", [("CHIPS", "3"), ("WIDGET", "2")])
+    first = ship(client, w, so, {"CHIPS": "1", "WIDGET": "2"})
+    r = invoice_shipment(client, w, so["id"], first["id"])
+    assert r.status_code == 201, r.text
+    inv = r.json()
+    assert re.fullmatch(r"INV-\d\d-\d\d-000001", inv["number"])
+    assert [(l["description"], l["qty"], l["taxable_value"], l["igst"]) for l in inv["lines"]] == [
+        ("Potato chips", "1.0000", "33.33", "1.67"), ("Widget", "2.0000", "66.66", "12.00")]
+    assert (inv["total"], inv["order"]["status"]) == ("113.66", "partially_shipped")
+    now = get_order(client, w, so["id"])
+    assert (now["status"], now["ordered_total"], now["invoiced_total"], now["total"], now["due"]) == (
+        "partially_shipped", "183.65", "113.66", "113.66", "113.66")
+    assert {l["item_id"]: (l["invoiced_qty"], l["to_ship"]) for l in now["lines"]} == {
+        w["CHIPS"]: ("1.0000", "2.0000"), w["WIDGET"]: ("2.0000", "0.0000")}
+    assert [(s["id"], s["invoice_id"], s["invoice_number"]) for s in shipments_of(client, w, so["id"])] == [
+        (first["id"], inv["id"], inv["number"])]
+    second = ship(client, w, so, {"CHIPS": "2"})
+    assert (second["invoice_id"], second["invoice_number"]) == (None, None)
+    r = invoice_shipment(client, w, so["id"], second["id"])
+    assert r.status_code == 201, r.text
+    last = r.json()
+    assert [(l["taxable_value"], l["igst"]) for l in last["lines"]] == [("66.66", "3.33")]   # the rest of 99.99, 5.00
+    now = get_order(client, w, so["id"])
+    assert (now["status"], now["invoiced_total"], now["total"], now["ordered_total"]) == (
+        "invoiced", "183.65", "183.65", "183.65")
+    for i in (inv, last):
+        assert entry_total(client, w, i["number"]) == D(i["total"])
+
+
+@pytest.mark.parametrize("parts, expected", [
+    (["1", "1", "1"], [("33.33", "0.83"), ("33.33", "0.83"), ("33.33", "0.84")]),
+    (["4", "6"], [("133.32", "3.33"), ("199.98", "5.00")])])
+def test_the_invoice_that_completes_a_line_takes_the_rest_of_its_tax(client, shop, parts, expected):
+    w = shop
+    so = order(client, w, "mh", [("CHIPS", str(sum(int(p) for p in parts)))])
+    made = []
+    for qty in parts:
+        s = ship(client, w, so, {"CHIPS": qty})
+        r = invoice_shipment(client, w, so["id"], s["id"])
+        assert r.status_code == 201, r.text
+        made.append(r.json())
+    assert [(i["lines"][0]["taxable_value"], i["lines"][0]["cgst"]) for i in made] == expected
+    assert all(i["lines"][0]["cgst"] == i["lines"][0]["sgst"] for i in made)
+    [line] = get_order(client, w, so["id"])["lines"]
+    assert sum((D(i["lines"][0]["cgst"]) for i in made), D("0")) == D(line["cgst"])
+    assert sum((D(i["net_total"]) for i in made), D("0")) == D(line["taxable_value"])
+    assert get_order(client, w, so["id"])["status"] == "invoiced"
+
+
+def cancels(client, w) -> list[dict]:
+    return [a for a in client.get("/reports/audit", headers=w["h"], params={"limit": 500}).json()
+            if a["entity"] == "sales_order" and a["action"] == "cancel"]
+
+
+REASON = {"reason": "the customer needs no more"}
+
+
+def test_cancelling_a_partially_shipped_order_cancels_its_unshipped_rest(client, shop):
+    """4 widgets at 10, 1 shipped and invoiced: cancel takes the 3 left, releases their reservation, prices the order
+    for what it ships (10.00 + 0.90 + 0.90) and audits it as the unshipped rest; the order is invoiced, then paid."""
+    w = shop
+    so = order(client, w, "mh", [("WIDGET", "4")], price="10")
+    s = ship(client, w, so, {"WIDGET": "1"})
+    assert invoice_shipment(client, w, so["id"], s["id"]).status_code == 201
+    assert stock_of(client, w, "WIDGET") == (D("49"), D("3"))
+    r = client.post(f"/sales-orders/{so['id']}/cancel", headers=w["h"], json=REASON)
+    assert r.status_code == 200, r.text
+    now = r.json()
+    assert (now["status"], now["net_total"], now["tax_total"], now["total"], now["due"]) == (
+        "invoiced", "10.00", "1.80", "11.80", "11.80")
+    [line] = now["lines"]
+    assert (line["qty"], line["cancelled_qty"], line["shipped_qty"], line["to_ship"], line["cgst"]) == (
+        "4.0000", "3.0000", "1.0000", "0.0000", "0.90")
+    assert stock_of(client, w, "WIDGET") == (D("49"), D("0"))
+    assert [a["detail"] for a in cancels(client, w)] == [{
+        "reason": REASON["reason"], "scope": "unshipped rest", "lines": [{"line_id": line["id"], "cancelled_qty": "3.0000"}],
+        "before": {"net": "40.00", "tax": "7.20"}, "after": {"net": "10.00", "tax": "1.80"}}]
+    r = client.post(f"/sales-orders/{so['id']}/cancel", headers=w["h"], json=REASON)
+    assert r.status_code == 409 and r.json()["error"] == "Cannot cancel an order in status invoiced"
+    assert pay(client, w, so["id"], "11.80").json()["status"] == "paid"
+
+
+@pytest.mark.parametrize("invoiced_first, expected", [(True, ("0.83", "0.83")), (False, ("0.83", "0.84"))])
+def test_after_a_cancelled_rest_the_orders_invoices_add_up_to_it(client, shop, invoiced_first, expected):
+    """3 chips at 33.33, 1 + 1 shipped, the third cancelled. Both shipments invoiced first: the order's tax becomes what
+    they took (0.83 + 0.83 a side, not 1.67 for 2 chips taxed at once). The second invoiced after the cancel: it
+    completes the line at 2 chips and takes the rest (0.84). Either way the invoices equal the order."""
+    w = shop
+    so = order(client, w, "mh", [("CHIPS", "3")])
+    first, second = ship(client, w, so, {"CHIPS": "1"}), ship(client, w, so, {"CHIPS": "1"})
+    assert invoice_shipment(client, w, so["id"], first["id"]).status_code == 201
+    if invoiced_first:
+        assert invoice_shipment(client, w, so["id"], second["id"]).status_code == 201
+    r = client.post(f"/sales-orders/{so['id']}/cancel", headers=w["h"], json=REASON)
+    assert r.status_code == 200 and r.json()["status"] == ("invoiced" if invoiced_first else "shipped"), r.text
+    if not invoiced_first:
+        r = client.post(f"/sales-orders/{so['id']}/invoice", headers=w["h"])
+        assert r.status_code == 200 and r.json()["status"] == "invoiced", r.text
+    made = invoices(client, w, so["id"])
+    assert tuple(i["lines"][0]["cgst"] for i in made) == expected
+    now = get_order(client, w, so["id"])
+    assert sum((D(i["total"]) for i in made), D("0")) == D(now["total"]) == D(now["net_total"]) + D(now["tax_total"])
+    assert now["lines"][0]["cgst"] == str(sum((D(c) for c in expected), D("0")))
+    assert pay(client, w, so["id"], now["due"]).json()["status"] == "paid"
+
+
+def test_payments_take_what_the_invoices_leave_due(client, shop):
+    w = shop
+    so = order(client, w, "mh", [("WIDGET", "4")], price="10")
+    first = ship(client, w, so, {"WIDGET": "1"})
+    r = pay(client, w, so["id"], "1")
+    assert r.status_code == 409 and r.json()["error"] == "Only invoiced orders can be paid"
+    assert get_order(client, w, so["id"])["payable"] == "0.00"                     # nothing invoiced yet
+    assert invoice_shipment(client, w, so["id"], first["id"]).json()["order"]["payable"] == "11.80"
+    r = pay(client, w, so["id"], "11.81")
+    assert r.status_code == 409 and r.json() == {"error": "Payment must be positive and not exceed the amount due",
+                                                 "detail": {"due": "11.80"}}
+    r = pay(client, w, so["id"], "11.80")
+    assert r.status_code == 200 and (r.json()["status"], r.json()["due"], r.json()["payable"]) == (
+        "partially_shipped", "0.00", "0.00"), r.text
+    assert pay(client, w, so["id"], "0.01").status_code == 409                       # nothing due until the next invoice
+    rest = ship(client, w, so, {"WIDGET": "3"})
+    after = invoice_shipment(client, w, so["id"], rest["id"]).json()["order"]
+    assert (after["status"], after["payable"]) == ("invoiced", "35.40")
+    paid = pay(client, w, so["id"], "35.40").json()
+    assert (paid["status"], paid["payable"]) == ("paid", "0.00")
+    [p, _] = client.get(f"/sales-orders/{so['id']}/payments", headers=w["h"]).json()
+    r = client.post(f"/sales-orders/{so['id']}/payments/{p['id']}/reverse", headers=w["h"], json={"reason": "bounced"})
+    assert r.status_code == 200 and (r.json()["status"], r.json()["due"]) == ("invoiced", "11.80"), r.text
+
+
+def test_a_shipment_is_invoiced_once_and_only_while_posted(client, shop):
+    w = shop
+    so = order(client, w, "mh", [("WIDGET", "4")], price="10")
+    first, second = ship(client, w, so, {"WIDGET": "1"}), ship(client, w, so, {"WIDGET": "1"})
+    a, b = (invoice_shipment(client, w, so["id"], first["id"], key="inv-1") for _ in range(2))
+    assert a.status_code == b.status_code == 201 and a.json() == b.json()
+    r = invoice_shipment(client, w, so["id"], first["id"], key="inv-2")
+    assert r.status_code == 409 and r.json() == {"error": "This shipment is already invoiced",
+                                                 "detail": {"invoice_id": a.json()["id"], "number": a.json()["number"]}}
+    r = invoice_shipment(client, w, so["id"], second["id"], posting_date="2099-01-01")
+    assert r.status_code == 422                                                    # in the future
+    assert client.post(f"/sales-orders/{so['id']}/shipments/{second['id']}/reverse", headers=w["h"],
+                       json={"reason": "posted by mistake"}).status_code == 200
+    r = invoice_shipment(client, w, so["id"], second["id"])
+    assert r.status_code == 409 and r.json()["error"] == "This shipment is reversed"
+    other = order(client, w, "mh", [("WIDGET", "1")], price="10")
+    theirs = ship(client, w, other, {"WIDGET": "1"})
+    r = invoice_shipment(client, w, so["id"], theirs["id"])                         # another order's shipment
+    assert r.status_code == 404 and r.json()["error"] == "Shipment not found"
+    assert invoice_shipment(client, w, so["id"], second["id"], h=user(client, w, "stores@acme.com", "warehouse")).status_code == 403
+    stranger = signup(client, "Other Co", "boss@other.com")
+    r = invoice_shipment(client, w, other["id"], theirs["id"], h=stranger)
+    assert r.status_code == 404
+    assert [i["number"] for i in invoices(client, w, so["id"])] == [a.json()["number"]]
+    assert invoices(client, w, other["id"]) == []
+
+
+def test_an_invoiced_shipment_is_not_reversed_but_an_uninvoiced_one_is(client, shop):
+    from tests.conftest import assert_shipments_match_postings
+    w = shop
+    so = order(client, w, "mh", [("WIDGET", "4")], price="10")
+    first, second = ship(client, w, so, {"WIDGET": "1"}), ship(client, w, so, {"WIDGET": "1"})
+    assert invoice_shipment(client, w, so["id"], first["id"]).status_code == 201
+    reverse = lambda path: client.post(f"/sales-orders/{so['id']}/{path}", headers=w["h"], json={"reason": "wrong"})
+    r = reverse(f"shipments/{first['id']}/reverse")
+    assert r.status_code == 409 and r.json()["error"] == "This shipment is invoiced: it needs a credit note (roadmap 1.7)"
+    r = reverse(f"shipments/{second['id']}/reverse")
+    assert r.status_code == 200 and r.json()["status"] == "partially_shipped", r.text
+    r = reverse("shipment/reverse")                          # the old call: its one posted shipment is invoiced
+    assert r.status_code == 409 and r.json()["error"] == "This shipment is invoiced: it needs a credit note (roadmap 1.7)"
+    assert [s["status"] for s in shipments_of(client, w, so["id"])] == ["posted", "reversed"]
+    assert_shipments_match_postings()
+
+
+def test_receivables_follow_each_orders_invoices(client, shop, books_at):
+    """One order (15 days' terms) invoiced in two parts: listed while partially shipped, at what is invoiced; its due
+    date is that of the oldest invoice payments have not covered."""
+    w = shop
+    books_at("2027-01-05T06:30:00+00:00")
+    so = order(client, w, "mh", [("WIDGET", "4")], price="10")
+    s = ship(client, w, so, {"WIDGET": "1"})
+    assert invoice_shipment(client, w, so["id"], s["id"]).status_code == 201          # 11.80, due 20 January
+    books_at("2027-01-10T06:30:00+00:00")
+    report = client.get("/reports/receivables", headers=w["h"]).json()
+    assert [(l["so_id"], l["invoice_date"], l["due_date"], l["total"], l["open"]) for l in report["lines"]] == [
+        (so["id"], "2027-01-05", "2027-01-20", "11.80", "11.80")]
+    s = ship(client, w, so, {"WIDGET": "3"})
+    assert invoice_shipment(client, w, so["id"], s["id"]).status_code == 201          # 35.40, due 25 January
+    books_at("2027-01-22T06:30:00+00:00")
+    line = lambda: client.get("/reports/receivables", headers=w["h"]).json()["lines"][0]
+    assert (line()["due_date"], line()["days_overdue"], line()["total"], line()["open"]) == ("2027-01-20", 2, "47.20", "47.20")
+    assert pay(client, w, so["id"], "11.80").status_code == 200                       # the first invoice is covered
+    assert (line()["invoice_date"], line()["due_date"], line()["days_overdue"], line()["open"]) == (
+        "2027-01-05", "2027-01-25", 0, "35.40")
+    report = client.get("/reports/receivables", headers=w["h"]).json()
+    assert report["total"] == report["account_balance"] == "35.40"
