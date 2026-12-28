@@ -36,6 +36,20 @@ class ShipmentIn(BaseModel):
     posting_date: date | None = None   # business date; default the company's today, never later
 
 
+class ReturnLineIn(BaseModel):
+    line_id: int        # the shipment line's id (in the shipment's lines)
+    qty: Qty
+
+
+class ReturnIn(BaseModel):
+    """Goods back from one invoiced shipment (roadmap 1.7): which of its lines and how many, why, into which warehouse
+    (default the shipment's; any of the company's, a non-sellable one too), and its business date."""
+    lines: list[ReturnLineIn] = Field(min_length=1, max_length=settings.max_lines)
+    reason: str = Field(min_length=3, max_length=200)
+    warehouse_id: int | None = None
+    posting_date: date | None = None
+
+
 class AllocationIn(BaseModel):
     invoice_id: int
     amount: Amount
@@ -92,6 +106,7 @@ def _line(l) -> dict:
     money = lambda v: None if v is None else v.quantize(CENT)
     return {"id": l.id, "item_id": l.item_id, "qty": l.qty.quantize(Q4), "unit_price": l.unit_price.quantize(CENT),
             "shipped_qty": shipped, "cancelled_qty": cancelled, "invoiced_qty": (l.invoiced_qty or zero).quantize(Q4),
+            "returned_qty": (l.returned_qty or zero).quantize(Q4),        # what its posted returns brought back (1.7)
             "to_ship": (l.qty - cancelled - shipped).quantize(Q4),
             # GST frozen on the line (roadmap 1.4); null on a flat order's lines
             "hsn_code": l.hsn_code, "gst_rate": money(l.gst_rate), "taxable_value": money(l.taxable_value),
@@ -99,16 +114,19 @@ def _line(l) -> dict:
             "line_total": None if l.taxable_value is None else (l.taxable_value + l.cgst + l.sgst + l.igst).quantize(CENT)}
 
 
-def shipment_dict(s, invoice: tuple[int, str] | None = None):
+def shipment_dict(s, invoice: tuple[int, str] | None = None, returned: dict | None = None):
     """A shipment: number, warehouse, posting date, cost of goods sold (value), status (posted or reversed), who posted
     it, its invoice (invoice_id and invoice_number, null while not invoiced: roadmap 1.5) and its lines (the order line
-    each ships, qty and the cost it left stock with)."""
+    each ships, qty and the cost it left stock with, and what its posted returns brought back: returned_qty, 1.7)."""
+    back = returned or {}
     return {"id": s.id, "number": s.number, "so_id": s.so_id, "warehouse_id": s.warehouse_id,
             "posting_date": s.entry_date, "value": s.value.quantize(CENT), "status": s.status,
             "created_by": s.created_by, "invoice_id": invoice[0] if invoice else None,
             "invoice_number": invoice[1] if invoice else None,
             "lines": [{"id": l.id, "so_line_id": l.so_line_id, "item_id": l.item_id, "qty": l.qty.quantize(Q4),
-                       "value": l.value.quantize(CENT)} for l in s.lines]}   # as read back, also on the POST's answer
+                       "value": l.value.quantize(CENT),
+                       "returned_qty": back.get(l.id, (Decimal("0"),))[0].quantize(Q4)}
+                      for l in s.lines]}   # as read back, also on the POST's answer
 
 
 def invoice_dict(i, so_number: str | None = None, balance=None) -> dict:
@@ -148,3 +166,15 @@ def receipt_dict(r, invoices: dict[int, tuple[str, int]]) -> dict:
                              "kind": a.kind, "allocation_date": a.allocation_date, "reverses_id": a.reverses_id,
                              "standing": a.kind == "allocation" and a.id not in undone}
                             for a in sorted(r.allocations, key=lambda a: a.id)]}
+
+
+def return_dict(r, so_number: str | None = None, shipment_number: str | None = None) -> dict:
+    """A sales return (roadmap 1.7): number, the order and shipment it returns from, the warehouse the goods came back
+    into, posting date, the cost they came back at (value), status (posted or reversed), reason, who posted it, and its
+    lines (the shipment line and order line each returns, item, qty, value)."""
+    return {"id": r.id, "number": r.number, "so_id": r.so_id, "so_number": so_number, "shipment_id": r.shipment_id,
+            "shipment_number": shipment_number, "warehouse_id": r.warehouse_id, "posting_date": r.entry_date,
+            "value": r.value.quantize(CENT), "status": r.status, "reason": r.reason, "created_by": r.created_by,
+            "lines": [{"id": l.id, "shipment_line_id": l.shipment_line_id, "so_line_id": l.so_line_id,
+                       "item_id": l.item_id, "qty": l.qty.quantize(Q4), "value": l.value.quantize(CENT)}
+                      for l in sorted(r.lines, key=lambda l: l.id)]}

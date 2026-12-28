@@ -162,6 +162,29 @@ partially shipped one (see "Sales invoices"); a shipped order is not cancelled (
   reversed receipt. Out of scope (R28): refunding an advance, TDS and TCS deducted by customers and marketplaces, and
   writing off small differences.
 
+## Sales returns and sellable warehouses (roadmap 1.7)
+- A warehouse is `sellable` (default true; `POST /warehouses` takes it, `PATCH /warehouses/{id}` `{name?, sellable?}`
+  changes it, `master.write`, audited). Stock in a warehouse that is not for sale (a returns quarantine: packaged food
+  that came back and cannot be resold) is never reserved, confirmed or shipped: creating, confirming or shipping an
+  order from it answers 409 "This warehouse's stock is not for sale". A warehouse where orders hold stock cannot be made
+  non-sellable (409 "Orders hold stock in this warehouse", `detail.so_ids`). Writing quarantined stock off comes later.
+- `POST /sales-orders/{id}/shipments/{shipment_id}/returns` (`sales.write`, `Idempotency-Key`): `{lines: [{line_id,
+  qty}], reason, warehouse_id?, posting_date?}`, 201 with the return (`SR-26-27-000001`) and the order. Only an invoiced,
+  posted shipment of the order (409 "Only an invoiced shipment is returned: reverse a shipment not invoiced yet", "This
+  shipment is reversed"); never more than a line shipped less earlier returns (409 "Return exceeds what was shipped",
+  `detail` with `shipped`, `returned`, `returnable`). The goods go into `warehouse_id` (default the shipment's; any of
+  the company's, sellable or not) at the cost they left with: each line `shipment line value * qty / shipment qty`,
+  half up to the paisa, the return that completes a shipment line taking the rest, so a full return brings back
+  exactly what left. One entry `Dr 1200 / Cr 5000` (`SO_RETURN`, ref the order), one stock movement per line.
+- `GET /sales-orders/{id}/returns`, `GET /sales-returns` (`from`, `to`, `status`, paging), `GET /sales-returns/{id}`;
+  order lines and shipment lines give `returned_qty`.
+- `POST /sales-orders/{id}/returns/{return_id}/reverse` (`posting.reverse`, a reason, optional `posting_date`): the
+  exact opposite movements and entry (a return keyed by mistake); never one's own unless admin; 409 "Already
+  reversed".
+- The database: `sales_return_lines` is append-only; a trigger checks each line against its posted, invoiced shipment
+  (never more than shipped less earlier returns) and its stock movement (into the return's warehouse, the same qty
+  and value); a return changes only its status, posted to reversed.
+
 ## Business dates
 Every journal entry and stock movement has a business date, `entry_date`: the company's own date when it was posted,
 in its time zone (`finance_settings.timezone`, `Asia/Kolkata` unless changed; no endpoint changes it yet), kept apart

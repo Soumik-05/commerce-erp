@@ -1,7 +1,8 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy import (CheckConstraint, Date, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric, String,
+                        UniqueConstraint)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base, Money, Qty, Value, gst_state_check, one_of, pg_check, tenant_unique, tfk, utcnow
@@ -54,7 +55,8 @@ class SalesOrder(Base):
 class SOLine(Base):
     """shipped_qty: what the order's posted shipments of this line hold (roadmap 1.3); cancelled_qty: its unshipped rest
     cancelled (1.5), so it ships and bills qty - cancelled_qty in the end; invoiced_qty: what its invoices bill, never
-    more than shipped (an invoiced shipment is not reversed)."""
+    more than shipped (an invoiced shipment is not reversed); returned_qty: what its posted returns brought back (1.7),
+    never more than invoiced (only invoiced shipments are returned). Returned goods are not shipped again on the order."""
     __tablename__ = "so_lines"
     __table_args__ = (CheckConstraint("qty > 0", name="ck_so_qty"), tfk("so_lines", "so_id", "sales_orders"),
                       CheckConstraint("shipped_qty >= 0 AND cancelled_qty >= 0 AND shipped_qty + cancelled_qty <= qty AND "
@@ -66,7 +68,8 @@ class SOLine(Base):
                       CheckConstraint("gst_rate >= 0 AND gst_rate <= 40", name="ck_so_lines_gst_rate"),
                       CheckConstraint("cgst = sgst AND (cgst = 0 OR igst = 0) AND cgst >= 0 AND igst >= 0",
                                       name="ck_so_lines_gst_split"),
-                      pg_check(f"hsn_code ~ '{HSN_PATTERN}'", "ck_so_lines_hsn_code"))
+                      pg_check(f"hsn_code ~ '{HSN_PATTERN}'", "ck_so_lines_hsn_code"),
+                      CheckConstraint("returned_qty >= 0 AND returned_qty <= invoiced_qty", name="ck_so_lines_returned"))
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(Integer)
     so_id: Mapped[int] = mapped_column(Integer)
@@ -76,6 +79,7 @@ class SOLine(Base):
     shipped_qty: Mapped[Decimal] = mapped_column(Qty, default=Decimal("0"), server_default="0")
     cancelled_qty: Mapped[Decimal] = mapped_column(Qty, default=Decimal("0"), server_default="0")
     invoiced_qty: Mapped[Decimal] = mapped_column(Qty, default=Decimal("0"), server_default="0")
+    returned_qty: Mapped[Decimal] = mapped_column(Qty, default=Decimal("0"), server_default="0")
     # GST (roadmap 1.4), frozen at the order's creation: the item's HSN code and rate then, the taxable value (qty x
     # price to the paisa) and the tax (app.core.gst.line_tax). NULL on a flat order's lines (before 1.4).
     hsn_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
@@ -98,6 +102,7 @@ class Shipment(Base):
                       tfk("shipments", "so_id", "sales_orders"), tfk("shipments", "warehouse_id", "warehouses"),
                       tfk("shipments", "entry_id", "journal_entries"), tfk("shipments", "created_by", "users"),
                       UniqueConstraint("entry_id", name="uq_shipments_entry_id"),
+                      UniqueConstraint("tenant_id", "so_id", "id", name="uq_shipments_so_id"),  # returns' key (1.7)
                       Index("ix_shipments_so", "tenant_id", "so_id"))
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
@@ -310,3 +315,66 @@ class InvoiceBalance(Base):
     invoice_id: Mapped[int] = mapped_column(Integer)
     total: Mapped[Decimal] = mapped_column(Money)
     allocated: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")
+
+
+RETURN_STATUSES = ("posted", "reversed")
+
+
+class SalesReturn(Base):
+    """Goods a customer sent back from one invoiced shipment of their order (roadmap 1.7): numbered SR-26-27-000001 per
+    company and financial year, dated, into a warehouse of the company (the shipment's by default; a non-sellable one,
+    a returns quarantine, keeps them out of sale), at the cost they left with (value), posted by its own entry
+    (SO_RETURN of the order, as shipments: Dr 1200 / Cr 5000) and one stock movement per line, with a reason. Its credit
+    note reduces what the customer owes. Reversed whole, once, only before its credit note (status reversed); otherwise
+    never changed (a trigger)."""
+    __tablename__ = "sales_returns"
+    __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("sales_returns"),
+                      UniqueConstraint("entry_id", name="uq_sales_returns_entry_id"),
+                      one_of("sales_returns", "status", RETURN_STATUSES),
+                      CheckConstraint("value >= 0", name="ck_sales_returns_value"),
+                      tfk("sales_returns", "so_id", "sales_orders"),
+                      ForeignKeyConstraint(["tenant_id", "so_id", "shipment_id"],
+                                           ["shipments.tenant_id", "shipments.so_id", "shipments.id"],
+                                           name="fk_sales_returns_shipment_id"),
+                      tfk("sales_returns", "warehouse_id", "warehouses"), tfk("sales_returns", "entry_id", "journal_entries"),
+                      tfk("sales_returns", "created_by", "users"),
+                      Index("ix_sales_returns_so", "tenant_id", "so_id"), Index("ix_sales_returns_date", "tenant_id", "entry_date"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    number: Mapped[str] = mapped_column(String(16))
+    so_id: Mapped[int] = mapped_column(Integer)
+    shipment_id: Mapped[int] = mapped_column(Integer)
+    warehouse_id: Mapped[int] = mapped_column(Integer)
+    entry_date: Mapped[date] = mapped_column(Date)             # its business date
+    value: Mapped[Decimal] = mapped_column(Value)              # the cost the goods came back at
+    entry_id: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(10), default="posted")
+    reason: Mapped[str] = mapped_column(String(200))
+    created_by: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    lines: Mapped[list["SalesReturnLine"]] = relationship(cascade="all, delete-orphan", order_by="SalesReturnLine.id")
+
+
+class SalesReturnLine(Base):
+    """What a return brought back of one shipment line (append-only): never more than the shipment line less its other
+    posted returns, of its own order line and item (a database trigger), at the cost it left with in proportion (the
+    return that completes the shipment line takes what is left of its value), and the stock movement that received it."""
+    __tablename__ = "sales_return_lines"
+    __table_args__ = (CheckConstraint("qty > 0", name="ck_sales_return_lines_qty"),
+                      CheckConstraint("value >= 0", name="ck_sales_return_lines_value"),
+                      UniqueConstraint("return_id", "shipment_line_id"),
+                      UniqueConstraint("ledger_id", name="uq_sales_return_lines_ledger_id"),
+                      tfk("sales_return_lines", "return_id", "sales_returns"),
+                      tfk("sales_return_lines", "shipment_line_id", "shipment_lines"),
+                      tfk("sales_return_lines", "so_line_id", "so_lines"), tfk("sales_return_lines", "item_id", "items"),
+                      tfk("sales_return_lines", "ledger_id", "stock_ledger"), tenant_unique("sales_return_lines"),
+                      Index("ix_sales_return_lines_shipment_line", "tenant_id", "shipment_line_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(Integer)
+    return_id: Mapped[int] = mapped_column(Integer)
+    shipment_line_id: Mapped[int] = mapped_column(Integer)
+    so_line_id: Mapped[int] = mapped_column(Integer)
+    item_id: Mapped[int] = mapped_column(Integer)
+    qty: Mapped[Decimal] = mapped_column(Qty)
+    value: Mapped[Decimal] = mapped_column(Value)
+    ledger_id: Mapped[int] = mapped_column(Integer)

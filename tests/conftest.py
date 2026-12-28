@@ -555,6 +555,32 @@ def assert_shipments_match_postings():
                          WHERE sl.so_line_id = l.id AND s.status = 'posted'), 0)""") == []
 
 
+def assert_returns_match_postings():
+    """Roadmap 1.7, in the test's database: every SO_RETURN stock movement and journal entry that is not a reversal is
+    exactly one return's (a line's ledger_id, a return's entry_id, of the same order and company); a return is reversed
+    exactly when its entry and movements are; every order line's returned_qty is what its posted returns hold; and no
+    stock is reserved in a warehouse whose stock is not for sale."""
+    from app.core.db import engine
+    q = lambda c, sql: c.execute(sa.text(sql)).all()
+    with engine.connect() as c:
+        assert q(c, """SELECT m.id FROM stock_ledger m WHERE m.ref_type = 'SO_RETURN' AND m.reverses_id IS NULL
+                       AND (SELECT count(*) FROM sales_return_lines l JOIN sales_returns r ON r.id = l.return_id
+                            WHERE l.ledger_id = m.id AND r.so_id = m.ref_id AND r.tenant_id = m.tenant_id) != 1""") == []
+        assert q(c, """SELECT e.id FROM journal_entries e WHERE e.ref_type = 'SO_RETURN' AND e.reverses_id IS NULL
+                       AND (SELECT count(*) FROM sales_returns r WHERE r.entry_id = e.id AND r.so_id = e.ref_id
+                            AND r.tenant_id = e.tenant_id) != 1""") == []
+        assert q(c, """SELECT r.id FROM sales_returns r
+                       WHERE (r.status = 'reversed') != EXISTS (SELECT 1 FROM journal_entries x WHERE x.reverses_id = r.entry_id)
+                          OR EXISTS (SELECT 1 FROM sales_return_lines l WHERE l.return_id = r.id AND (r.status = 'reversed')
+                                     != EXISTS (SELECT 1 FROM stock_ledger x WHERE x.reverses_id = l.ledger_id))
+                          OR r.value != (SELECT sum(l.value) FROM sales_return_lines l WHERE l.return_id = r.id)""") == []
+        assert q(c, """SELECT l.id FROM so_lines l WHERE l.returned_qty != coalesce((
+                         SELECT sum(rl.qty) FROM sales_return_lines rl JOIN sales_returns r ON r.id = rl.return_id
+                         WHERE rl.so_line_id = l.id AND r.status = 'posted'), 0)""") == []
+        assert q(c, """SELECT b.id FROM stock_balances b JOIN warehouses w ON w.id = b.warehouse_id
+                       WHERE b.reserved > 0 AND NOT w.sellable""") == []
+
+
 def assert_receipts_reconcile():
     """Roadmap 1.6, in the test's database: every invoice has its balance row at its total, allocated the sum of its
     allocations; a posted receipt's allocations add up to what it applies (amount - unallocated), a reversed one's to 0;

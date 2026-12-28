@@ -1,26 +1,29 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, Qty, Value, one_of, tenant_unique, tfk, utcnow
 
 
 # What a stock movement records (ref_type, with ref_id the document); a new kind adds its value by migration.
-STOCK_REF_TYPES = ("OPENING", "PO_RECEIPT", "MO_CONSUME", "MO_OUTPUT", "SO_SHIP")
+STOCK_REF_TYPES = ("OPENING", "PO_RECEIPT", "MO_CONSUME", "MO_OUTPUT", "SO_SHIP", "SO_RETURN")
 # Stock reservations (roadmap 1.1): what a row does, and which documents reserve (ref_type, with ref_id and line_id).
 RESERVATION_KINDS = ("RESERVE", "RELEASE", "CONSUME")
 RESERVATION_REF_TYPES = ("SO",)
 
 
 class Warehouse(Base):
+    """sellable (roadmap 1.7): whether its stock is for sale. Stock in a warehouse that is not (a returns quarantine)
+    is never ordered, reserved or shipped; it may still be received, made or returned into."""
     __tablename__ = "warehouses"
     __table_args__ = (UniqueConstraint("tenant_id", "code"), tenant_unique("warehouses"))
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
     code: Mapped[str] = mapped_column(String(20))
     name: Mapped[str] = mapped_column(String(100))
+    sellable: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
 
 class StockBalance(Base):

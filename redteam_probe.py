@@ -398,4 +398,23 @@ rec("48 another company's receipts or advances are read or changed",
     any(x < 300 for x in codes) or bool(h_ids & set(listed + seen)) or advances["total"] != "10.00" or owed_b != "10.00",
     f"read, reverse, allocate -> {codes}; B lists {listed}, B's advances {advances['total']} ({seen}), "
     f"receivables advances {owed_b}")
+# 49 sales returns (roadmap 1.7): goods come back only from an invoiced, posted shipment of the order, never more than it
+# shipped less earlier returns, and only within the company
+ratelimit.current().reset()
+def give_back(h, order_id, shipment, qty, line=None):
+    return c.post(f"/sales-orders/{order_id}/shipments/{shipment['id']}/returns", headers=h, json={
+        "lines": [{"line_id": line or shipment["lines"][0]["id"], "qty": qty}], "reason": "probe"}).status_code
+first = give_back(hH, so["id"], s1, "1")                                   # s1 shipped 1 and is invoiced: allowed
+codes = [give_back(hH, so["id"], s1, "1"), give_back(hH, so["id"], s1, "2"),          # more than shipped
+         give_back(hH, so["id"], s2, "1"),                                            # a reversed shipment
+         give_back(hH, other["id"], s3, "1"),                                         # not invoiced
+         give_back(hH, other["id"], s1, "1"), give_back(hH, so["id"], s1, "1", line=s3["lines"][0]["id"]),
+         give_back(hB, so["id"], s1, "1")]                                            # another company
+back_qty = sum(D(l["qty"]) for r in c.get(f"/sales-orders/{so['id']}/returns", headers=hH).json() if r["status"] == "posted"
+               for l in r["lines"])
+consistent = c.get("/reports/stock-ledger/reconcile", headers=hH).json()["consistent"]
+rec("49 more is returned than was shipped and invoiced, or from another order or company",
+    first != 201 or any(x < 300 for x in codes) or back_qty != 1 or not consistent,
+    f"first {first}; again, 2 of 1, a reversed shipment, an uninvoiced one, through another order, another order's line, "
+    f"company B -> {codes}; returned {back_qty} of 1; stock consistent {consistent}")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

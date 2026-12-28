@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, aliased
 
-from app.core.audit import create_audited
+from app.core.audit import audit, create_audited
 from app.core.context import Ctx
 from app.core.errors import DomainError
 from app.modules.catalog import service as catalog
@@ -49,13 +49,55 @@ def ensure_warehouse(db: Session, tenant_id: int, wh_id: int) -> None:
         raise DomainError(404, "Warehouse not found")
 
 
+NOT_FOR_SALE = "This warehouse's stock is not for sale"
+
+
+def ensure_sellable(db: Session, tenant_id: int, wh_id: int) -> None:
+    """Before stock is reserved or shipped at a warehouse (roadmap 1.7): 404 another company's, 409 one whose stock is
+    not for sale. Holds the warehouse row FOR SHARE until commit, so it cannot be made non-sellable meanwhile
+    (update_warehouse waits, then sees the reservation). Lock order: the document, this, the finance settings, stock."""
+    wh = db.scalar(select(Warehouse).where(Warehouse.id == wh_id, Warehouse.tenant_id == tenant_id)
+                   .with_for_update(read=True).execution_options(populate_existing=True))
+    if wh is None:
+        raise DomainError(404, "Warehouse not found")
+    if not wh.sellable:
+        raise DomainError(409, NOT_FOR_SALE, {"warehouse_id": wh.id})
+
+
+def update_warehouse(db: Session, ctx: Ctx, wh_id: int, changes: dict) -> Warehouse:
+    """Changes a warehouse's name or whether its stock is for sale (master.write, roadmap 1.7), the row locked; audits
+    the fields whose value changes. 404 another company's; 409 making it non-sellable while sales orders hold stock
+    there (they release or ship it first), so no reservation ever sits in a warehouse whose stock is not for sale."""
+    wh = db.scalar(select(Warehouse).where(Warehouse.id == wh_id, Warehouse.tenant_id == ctx.tenant_id)
+                   .with_for_update().execution_options(populate_existing=True))
+    if wh is None:
+        raise DomainError(404, "Warehouse not found")
+    if changes.get("sellable") is False and wh.sellable:
+        holders = [r for r, in db.execute(
+            select(StockReservation.ref_id).where(StockReservation.tenant_id == ctx.tenant_id,
+                                                  StockReservation.warehouse_id == wh.id, StockReservation.ref_type == "SO")
+            .group_by(StockReservation.ref_id).having(func.sum(StockReservation.qty_delta) > 0)
+            .order_by(StockReservation.ref_id))]
+        if holders:
+            raise DomainError(409, "Orders hold stock in this warehouse", {"so_ids": holders})
+    done = {}
+    for field, value in changes.items():
+        if getattr(wh, field) != value:
+            done[field] = {"from": getattr(wh, field), "to": value}
+            setattr(wh, field, value)
+    if done:
+        db.flush()
+        audit(db, ctx, "warehouse", wh.id, "update", {"changes": done})
+    return wh
+
+
 def warehouses_by_code(db: Session, tenant_id: int) -> dict:
     return {w.code: w for w in db.scalars(select(Warehouse).where(Warehouse.tenant_id == tenant_id))}
 
 
 def add_warehouse(db: Session, tenant_id: int, code: str, name: str) -> Warehouse:
-    """Adds without flushing: the caller flushes once (Excel import)."""
-    w = Warehouse(tenant_id=tenant_id, code=code, name=name)
+    """Adds without flushing: the caller flushes once (Excel import). Its stock is for sale."""
+    w = Warehouse(tenant_id=tenant_id, code=code, name=name, sellable=True)
     db.add(w)
     return w
 

@@ -985,6 +985,34 @@ def test_customer_payments_become_receipts_applied_to_their_invoices(scratch):
         assert c.execute(sa.text("SELECT count(*) FROM accounts WHERE code = '2300'")).scalar() == 0
 
 
+BEFORE_RETURNS = "b31bc2f075ef"    # the last revision before sales returns and sellable warehouses (roadmap 1.7)
+
+
+def test_returns_migration_keeps_every_warehouse_sellable_and_goes_back_only_without_returns(scratch):
+    """Roadmap 1.7: existing warehouses stay for sale, order lines have returned nothing; the downgrade refuses while a
+    return's posting exists (the earlier schema cannot read it), changing nothing, and goes back once there is none."""
+    at_receipts(scratch, [(800, "2026-12-06", "50.00", None, 1)])
+    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+    with conn(scratch) as c:
+        assert set(c.execute(sa.text("SELECT sellable FROM warehouses")).scalars()) == {True}
+        assert set(c.execute(sa.text("SELECT returned_qty FROM so_lines")).scalars()) == {Decimal("0")}
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id) "
+                          "VALUES (900,1,'SO_RETURN',7,'Return SR-26-27-000001',now(),'2026-12-10',1)"))
+        c.commit()
+    r = alembic(scratch, "downgrade", BEFORE_RETURNS)
+    assert r.returncode != 0 and "1 rows of company 1" in r.stderr and "Nothing was changed" in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT to_regclass('sales_returns')")).scalar() is not None
+        c.execute(sa.text("ALTER TABLE journal_entries DISABLE TRIGGER USER"))     # by hand: a scratch database
+        c.execute(sa.text("DELETE FROM journal_entries WHERE id = 900"))
+        c.execute(sa.text("ALTER TABLE journal_entries ENABLE TRIGGER USER"))
+        c.commit()
+    assert alembic(scratch, "downgrade", BEFORE_RETURNS).returncode == 0
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT to_regclass('sales_returns')")).scalar() is None
+        assert "sellable" not in columns(c, "warehouses") and "returned_qty" not in columns(c, "so_lines")
+
+
 @pytest.mark.parametrize("change, refusal", [
     ("UPDATE sales_orders SET paid = 60 WHERE id = 7", "SO-7 of company 1: paid 60.00, its standing payments 50.00"),
     ("UPDATE journal_lines SET credit = 49, debit = 0 WHERE entry_id = 800 AND account_id = 40",

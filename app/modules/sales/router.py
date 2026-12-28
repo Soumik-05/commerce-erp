@@ -11,9 +11,10 @@ from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
 from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
-from . import receipts
+from . import receipts, returns
 from . import service as sales
-from .schemas import AllocateIn, ReceiptIn, ShipmentIn, SOCancelIn, SOIn, invoice_dict, receipt_dict, shipment_dict, so_dict
+from .schemas import (AllocateIn, ReceiptIn, ReturnIn, ShipmentIn, SOCancelIn, SOIn, invoice_dict, receipt_dict, return_dict,
+                      shipment_dict, so_dict)
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
@@ -81,10 +82,11 @@ def pay_so(so_id: int, b: PaymentIn, ctx: Ctx = Depends(require("finance.write")
 def so_shipments(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
     """The order's shipments, oldest first: id (to reverse one), number, warehouse, posting_date, value (cost of goods
     sold), status (posted or reversed), who posted it, its invoice (id and number, null while not invoiced) and its
-    lines."""
+    lines, each with what its posted returns brought back (returned_qty, roadmap 1.7)."""
     found = sales.shipments(db, ctx.tenant_id, so_id)
     invoiced = sales.shipment_invoices(db, ctx.tenant_id, [s.id for s in found])
-    return out([shipment_dict(s, invoiced.get(s.id)) for s in found])
+    back = returns.returned(db, ctx.tenant_id, [l.id for s in found for l in s.lines])
+    return out([shipment_dict(s, invoiced.get(s.id), back) for s in found])
 
 
 def _invoices(db: Session, ctx: Ctx, rows) -> list[dict]:
@@ -151,6 +153,47 @@ def reverse_so_shipment(so_id: int, shipment_id: int, b: ReverseIn, ctx: Ctx = D
     return _run(db, ctx, key, f"so.shipment.reverse.{so_id}.{shipment_id}",
                 lambda: sales.reverse_one_shipment(db, ctx, so_id, shipment_id, b.reason, b.posting_date), so_dict,
                 b.model_dump_json(exclude_none=True))
+
+
+@router.post("/sales-orders/{so_id}/shipments/{shipment_id}/returns", status_code=201)
+def create_return(so_id: int, shipment_id: int, b: ReturnIn, ctx: Ctx = Depends(require("sales.write")),
+                  db: Session = Depends(get_db), key: str | None = Idem):
+    """Goods back from one invoiced shipment of the order (roadmap 1.7), into the warehouse given (default the
+    shipment's) at the cost they left with: the return, with the order as it now stands. 409 "Return exceeds what was
+    shipped", "Only an invoiced shipment is returned: reverse a shipment not invoiced yet"; 422 a line not on the
+    shipment or listed twice."""
+    return _run(db, ctx, key, f"so.return.{so_id}.{shipment_id}", lambda: returns.create_return(
+        db, ctx, so_id, shipment_id, [l.model_dump() for l in b.lines], b.reason, b.warehouse_id, b.posting_date),
+        lambda r: {**return_dict(r[0], r[1].number), "order": so_dict(r[1])}, b.model_dump_json(exclude_none=True))
+
+
+@router.get("/sales-orders/{so_id}/returns")
+def so_returns(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
+    """The order's returns, oldest first, with their lines (roadmap 1.7)."""
+    return out([return_dict(r) for r in returns.order_returns(db, ctx.tenant_id, so_id)])
+
+
+@router.post("/sales-orders/{so_id}/returns/{return_id}/reverse")
+def reverse_return(so_id: int, return_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posting.reverse")),
+                   db: Session = Depends(get_db), key: str | None = Idem):
+    """Undoes a return keyed in error (its stock goes back out, if not used since): the order as it now stands."""
+    return _run(db, ctx, key, f"so.return.reverse.{so_id}.{return_id}",
+                lambda: returns.reverse_return(db, ctx, so_id, return_id, b.reason, b.posting_date), so_dict,
+                b.model_dump_json(exclude_none=True))
+
+
+@router.get("/sales-returns")
+def list_returns(start: Annotated[date | None, Query(alias="from")] = None, to: date | None = None,
+                 status: str | None = None, limit: int = Page["limit"], offset: int = Page["offset"],
+                 ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
+    """The company's sales returns, newest first: dated from..to (both included), posted or reversed, paged."""
+    return out([return_dict(*r) for r in returns.list_returns(db, ctx.tenant_id, start, to, status, limit, offset)])
+
+
+@router.get("/sales-returns/{return_id}")
+def get_return(return_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
+    """One sales return with its lines."""
+    return out(return_dict(*returns.get_return(db, ctx.tenant_id, return_id)))
 
 
 @router.post("/sales-orders/{so_id}/shipment/reverse")

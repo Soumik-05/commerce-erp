@@ -32,12 +32,14 @@ def create_so(db: Session, ctx: Ctx, customer_id: int, warehouse_id: int, lines:
     """A draft order. GST (roadmap 1.4) is computed per line now and frozen: each item's rate and HSN code as they
     are, the company's state against the place of supply (place_of_supply: the ship-to state, default the customer's
     state) giving CGST + SGST or IGST (app.core.gst.line_tax); the order's amounts are the sums of its lines'. 409 when
-    the company has no GSTIN yet; 422 without a place of supply."""
+    the company has no GSTIN yet or the warehouse's stock is not for sale (roadmap 1.7); 422 without a place of supply."""
     cust, wh = partners.get_partner(db, customer_id), inventory.get_warehouse(db, warehouse_id)
     if not cust or cust.tenant_id != ctx.tenant_id or cust.kind != "customer":
         raise DomainError(404, "Customer not found")
     if not wh or wh.tenant_id != ctx.tenant_id:
         raise DomainError(404, "Warehouse not found")
+    if not wh.sellable:
+        raise DomainError(409, inventory.NOT_FOR_SALE, {"warehouse_id": wh.id})
     catalog.ensure_items(db, ctx.tenant_id, [l["item_id"] for l in lines])
     if any(l["unit_price"] <= 0 for l in lines) and not identity.allowed(ctx.role, "*"):
         raise DomainError(422, "Zero-price lines need an admin")  # basic price control
@@ -106,9 +108,9 @@ def find_so(db: Session, tenant_id: int, so_id: int) -> SalesOrder:
 
 def _postings(db: Session, tenant_id: int, so_id: int) -> list[tuple[str, int]]:
     """The journal entries of a sales order, kept in date order: its shipments, invoices and payments from before
-    receipts (PAYMENT), and since roadmap 1.6 those of every receipt applied to its invoices (RECEIPT), as payments
-    were before."""
-    return [("SO_SHIP", so_id), ("INVOICE", so_id), ("PAYMENT", so_id),
+    receipts (PAYMENT), since roadmap 1.6 those of every receipt applied to its invoices (RECEIPT), as payments were
+    before, and since 1.7 its returns (SO_RETURN, ref the order as shipments)."""
+    return [("SO_SHIP", so_id), ("INVOICE", so_id), ("PAYMENT", so_id), ("SO_RETURN", so_id),
             *(("RECEIPT", r) for r in receipts.receipt_ids_for_orders(db, tenant_id, [so_id]))]
 
 
@@ -125,9 +127,10 @@ def _reservation(so: SalesOrder) -> list:
 
 def confirm(db: Session, ctx: Ctx, so_id: int):
     """Reserves the order's stock (roadmap 1.1): 409 "Insufficient stock" when a line is short of what is available
-    (on hand - reserved), and the order stays a draft."""
+    (on hand - reserved), or when the warehouse's stock is not for sale (1.7), and the order stays a draft."""
     so = get_so(db, ctx, so_id)
     _move(so, "draft", "confirmed")
+    inventory.ensure_sellable(db, ctx.tenant_id, so.warehouse_id)
     inventory.reserve(db, ctx, "SO", so.id, _reservation(so))
     audit(db, ctx, "sales_order", so.id, "confirm")
     return so
@@ -261,8 +264,10 @@ def _ensure_shippable(so: SalesOrder) -> None:
 
 def _ship(db: Session, ctx: Ctx, so: SalesOrder, wh_id: int, lines: list[tuple[SOLine, Decimal]],
           posting_date: date | None) -> Shipment:
-    """The order is locked and shippable. Lock order: order, finance settings (posting_date), the stock rows of the
-    shipment's lines in one sorted pass, then the number counter (in _post_shipment)."""
+    """The order is locked and shippable. Lock order: order, its warehouse (FOR SHARE: its stock must be for sale,
+    roadmap 1.7), finance settings (posting_date), the stock rows of the shipment's lines in one sorted pass, then the
+    number counter (in _post_shipment)."""
+    inventory.ensure_sellable(db, ctx.tenant_id, wh_id)
     lines = [(ln, qty) for ln, qty in lines if qty > 0]
     for ln, qty in lines:
         if ln.shipped_qty + qty > final_qty(ln):
@@ -603,6 +608,7 @@ def _reverse(db: Session, ctx: Ctx, so: SalesOrder, shipment_id: int, reason: st
     if shipment_invoices(db, ctx.tenant_id, [shipment.id]):
         raise DomainError(409, "This shipment is invoiced: it needs a credit note (roadmap 1.7)")
     identity.ensure_may_reverse(ctx, {shipment.created_by})
+    inventory.ensure_sellable(db, ctx.tenant_id, shipment.warehouse_id)    # its quantities are reserved there again
     day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(db, ctx.tenant_id, so.id))
     value = inventory.reverse(db, ctx, [ln.ledger_id for ln in shipment.lines], entry_date=day)
     inventory.reserve(db, ctx, "SO", so.id, [inventory.ReservationLine(ln.so_line_id, ln.item_id,
