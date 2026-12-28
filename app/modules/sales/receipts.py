@@ -27,7 +27,7 @@ from app.modules.identity import service as identity
 from app.modules.partners import service as partners
 
 from . import service as orders
-from .models import CustomerReceipt, CustomerRefund, Invoice, InvoiceBalance, ReceiptAllocation, SalesOrder
+from .models import CreditNote, CustomerReceipt, CustomerRefund, Invoice, InvoiceBalance, ReceiptAllocation, SalesOrder
 
 CENT, ZERO = Decimal("0.01"), Decimal("0.00")
 METHOD_OF_THE_ORDER_PAGE = "other"      # POST /sales-orders/{id}/payments names no method
@@ -281,7 +281,11 @@ def reverse_receipt(db: Session, ctx: Ctx, receipt_id: int, reason: str, posting
     """Undoes a whole receipt (a bounced cheque, one keyed against the wrong customer): each of its entries not yet
     reversed is (finance.reverse_entry), each allocation still standing is undone, so its invoices owe it again and its
     advance is gone. 409 "Already reversed"; segregation of duties (identity.ensure_may_reverse); never dated before the
-    receipt's last posting. only_order (the order page's reversal): 409 unless the receipt pays only that order."""
+    receipt's last posting. only_order (the order page's reversal): 409 unless the receipt pays only that order.
+    A credit note that gave part of what the receipt paid back to its advance (take_back) moved it from 1100 to 2300 in
+    the credit note's entry, which the receipt's own entries do not hold: reversing them alone would leave 1100 over
+    what the invoices leave open and 2300 over the receipts' advances by that much (R30). A RECEIPT entry dated day
+    moves it back (Dr 2300 / Cr 1100), so the receipt takes out of 2300 exactly the advance it kept."""
     r = _find(db, ctx.tenant_id, receipt_id)
     partners.lock_partner(db, ctx.tenant_id, r.customer_id)
     r = _find(db, ctx.tenant_id, receipt_id)
@@ -301,6 +305,11 @@ def reverse_receipt(db: Session, ctx: Ctx, receipt_id: int, reason: str, posting
     entries = {r.entry_id} | {p["id"] for p in finance.postings(db, ctx.tenant_id, "RECEIPT", r.id) if not p["reversed"]}
     for entry_id in sorted(entries):
         finance.reverse_entry(db, ctx, entry_id, f"Reversal of receipt {r.number}", entry_date=day)
+    given_back = _given_back(db, ctx.tenant_id, r)
+    if given_back:
+        finance.post_journal(db, ctx.tenant_id, "RECEIPT", r.id,
+                             f"Reversal of receipt {r.number}: what credit notes gave back to its advance",
+                             [("2300", given_back, 0), ("1100", 0, given_back)], entry_date=day, user_id=ctx.user_id)
     for a in live:
         _apply(db, ctx, r, invs[a.invoice_id], -a.amount, day, "receipt_reversal", sos, bals, reverses_id=a.id)
     r.status, r.unallocated = "reversed", ZERO
@@ -440,6 +449,15 @@ def unallocate(db: Session, ctx: Ctx, receipt_id: int, allocation_id: int, reaso
     audit(db, ctx, "customer_receipt", r.id, "unallocate", {"number": r.number, "allocation_id": a.id,
           "invoice": inv.number, "amount": str(a.amount), "reason": reason, "posting_date": day.isoformat()})
     return r
+
+
+def _given_back(db: Session, tenant_id: int, r: CustomerReceipt) -> Decimal:
+    """What credit notes moved from the receipt's allocations to its advance (its allocation rows held by a credit
+    note's entry: the undone allocations less what was allocated again)."""
+    held = {a.entry_id for a in r.allocations if a.entry_id is not None}
+    notes = set(db.scalars(select(CreditNote.entry_id).where(CreditNote.tenant_id == tenant_id,
+                                                             CreditNote.entry_id.in_(held)))) if held else set()
+    return -sum((a.amount for a in r.allocations if a.entry_id in notes), ZERO)
 
 
 def refund(db: Session, ctx: Ctx, receipt_id: int, amount: Decimal, method: str, reference: str | None, reason: str,

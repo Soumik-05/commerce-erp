@@ -147,7 +147,9 @@ partially shipped one (see "Sales invoices"); a shipped order is not cancelled (
 - `POST /receipts/{id}/reverse` (`posting.reverse`, a reason, optional `posting_date`): the whole receipt (a bounced
   cheque). Each of its entries is reversed, each standing allocation undone (`receipt_reversal`, the exact opposite),
   so its invoices owe again and its advance is gone; never one's own unless admin, never dated before its last
-  posting; 409 "Already reversed".
+  posting; 409 "Already reversed". What credit notes gave back to its advance (1.7) moved from 1100 to 2300 in their
+  own entries: one more RECEIPT entry, dated with the reversal, moves it back (Dr 2300 / Cr 1100), so 1100 still
+  equals what the invoices leave open and 2300 the receipts' advances (R30).
 - The order page's payment, `POST /sales-orders/{id}/payments`, is a receipt of the order's customer (method `other`)
   applied to that order's open invoices oldest first, with the same answers as before. `GET /sales-orders/{id}/payments`
   lists the receipts applied to the order (`id`: the receipt's journal entry, as before; `amount`: what it applied to

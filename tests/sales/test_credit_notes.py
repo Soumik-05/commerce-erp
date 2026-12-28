@@ -346,3 +346,27 @@ def test_credit_notes_of_one_paid_invoice_at_once_each_take_back_their_own(clien
     assert client.get(f"/receipts/{rc['id']}", headers=w["h"]).json()["unallocated"] == "236.00"
     assert client.get(f"/invoices/{inv['id']}", headers=w["h"]).json()["payment_status"] == "credited"
     checked()
+
+
+@pytest.mark.parametrize("paid, given_back", [("210.00", "105.00"), ("150.00", "45.00")])
+def test_a_receipt_reversed_after_a_credit_note_gave_part_back_takes_out_of_2300_only_its_advance(client, shop, paid,
+                                                                                                    given_back):
+    """R30: 2 chips at 100 + 5 % invoiced (210.00), paid 210.00 (or 150.00), one returned and credited (105.00, all of
+    it, or 45.00 of it, given back to the receipt's advance), then the receipt bounces. Its reversal undoes its own
+    entries and moves what the credit note gave back from 2300 to 1100 again (one more RECEIPT entry): the invoice
+    owes 105.00, which is the whole of 1100, and 2300 holds nothing."""
+    w = shop
+    so, s, inv = invoiced(client, w, {"CHIPS": "2"})
+    rc = pay(client, w, "mh", paid, inv)
+    assert credit(client, w, so, returned(client, w, so, s, {"CHIPS": "1"})).status_code == 201
+    assert client.get(f"/receipts/{rc['id']}", headers=w["h"]).json()["unallocated"] == given_back
+    r = client.post(f"/receipts/{rc['id']}/reverse", headers=w["acct"], json={"reason": "bounced"})
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], r.json()["unallocated"]) == ("reversed", "0.00")
+    assert client.get(f"/invoices/{inv['id']}", headers=w["h"]).json()["balance"] == "105.00"
+    assert (balance(client, w, "1100"), balance(client, w, "2300")) == (D("105.00"), D("0.00"))
+    [moved] = [e for e in client.get("/reports/journals", headers=w["h"], params={"ref_type": "RECEIPT"}).json()
+               if "what credit notes gave back" in e["memo"]]
+    assert sorted((l["account"], l["debit"], l["credit"]) for l in moved["lines"]) == [
+        ("1100", "0.00", given_back), ("2300", given_back, "0.00")]
+    checked()
