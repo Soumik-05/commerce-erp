@@ -35,7 +35,7 @@ CHART = [("1000", "Cash", "asset"), ("1100", "Accounts Receivable", "asset"),
          ("2102", "Output SGST/UTGST", "liability"), ("2103", "Output IGST", "liability"),
          ("2200", "Goods Received Not Invoiced", "liability"),
          ("2300", "Customer Advances", "liability"),
-         ("4000", "Sales", "income"), ("5000", "Cost of Goods Sold", "expense"),
+         ("4000", "Sales", "income"), ("4100", "Sales Returns", "income"), ("5000", "Cost of Goods Sold", "expense"),
          ("5100", "Purchase Price Variance", "expense")]
 CENT = Decimal("0.01")
 

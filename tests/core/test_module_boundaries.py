@@ -31,7 +31,8 @@ OWNERS = {  # docs/refactor_plan.md section 3
     "goods_receipt_lines": "procurement", "supplier_bills": "procurement", "supplier_bill_lines": "procurement", "sales_orders": "sales", "so_lines": "sales",
     "shipments": "sales", "shipment_lines": "sales", "invoices": "sales", "invoice_lines": "sales",
     "customer_receipts": "sales", "receipt_allocations": "sales", "invoice_balances": "sales",
-    "sales_returns": "sales", "sales_return_lines": "sales",
+    "sales_returns": "sales", "sales_return_lines": "sales", "credit_notes": "sales", "credit_note_lines": "sales",
+    "customer_refunds": "sales",
     "accounts": "finance", "journal_entries": "finance", "journal_lines": "finance", "finance_settings": "finance",
     "doc_counters": "core", "audit_log": "core", "idempotency_keys": "core", "email_outbox": "core",
 }

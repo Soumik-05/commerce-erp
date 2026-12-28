@@ -1,5 +1,5 @@
-"""GST summary (roadmap 1.4): the output tax of the invoices and the input tax of the supplier bills posted in a date
-range, by rate and type, with the net per type. It owns no tables: it reads postings through finance, orders through
+"""GST summary (roadmap 1.4): the output tax of the invoices, less that of the credit notes (1.7), and the input tax
+of the supplier bills posted in a date range, by rate and type, with the net per type. It owns no tables: it reads postings through finance, orders through
 sales and bills through procurement, and checks each total against its account's movement in the range."""
 from collections import defaultdict
 from datetime import date
@@ -39,11 +39,13 @@ def gst_summary(db: Session, tenant_id: int, start: date, end: date) -> dict:
     """Output tax: the invoices posted start to end (both included), per invoice line by rate, intra/inter and B2B
     (the buyer's GSTIN on the invoice) or B2C; orders from before 1.4 apart (flat: one rate on the total, unsplit). Input
     tax: the supplier bills posted in the range less those reversed in it, per line by rate and intra/inter
-    (unregistered suppliers' bills carry none). Net per type: output - input (set-off rules are out of scope). Each
-    total is checked against its account's movement in the range: matches."""
+    (unregistered suppliers' bills carry none). Credit notes (roadmap 1.7): those issued in the range, by rate,
+    intra/inter and B2B/B2C as their invoices (GSTR-1 reports them apart), flat ones apart; output_net: output less
+    them. Net per type: output - credit notes - input (set-off rules are out of scope). Each total is checked against
+    its account's movement in the range: matches."""
     if start > end:
         raise DomainError(422, "The start date is after the end date")
-    entries = finance.entries_between(db, tenant_id, ("INVOICE", "SUPPLIER_BILL"), start, end)
+    entries = finance.entries_between(db, tenant_id, ("INVOICE", "SUPPLIER_BILL", "CREDIT_NOTE"), start, end)
     posted_invoices = [e for e in entries if e["ref_type"] == "INVOICE"]
     invoices = sales.invoices_by_entries(db, tenant_id, {e["reverses_id"] or e["id"] for e in posted_invoices})
     out, flat = defaultdict(_amounts), {"taxable": ZERO, "tax": ZERO}
@@ -70,14 +72,32 @@ def gst_summary(db: Session, tenant_id: int, start: date, end: date) -> dict:
             row["taxable"] += sign * ln.value
             for p in PARTS:
                 row[p] += sign * getattr(ln, p)
+    issued = [e for e in entries if e["ref_type"] == "CREDIT_NOTE"]     # never reversed (append-only)
+    notes = sales.credit_notes_by_entries(db, tenant_id, {e["id"] for e in issued})
+    cn, cn_flat = defaultdict(_amounts), {"taxable": ZERO, "tax": ZERO}
+    for e in issued:
+        note = notes[e["id"]]
+        if note.tax_mode == "flat":
+            cn_flat["taxable"] += note.net_total
+            cn_flat["tax"] += note.tax_total
+            continue
+        for ln in note.lines:
+            row = cn[(ln.gst_rate, note.supply, "B2B" if note.buyer_gstin else "B2C")]
+            row["taxable"] += ln.taxable_value
+            for p in PARTS:
+                row[p] += getattr(ln, p)
     output_rows, input_rows = _rows(out, ("rate", "supply", "kind")), _rows(inp, ("rate", "supply"))
-    output, input_ = _totals(output_rows), _totals(input_rows)
+    note_rows = _rows(cn, ("rate", "supply", "kind"))
+    output, input_, credited = _totals(output_rows), _totals(input_rows), _totals(note_rows)
     moves = finance.account_movements(db, tenant_id, [FLAT, *OUTPUT.values(), *INPUT.values()], start, end)
-    matches = (all(output[p] == -moves[OUTPUT[p]] and input_[p] == moves[INPUT[p]] for p in PARTS)
-               and flat["tax"] == -moves[FLAT])
+    matches = (all(output[p] - credited[p] == -moves[OUTPUT[p]] and input_[p] == moves[INPUT[p]] for p in PARTS)
+               and flat["tax"] - cn_flat["tax"] == -moves[FLAT])
     return {"from": start, "to": end,
             "output": {"rows": output_rows, "totals": output,
                        "flat": {k: v.quantize(CENT) for k, v in flat.items()}},
+            "credit_notes": {"rows": note_rows, "totals": credited,
+                             "flat": {k: v.quantize(CENT) for k, v in cn_flat.items()}},
+            "output_net": {n: output[n] - credited[n] for n in ("taxable", *PARTS)},
             "input": {"rows": input_rows, "totals": input_},
-            "net": {p: output[p] - input_[p] for p in PARTS},
+            "net": {p: output[p] - credited[p] - input_[p] for p in PARTS},
             "accounts": moves, "matches": matches}

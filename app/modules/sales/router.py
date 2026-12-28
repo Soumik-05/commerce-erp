@@ -11,10 +11,10 @@ from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
 from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
-from . import receipts, returns
+from . import credit_notes, receipts, returns
 from . import service as sales
-from .schemas import (AllocateIn, ReceiptIn, ReturnIn, ShipmentIn, SOCancelIn, SOIn, invoice_dict, receipt_dict, return_dict,
-                      shipment_dict, so_dict)
+from .schemas import (AllocateIn, CreditNoteIn, ReceiptIn, RefundIn, ReturnIn, ShipmentIn, SOCancelIn, SOIn, credit_note_dict,
+                      invoice_dict, receipt_dict, return_dict, shipment_dict, so_dict)
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
@@ -90,9 +90,10 @@ def so_shipments(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Sess
 
 
 def _invoices(db: Session, ctx: Ctx, rows) -> list[dict]:
-    """[(invoice, its order's number)] as answers, with what is paid on each (roadmap 1.6)."""
-    paid = receipts.balances(db, ctx.tenant_id, [i.id for i, _ in rows])
-    return [invoice_dict(i, n, paid.get(i.id)) for i, n in rows]
+    """[(invoice, its order's number)] as answers, with what is paid on each (roadmap 1.6) and its credit notes (1.7)."""
+    ids = [i.id for i, _ in rows]
+    paid, notes = receipts.balances(db, ctx.tenant_id, ids), credit_notes.notes_for_invoices(db, ctx.tenant_id, ids)
+    return [invoice_dict(i, n, paid.get(i.id), notes.get(i.id)) for i, n in rows]
 
 
 @router.get("/sales-orders/{so_id}/invoices")
@@ -169,8 +170,10 @@ def create_return(so_id: int, shipment_id: int, b: ReturnIn, ctx: Ctx = Depends(
 
 @router.get("/sales-orders/{so_id}/returns")
 def so_returns(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
-    """The order's returns, oldest first, with their lines (roadmap 1.7)."""
-    return out([return_dict(r) for r in returns.order_returns(db, ctx.tenant_id, so_id)])
+    """The order's returns, oldest first, with their lines and credit notes (roadmap 1.7)."""
+    found = returns.order_returns(db, ctx.tenant_id, so_id)
+    notes = credit_notes.notes_for_returns(db, ctx.tenant_id, [r.id for r in found])
+    return out([return_dict(r, note=notes.get(r.id)) for r in found])
 
 
 @router.post("/sales-orders/{so_id}/returns/{return_id}/reverse")
@@ -187,13 +190,55 @@ def list_returns(start: Annotated[date | None, Query(alias="from")] = None, to: 
                  status: str | None = None, limit: int = Page["limit"], offset: int = Page["offset"],
                  ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
     """The company's sales returns, newest first: dated from..to (both included), posted or reversed, paged."""
-    return out([return_dict(*r) for r in returns.list_returns(db, ctx.tenant_id, start, to, status, limit, offset)])
+    found = returns.list_returns(db, ctx.tenant_id, start, to, status, limit, offset)
+    notes = credit_notes.notes_for_returns(db, ctx.tenant_id, [r[0].id for r in found])
+    return out([return_dict(*r, note=notes.get(r[0].id)) for r in found])
 
 
 @router.get("/sales-returns/{return_id}")
 def get_return(return_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
-    """One sales return with its lines."""
-    return out(return_dict(*returns.get_return(db, ctx.tenant_id, return_id)))
+    """One sales return with its lines and its credit note."""
+    found = returns.get_return(db, ctx.tenant_id, return_id)
+    return out(return_dict(*found, note=credit_notes.notes_for_returns(db, ctx.tenant_id, [return_id]).get(return_id)))
+
+
+@router.post("/sales-orders/{so_id}/returns/{return_id}/credit-note", status_code=201)
+def issue_credit_note(so_id: int, return_id: int, b: CreditNoteIn | None = None, ctx: Ctx = Depends(require("sales.write")),
+                      db: Session = Depends(get_db), key: str | None = Idem):
+    """The credit note of one return of the order (roadmap 1.7): the invoice's amounts in proportion to what came back,
+    crediting what the invoice leaves open first and giving the rest back to the receipts that paid it as advances.
+    201 the credit note with the order as it now stands. 409 "This return already has a credit note", "This return is
+    reversed", "Too late for a GST credit note on this invoice"."""
+    b = b or CreditNoteIn()
+    return _run(db, ctx, key, f"so.credit_note.{so_id}.{return_id}",
+                lambda: credit_notes.issue(db, ctx, so_id, return_id, b.reason, b.posting_date),
+                lambda r: {**_note(db, ctx, r[0].id), "order": so_dict(r[1])}, b.model_dump_json(exclude_none=True))
+
+
+def _note(db: Session, ctx: Ctx, note_id: int) -> dict:
+    n, so, inv, day = credit_notes.get_note(db, ctx.tenant_id, note_id)
+    return credit_note_dict(n, so, (inv, day))
+
+
+@router.get("/sales-orders/{so_id}/credit-notes")
+def so_credit_notes(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
+    """The order's credit notes, oldest first, with their lines (roadmap 1.7)."""
+    return out([_note(db, ctx, n.id) for n in credit_notes.order_notes(db, ctx.tenant_id, so_id)])
+
+
+@router.get("/credit-notes")
+def list_credit_notes(customer_id: int | None = None, start: Annotated[date | None, Query(alias="from")] = None,
+                      to: date | None = None, limit: int = Page["limit"], offset: int = Page["offset"],
+                      ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
+    """The company's credit notes, newest first: of one customer, dated from..to (both included), paged."""
+    return out([credit_note_dict(n, so, (inv, day)) for n, so, inv, day in
+                credit_notes.list_notes(db, ctx.tenant_id, customer_id, start, to, limit, offset)])
+
+
+@router.get("/credit-notes/{note_id}")
+def get_credit_note(note_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
+    """One credit note with everything its print needs: the original invoice, seller and buyer, lines and GST."""
+    return out(_note(db, ctx, note_id))
 
 
 @router.post("/sales-orders/{so_id}/shipment/reverse")
@@ -274,6 +319,17 @@ def unallocate_receipt(receipt_id: int, allocation_id: int, b: ReverseIn, ctx: C
     return _run(db, ctx, key, f"receipt.unallocate.{receipt_id}.{allocation_id}",
                 lambda: receipts.unallocate(db, ctx, receipt_id, allocation_id, b.reason, b.posting_date),
                 _receipt(db, ctx), b.model_dump_json(exclude_none=True))
+
+
+@router.post("/receipts/{receipt_id}/refunds", status_code=201)
+def refund_receipt(receipt_id: int, b: RefundIn, ctx: Ctx = Depends(require("finance.write")),
+                   db: Session = Depends(get_db), key: str | None = Idem):
+    """Gives back part or all of the receipt's advance to the customer (roadmap 1.7): 201 the receipt as it now stands,
+    its refunds listed. 409 "The refund exceeds the receipt's advance", "This receipt is reversed"; 403 the receipt's
+    own author unless an admin."""
+    return _run(db, ctx, key, f"receipt.refund.{receipt_id}", lambda: receipts.refund(
+        db, ctx, receipt_id, b.amount, b.method, b.reference, b.reason, b.posting_date), _receipt(db, ctx),
+        b.model_dump_json(exclude_none=True))
 
 
 @router.post("/receipts/{receipt_id}/reverse")

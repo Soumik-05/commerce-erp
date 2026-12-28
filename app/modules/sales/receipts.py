@@ -1,10 +1,12 @@
 """Customer receipts (roadmap 1.6): money from a customer, applied to their invoices by allocations; what no invoice
-holds is the customer's advance (2300 Customer Advances, a liability), allocated later or given back (not yet: R28).
+holds is the customer's advance (2300 Customer Advances, a liability), allocated later or given back (a refund, 1.7:
+Dr 2300 / Cr 1000). A credit note on a paid invoice (1.7) takes its allocations off, newest first, back to their
+receipts' advances.
 
 Books: a receipt posts Dr 1000 Cash its amount / Cr 1100 Receivables what it allocates / Cr 2300 the rest; allocating
 an advance later posts Dr 2300 / Cr 1100, taking an allocation off again Dr 1100 / Cr 2300, all RECEIPT entries of the
-receipt. So 1100 is always what the invoices leave open (their totals less their allocations) and 2300 what the
-receipts leave unallocated. Each invoice's paid amount is its invoice_balances row (invoices never change); an order's
+receipt. So 1100 is always what the invoices leave open (their totals less their allocations and credit notes) and
+2300 what the receipts leave unallocated. Each invoice's paid amount is its invoice_balances row (invoices never change); an order's
 paid is what is allocated to its invoices, and its status follows (paid = invoiced with nothing due).
 
 Locks, one order for every path: the customer's partner row (so two receipts of one customer never take the same
@@ -25,7 +27,7 @@ from app.modules.identity import service as identity
 from app.modules.partners import service as partners
 
 from . import service as orders
-from .models import CustomerReceipt, Invoice, InvoiceBalance, ReceiptAllocation, SalesOrder
+from .models import CustomerReceipt, CustomerRefund, Invoice, InvoiceBalance, ReceiptAllocation, SalesOrder
 
 CENT, ZERO = Decimal("0.01"), Decimal("0.00")
 METHOD_OF_THE_ORDER_PAGE = "other"      # POST /sales-orders/{id}/payments names no method
@@ -43,18 +45,21 @@ def _customer(db: Session, ctx: Ctx, customer_id: int, lock: bool = False):
 def open_invoices(db: Session, tenant_id: int, customer_id: int, so_id: int | None = None) -> list[tuple[Invoice, Decimal]]:
     """The customer's invoices (of one order) that are not fully paid, oldest first (due date, then invoice date, then
     id), each with what is still open on it."""
-    q = (select(Invoice, InvoiceBalance.total - InvoiceBalance.allocated)
+    q = (select(Invoice, InvoiceBalance.total - InvoiceBalance.allocated - InvoiceBalance.credited)
          .join(InvoiceBalance, (InvoiceBalance.tenant_id == Invoice.tenant_id) & (InvoiceBalance.invoice_id == Invoice.id))
          .where(Invoice.tenant_id == tenant_id, Invoice.customer_id == customer_id,
-                InvoiceBalance.allocated < InvoiceBalance.total))
+                InvoiceBalance.allocated + InvoiceBalance.credited < InvoiceBalance.total))
     if so_id is not None:
         q = q.where(Invoice.so_id == so_id)
     return [(i, Decimal(str(o))) for i, o in db.execute(q.order_by(Invoice.due_date, Invoice.invoice_date, Invoice.id))]
 
 
-def payment_status(total: Decimal, paid: Decimal) -> str:
-    """unpaid, partly_paid or paid (an invoice of 0 is paid)."""
-    if paid >= total:
+def payment_status(total: Decimal, paid: Decimal, credited: Decimal = ZERO) -> str:
+    """unpaid, partly_paid, paid (an invoice of 0 is paid; one whose credit notes give back what is not paid too), or
+    credited: its credit notes give back all of it (roadmap 1.7)."""
+    if total > 0 and credited >= total:
+        return "credited"
+    if paid + credited >= total:
         return "paid"
     return "partly_paid" if paid > 0 else "unpaid"
 
@@ -82,7 +87,7 @@ def _lock(db: Session, ctx: Ctx, invoices: list[Invoice]) -> tuple[dict[int, Sal
 
 
 def _open(b: InvoiceBalance) -> Decimal:
-    return b.total - b.allocated
+    return b.total - b.allocated - b.credited
 
 
 def _oldest_first(invoices: list[Invoice], bals: dict[int, InvoiceBalance], amount: Decimal,
@@ -141,7 +146,7 @@ def _family(db: Session, tenant_id: int, so_ids, receipt_id: int | None = None) 
     pays (their shipments, invoices and the receipts applied to them) and its own."""
     refs = {ref for so_id in sorted(set(so_ids)) for ref in orders._postings(db, tenant_id, so_id)}
     if receipt_id is not None:
-        refs.add(("RECEIPT", receipt_id))
+        refs |= {("RECEIPT", receipt_id), ("REFUND", receipt_id)}
     return sorted(refs)
 
 
@@ -221,7 +226,7 @@ def pay_order(db: Session, ctx: Ctx, so_id: int, amount: Decimal, posting_date: 
     sos, bals = _lock(db, ctx, targets)
     sos[so.id] = so
     day = finance.posting_date(db, ctx.tenant_id, posting_date, orders._postings(db, ctx.tenant_id, so.id))
-    due = so.invoiced - so.paid
+    due = so.invoiced - so.credited - so.paid
     if amount <= 0 or amount > due:
         raise DomainError(409, "Payment must be positive and not exceed the amount due", {"due": str(due)})
     plan = _oldest_first(targets, bals, amount, day)
@@ -234,11 +239,12 @@ def pay_order(db: Session, ctx: Ctx, so_id: int, amount: Decimal, posting_date: 
 
 
 def _find(db: Session, tenant_id: int, receipt_id: int, lock: bool = False) -> CustomerReceipt:
-    """The receipt with its allocations, read fresh (FOR UPDATE with lock)."""
+    """The receipt with its allocations and refunds, read fresh (FOR UPDATE with lock)."""
     q = select(CustomerReceipt).where(CustomerReceipt.tenant_id == tenant_id, CustomerReceipt.id == receipt_id)
     if lock:
         q = q.with_for_update()
-    r = db.scalar(q.options(selectinload(CustomerReceipt.allocations)).execution_options(populate_existing=True))
+    r = db.scalar(q.options(selectinload(CustomerReceipt.allocations), selectinload(CustomerReceipt.refunds))
+                  .execution_options(populate_existing=True))
     if r is None:
         raise DomainError(404, "Receipt not found")
     return r
@@ -250,13 +256,23 @@ def standing(r: CustomerReceipt) -> list[ReceiptAllocation]:
     return [a for a in r.allocations if a.kind == "allocation" and a.id not in undone]
 
 
+def last_posting(r: CustomerReceipt) -> date:
+    """The date of the receipt's last posting: itself, an allocation or the undoing of one (by a credit note too, whose
+    entry is the order's), a refund."""
+    return max([r.receipt_date, *(a.allocation_date for a in r.allocations), *(f.refund_date for f in r.refunds)])
+
+
+def ensure_after(r: CustomerReceipt, day: date) -> None:
+    last = last_posting(r)
+    if day < last:
+        raise DomainError(409, "This document already has a later posting", {"last_posting_date": last.isoformat()})
+
+
 def _day(db: Session, ctx: Ctx, r: CustomerReceipt, requested: date | None, so_ids) -> date:
     """posting_date() for a later posting of the receipt: never before the last posting of the receipt itself (a
     payment from before 1.6 included) or of the orders whose invoices it touches."""
     day = finance.posting_date(db, ctx.tenant_id, requested, _family(db, ctx.tenant_id, so_ids, r.id))
-    last = max([r.receipt_date, *(a.allocation_date for a in r.allocations)])
-    if day < last:
-        raise DomainError(409, "This document already has a later posting", {"last_posting_date": last.isoformat()})
+    ensure_after(r, day)
     return day
 
 
@@ -275,6 +291,8 @@ def reverse_receipt(db: Session, ctx: Ctx, receipt_id: int, reason: str, posting
     r = _find(db, ctx.tenant_id, receipt_id, lock=True)
     if r.status == "reversed":
         raise DomainError(409, "Already reversed")
+    if r.refunded:
+        raise DomainError(409, "This receipt has refunds", {"refunded": str(r.refunded)})
     if only_order is not None and (r.unallocated or any(i.so_id != only_order for i in invs.values())):
         raise DomainError(409, "This receipt pays other invoices too: reverse it as a receipt",
                           {"receipt_id": r.id, "number": r.number})
@@ -324,7 +342,7 @@ def list_receipts(db: Session, tenant_id: int, customer_id: int | None, start: d
         q = q.where(CustomerReceipt.receipt_date <= end)
     if status:
         q = q.where(CustomerReceipt.status == status)
-    q = q.options(selectinload(CustomerReceipt.allocations))
+    q = q.options(selectinload(CustomerReceipt.allocations), selectinload(CustomerReceipt.refunds))
     return list(db.scalars(q.order_by(CustomerReceipt.receipt_date.desc(), CustomerReceipt.id.desc()).limit(limit).offset(offset)))
 
 
@@ -422,6 +440,73 @@ def unallocate(db: Session, ctx: Ctx, receipt_id: int, allocation_id: int, reaso
     audit(db, ctx, "customer_receipt", r.id, "unallocate", {"number": r.number, "allocation_id": a.id,
           "invoice": inv.number, "amount": str(a.amount), "reason": reason, "posting_date": day.isoformat()})
     return r
+
+
+def refund(db: Session, ctx: Ctx, receipt_id: int, amount: Decimal, method: str, reference: str | None, reason: str,
+           posting_date: date | None = None) -> CustomerReceipt:
+    """Gives back part or all of what a receipt keeps as the customer's advance (roadmap 1.7, part of R28): a refund
+    numbered RF-26-27-000001, posted Dr 2300 / Cr 1000 (REFUND, ref the receipt), dated on or after the receipt's last
+    posting. 409 a reversed receipt or more than its advance; money going out is never refunded by who posted the
+    receipt (403) unless an admin, nor a receipt whose author is not recorded. The receipt as it now stands."""
+    r = _find(db, ctx.tenant_id, receipt_id)
+    partners.lock_partner(db, ctx.tenant_id, r.customer_id)
+    r = _find(db, ctx.tenant_id, receipt_id, lock=True)
+    if r.status != "posted":
+        raise DomainError(409, "This receipt is reversed")
+    if amount > r.unallocated:
+        raise DomainError(409, "The refund exceeds the receipt's advance", {"unallocated": str(r.unallocated)})
+    if not identity.allowed(ctx.role, "*"):
+        if r.created_by == ctx.user_id:
+            raise DomainError(403, "You cannot refund a receipt you posted")
+        if r.created_by is None:
+            raise DomainError(403, "Only an admin can refund a receipt whose author is not recorded")
+    day = _day(db, ctx, r, posting_date, [])
+    number = next_number(db, ctx.tenant_id, "RF", fy_short(day), width=6)
+    entry = finance.post_journal(db, ctx.tenant_id, "REFUND", r.id, f"Refund {number} of receipt {r.number}",
+                                 [("2300", amount, 0), ("1000", 0, amount)], entry_date=day, user_id=ctx.user_id)
+    r.refunds.append(CustomerRefund(tenant_id=ctx.tenant_id, number=number, receipt_id=r.id, customer_id=r.customer_id,
+                                    refund_date=day, amount=amount, method=method, reference=reference, reason=reason,
+                                    entry_id=entry.id, created_by=ctx.user_id))
+    r.unallocated -= amount
+    r.refunded += amount
+    db.flush()
+    audit(db, ctx, "customer_receipt", r.id, "refund", {"number": r.number, "refund": number, "amount": str(amount),
+          "method": method, "reference": reference, "reason": reason, "left": str(r.unallocated),
+          "posting_date": day.isoformat()})
+    return r
+
+
+def receipts_paying(db: Session, ctx: Ctx, invoice_id: int) -> list[CustomerReceipt]:
+    """The receipts with allocations on this invoice, each locked FOR UPDATE and read fresh, by id (a credit note,
+    roadmap 1.7: after the invoice's balance row, before the finance settings)."""
+    ids = sorted(set(db.scalars(select(ReceiptAllocation.receipt_id).where(
+        ReceiptAllocation.tenant_id == ctx.tenant_id, ReceiptAllocation.invoice_id == invoice_id))))
+    return [_find(db, ctx.tenant_id, i, lock=True) for i in ids]
+
+
+def take_back(db: Session, ctx: Ctx, inv: Invoice, amount: Decimal, day: date, sos: dict[int, SalesOrder],
+              bals: dict[int, InvoiceBalance], paying: list[CustomerReceipt], entry_id: int) -> list[dict]:
+    """Takes amount of what receipts paid on the invoice off it again, back to their receipts' advances (a credit note
+    on a paid invoice, roadmap 1.7): newest allocation first, each undone whole (kind credit_note) and what is not
+    needed of it allocated again, dated day, in the credit note's entry (which moves it from 1100 to 2300). What was
+    taken from each receipt."""
+    live = sorted(((a, r) for r in paying for a in standing(r) if a.invoice_id == inv.id),
+                  key=lambda x: (x[0].allocation_date, x[0].id), reverse=True)
+    left, done = amount, []
+    for a, r in live:
+        if left <= 0:
+            break
+        take = min(a.amount, left)
+        _apply(db, ctx, r, inv, -a.amount, day, "credit_note", sos, bals, reverses_id=a.id, entry_id=entry_id)
+        if take < a.amount:
+            _apply(db, ctx, r, inv, a.amount - take, day, "allocation", sos, bals, entry_id=entry_id)
+        r.unallocated += take
+        left -= take
+        done.append({"receipt_id": r.id, "number": r.number, "amount": str(take)})
+    if left:   # only data written by hand: an invoice's allocations add up to what is paid on it
+        raise RuntimeError(f"invoice {inv.id}: its standing allocations do not hold {amount}")
+    db.flush()
+    return done
 
 
 def customer_open_invoices(db: Session, ctx: Ctx, customer_id: int) -> list[Invoice]:

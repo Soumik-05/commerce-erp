@@ -1445,3 +1445,48 @@ def test_full_flow_on_migrated_db_as_least_privilege_role(scratch, tmp_path):
         check_sessions_in_production(base, email, password, backup_codes[0])
     r = subprocess.run(script, cwd=ROOT, env=smoke_env, capture_output=True, text=True, timeout=300)  # API stopped
     assert r.returncode == 1 and f"SMOKE FAILED: cannot reach {base}" in r.stderr, r.stdout + r.stderr
+
+
+BEFORE_CREDIT_NOTES = "e4d21d247064"    # the revision before credit notes and refunds (roadmap 1.7, part 2)
+
+
+def test_credit_notes_migration_gives_every_company_4100_and_goes_back_only_without_credit_notes(scratch):
+    """Roadmap 1.7: an account 4100 of another type stops the upgrade, listed, with nothing changed; then every company
+    gets 4100 Sales Returns, invoices, orders and receipts have credited and refunded nothing; the downgrade refuses
+    while a credit note's or refund's posting exists and goes back once there is none."""
+    at_receipts(scratch, [(800, "2026-12-06", "50.00", None, 1)])
+    assert alembic(scratch, "upgrade", BEFORE_CREDIT_NOTES).returncode == 0
+    with conn(scratch) as c:
+        c.execute(sa.text("INSERT INTO accounts (tenant_id, code, name, type) VALUES (1, '4100', 'Grants', 'asset')"))
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode != 0 and "company 1 has an account 4100 of type asset" in r.stderr \
+        and "Nothing was changed" in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == BEFORE_CREDIT_NOTES
+        assert c.execute(sa.text("SELECT to_regclass('credit_notes')")).scalar() is None
+        c.execute(sa.text("DELETE FROM accounts WHERE code = '4100'"))
+        c.commit()
+    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT count(*) FROM tenants t WHERE NOT EXISTS (SELECT 1 FROM accounts a "
+                                 "WHERE a.tenant_id = t.id AND a.code = '4100' AND a.type = 'income')")).scalar() == 0
+        for table, column in (("invoice_balances", "credited"), ("sales_orders", "credited"),
+                              ("customer_receipts", "refunded")):
+            assert set(c.execute(sa.text(f"SELECT {column} FROM {table}")).scalars()) <= {Decimal("0")}, table
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id) "
+                          "VALUES (901,1,'REFUND',1,'Refund RF-26-27-000001',now(),'2026-12-10',1)"))
+        c.commit()
+    r = alembic(scratch, "downgrade", BEFORE_CREDIT_NOTES)
+    assert r.returncode != 0 and "1 rows of company 1" in r.stderr and "Nothing was changed" in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT to_regclass('credit_notes')")).scalar() is not None
+        c.execute(sa.text("ALTER TABLE journal_entries DISABLE TRIGGER USER"))     # by hand: a scratch database
+        c.execute(sa.text("DELETE FROM journal_entries WHERE id = 901"))
+        c.execute(sa.text("ALTER TABLE journal_entries ENABLE TRIGGER USER"))
+        c.commit()
+    assert alembic(scratch, "downgrade", BEFORE_CREDIT_NOTES).returncode == 0
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT to_regclass('customer_refunds')")).scalar() is None
+        assert "refunded" not in columns(c, "customer_receipts") and "credited" not in columns(c, "sales_orders")
+        assert c.execute(sa.text("SELECT count(*) FROM accounts WHERE code = '4100'")).scalar() == 0

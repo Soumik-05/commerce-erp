@@ -72,16 +72,27 @@ def test_every_posting_can_be_dated_and_records_its_date(client, w):
     ok(call(client, w, f"/sales-orders/{so}/ship", None, "2026-11-15"))
     ok(call(client, w, f"/sales-orders/{so}/invoice", None, "2026-11-16"))
     ok(call(client, w, f"/sales-orders/{so}/payments", {"amount": "2360"}, "2026-11-20"))
+    [s] = client.get(f"/sales-orders/{so}/shipments", headers=w["h"]).json()        # roadmap 1.7: one widget back
+    ret = ok(call(client, w, f"/sales-orders/{so}/shipments/{s['id']}/returns", {
+        "lines": [{"line_id": s["lines"][0]["id"], "qty": "1"}], "reason": "damaged in transit"}, "2026-11-21"))
+    ok(call(client, w, f"/sales-orders/{so}/returns/{ret['id']}/credit-note", {}, "2026-11-22"))
+    [receipt] = client.get("/receipts", headers=w["h"]).json()                      # 590.00 of it back as an advance
+    ok(call(client, w, f"/receipts/{receipt['id']}/refunds", {"amount": "590", "method": "bank", "reason": "returned"},
+            "2026-11-23"))
     bill_received(client, w, po, "2026-11-24")
     ok(call(client, w, f"/purchase-orders/{po}/payments", {"amount": "100"}, "2026-11-25"))
     journals, stock = posting_dates()
     assert journals == {("PO_RECEIPT", nov(10)), ("SO_SHIP", nov(15)), ("INVOICE", nov(16)), ("RECEIPT", nov(20)),
+                        ("SO_RETURN", nov(21)), ("CREDIT_NOTE", nov(22)), ("REFUND", nov(23)),
                         ("SUPPLIER_BILL", nov(24)), ("SUPPLIER_PAYMENT", nov(25))}
-    assert stock == {("PO_RECEIPT", nov(10)), ("MO_CONSUME", nov(12)), ("MO_OUTPUT", nov(12)), ("SO_SHIP", nov(15))}
+    assert stock == {("PO_RECEIPT", nov(10)), ("MO_CONSUME", nov(12)), ("MO_OUTPUT", nov(12)), ("SO_SHIP", nov(15)),
+                     ("SO_RETURN", nov(21))}
     audit = client.get("/reports/audit", headers=w["h"]).json()
     dated = {(a["entity"], a["action"]): a["detail"].get("posting_date") for a in audit}
     assert dated[("purchase_order", "receive")] == "2026-11-10" and dated[("production_order", "complete")] == "2026-11-12"
-    assert [dated[("sales_order", s)] for s in ("ship", "invoice", "payment")] == ["2026-11-15", "2026-11-16", "2026-11-20"]
+    assert [dated[("sales_order", s)] for s in ("ship", "invoice", "payment", "return", "credit_note")] == \
+        ["2026-11-15", "2026-11-16", "2026-11-20", "2026-11-21", "2026-11-22"]
+    assert dated[("customer_receipt", "refund")] == "2026-11-23"
     assert dated[("purchase_order", "bill")] == "2026-11-24" and dated[("purchase_order", "payment")] == "2026-11-25"
 
 

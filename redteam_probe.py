@@ -417,4 +417,58 @@ rec("49 more is returned than was shipped and invoiced, or from another order or
     first != 201 or any(x < 300 for x in codes) or back_qty != 1 or not consistent,
     f"first {first}; again, 2 of 1, a reversed shipment, an uninvoiced one, through another order, another order's line, "
     f"company B -> {codes}; returned {back_qty} of 1; stock consistent {consistent}")
+# 50-52 credit notes, refunds and sellable warehouses (roadmap 1.7): a credit note gives back only its own company's
+# posted return, once, and stands; a refund never goes past a receipt's advance or crosses companies; a return with a
+# credit note is never reversed, a sales user reverses none, and nothing is sold from a warehouse not for sale
+ratelimit.current().reset()
+[h_ret] = [r for r in c.get(f"/sales-orders/{so['id']}/returns", headers=hH).json() if r["status"] == "posted"]
+note_path = f"/sales-orders/{so['id']}/returns/{h_ret['id']}/credit-note"
+adv_before = c.get(f"/receipts/{h_adv['id']}", headers=hH).json()["unallocated"]
+codes = [c.post(note_path, headers=hB).status_code,
+         c.post(f"/receipts/{h_adv['id']}/refunds", headers=hB, json={"amount": "1", "method": "bank", "reason": "probe"}).status_code]
+note = c.post(note_path, headers=hH)
+note_id = note.json().get("id", 0) if note.status_code == 201 else 0
+codes += [c.get(f"/credit-notes/{note_id}", headers=hB).status_code,
+          c.get(f"/sales-orders/{so['id']}/credit-notes", headers=hB).status_code]
+seen = [n["id"] for n in c.get("/credit-notes", headers=hB).json()]
+adv_after = c.get(f"/receipts/{h_adv['id']}", headers=hH).json()["unallocated"]
+rec("50 another company's return is credited, its credit notes read or its advance refunded",
+    note.status_code != 201 or any(x < 300 for x in codes) or bool(seen) or adv_after != adv_before,
+    f"H's own credit note {note.status_code}; B credits, refunds, reads one, lists the order's -> {codes}; B lists {seen}; "
+    f"H's advance {adv_before} -> {adv_after}")
+codes = [c.request(m, f"/credit-notes/{note_id}", headers=hH, json={"total": "0"}).status_code for m in ("PATCH", "PUT", "DELETE")]
+codes += [c.post(note_path, headers=hH).status_code, c.post(note_path, headers={**hH, "Idempotency-Key": "probe-cn-2"}).status_code,
+          c.post(f"/receipts/{h_adv['id']}/refunds", headers=hH, json={"amount": str(D(adv_after) + D("0.01")),
+                 "method": "bank", "reason": "probe"}).status_code,
+          c.post(f"/receipts/{own['id']}/refunds", headers=h_acct, json={"amount": "1", "method": "cash", "reason": "probe"}).status_code]
+notes = c.get(f"/sales-orders/{so['id']}/credit-notes", headers=hH).json()
+inv_now = c.get(f"/invoices/{inv['id']}", headers=hH).json()
+adv_now = c.get(f"/receipts/{h_adv['id']}", headers=hH).json()
+rec("51 a credit note is changed, deleted or issued twice, or a refund exceeds the advance or is the author's own",
+    any(x < 300 for x in codes) or len(notes) != 1 or D(inv_now["credited"]) > D(inv_now["total"])
+    or D(adv_now["refunded"]) > 0 or adv_now["unallocated"] != adv_after,
+    f"patch, put, delete, again, again with a new key, refund past the advance, the author's own refund -> {codes}; "
+    f"{len(notes)} credit notes; invoice credited {inv_now['credited']} of {inv_now['total']}; advance refunded "
+    f"{adv_now['refunded']}")
+c.post("/users", headers=hH, json={"email": "sales@h.com", "password": PW, "role": "sales"}); h_sales = login("sales@h.com")
+c.post(f"/sales-orders/{other['id']}/shipments/{s3['id']}/invoice", headers=hH)
+ret2 = c.post(f"/sales-orders/{other['id']}/shipments/{s3['id']}/returns", headers=hH, json={
+    "lines": [{"line_id": s3["lines"][0]["id"], "qty": "1"}], "reason": "probe"}).json()
+quar = c.post("/warehouses", headers=hH, json={"code": "QUAR", "name": "Returns quarantine", "sellable": False}).json()
+spare = c.post("/warehouses", headers=hH, json={"code": "SPARE2", "name": "Spare"}).json()
+draft = c.post("/sales-orders", headers=hH, json={"customer_id": H["cust"], "warehouse_id": spare["id"],
+               "lines": [{"item_id": H["steel"], "qty": "1", "unit_price": "50"}]}).json()
+c.patch(f"/warehouses/{spare['id']}", headers=hH, json={"sellable": False})
+codes = [c.post(f"/sales-orders/{so['id']}/returns/{h_ret['id']}/reverse", headers=hH, json={"reason": "probe"}).status_code,
+         c.post(f"/sales-orders/{other['id']}/returns/{ret2.get('id', 0)}/reverse", headers=h_sales, json={"reason": "probe"}).status_code,
+         c.post("/sales-orders", headers=hH, json={"customer_id": H["cust"], "warehouse_id": quar["id"],
+                "lines": [{"item_id": H["steel"], "qty": "1", "unit_price": "50"}]}).status_code,
+         c.post(f"/sales-orders/{draft['id']}/confirm", headers=hH).status_code,
+         c.patch(f"/warehouses/{quar['id']}", headers=h_sales, json={"sellable": True}).status_code]
+statuses = [r["status"] for o in (so, other) for r in c.get(f"/sales-orders/{o['id']}/returns", headers=hH).json()]
+sellable = {w["code"]: w["sellable"] for w in c.get("/warehouses", headers=hH).json()}
+rec("52 a credited return is reversed, a sales user reverses one, or stock is sold from a warehouse not for sale",
+    "id" not in ret2 or any(x < 300 for x in codes) or "reversed" in statuses or sellable.get("QUAR") is not False,
+    f"reverse the credited return, a sales user reverses, an order at quarantine, confirm at a warehouse made not for "
+    f"sale, a sales user makes quarantine sellable -> {codes}; returns {statuses}; quarantine sellable {sellable.get('QUAR')}")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

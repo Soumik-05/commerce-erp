@@ -17,6 +17,7 @@ rates are now 0, 5, 18 and a special 40 %, with special rates such as 0.25 and 3
 Prices are exclusive of GST. Tax-inclusive prices (MRP, marketplaces, Phase 2) will add a function computing
 tax = round(gross x rate / (100 + rate)) and taxable = gross - tax, filling the same LineTax."""
 import re
+from datetime import date
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -115,6 +116,14 @@ def totals(lines: list[LineTax]) -> dict[str, Decimal]:
     net = sum((ln.taxable for ln in lines), ZERO)
     tax = out["cgst"] + out["sgst"] + out["igst"]
     return {"net": net, **out, "tax": tax, "total": net + tax}
+
+
+def credit_note_last_day(invoice_date: date) -> date:
+    """The last day a credit note with GST may be issued for an invoice (CGST Act section 34(2)): 30 November after the
+    end of the financial year (April to March) the invoice is dated in (the annual return may come earlier: we take 30
+    November, roadmap 1.7)."""
+    fy_end = invoice_date.year + 1 if invoice_date.month >= 4 else invoice_date.year
+    return date(fy_end, 11, 30)
 
 
 def normalise_gstin(raw: str | None) -> str | None:

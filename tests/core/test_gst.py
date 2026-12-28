@@ -155,3 +155,11 @@ def test_gstins_are_normalised_before_checking():
                                       (" 1905", False), ("", False)])
 def test_hsn_codes_have_4_6_or_8_digits(code, ok):
     assert gst.valid_hsn(code) is ok
+
+
+# ---- credit note time limit (roadmap 1.7)
+@pytest.mark.parametrize("invoiced, last", [("2026-04-01", "2027-11-30"), ("2026-12-16", "2027-11-30"),
+                                            ("2027-03-31", "2027-11-30"), ("2027-04-01", "2028-11-30")])
+def test_a_credit_note_with_gst_comes_by_30_november_after_the_invoices_financial_year(invoiced, last):
+    from datetime import date
+    assert gst.credit_note_last_day(date.fromisoformat(invoiced)) == date.fromisoformat(last)

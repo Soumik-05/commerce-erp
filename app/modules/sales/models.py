@@ -21,7 +21,8 @@ class SalesOrder(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("sales_orders"),
                       one_of("sales_orders", "status", SO_STATUSES), one_of("sales_orders", "tax_mode", TAX_MODES),
                       one_of("sales_orders", "price_basis", PRICE_BASES), one_of("sales_orders", "supply", SUPPLIES),
-                      CheckConstraint("paid >= 0 AND paid <= invoiced", name="ck_sales_orders_paid"),
+                      CheckConstraint("paid >= 0 AND credited >= 0 AND paid + credited <= invoiced",
+                                      name="ck_sales_orders_paid"),
                       gst_state_check("sales_orders", "place_of_supply"),
                       pg_check(f"customer_gstin ~ '{GSTIN_PATTERN}'", "ck_sales_orders_customer_gstin"),
                       CheckConstraint("(tax_mode = 'flat') = (place_of_supply IS NULL) AND "
@@ -39,6 +40,8 @@ class SalesOrder(Base):
     paid: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
     # the sum of the order's invoices (roadmap 1.5): payments go up to it (CHECK paid <= invoiced)
     invoiced: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")
+    # the sum of the order's credit notes (roadmap 1.7): payments go up to invoiced - credited
+    credited: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # GST (roadmap 1.4), frozen when the order is made: the place of supply (a GST state code: the customer's, or the
     # ship-to state the request gave), intra (CGST + SGST) or inter (IGST) against the company's state, prices exclusive
@@ -211,7 +214,8 @@ class InvoiceLine(Base):
                       CheckConstraint("gst_rate >= 0 AND gst_rate <= 40", name="ck_invoice_lines_gst_rate"),
                       pg_check(f"hsn_code ~ '{HSN_PATTERN}'", "ck_invoice_lines_hsn_code"),
                       Index("ix_invoice_lines_invoice", "tenant_id", "invoice_id"),
-                      Index("ix_invoice_lines_so_line", "tenant_id", "so_line_id"))
+                      Index("ix_invoice_lines_so_line", "tenant_id", "so_line_id"),
+                      tenant_unique("invoice_lines"))       # the target of credit note lines' composite key (1.7)
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(Integer)
     invoice_id: Mapped[int] = mapped_column(Integer)
@@ -235,7 +239,9 @@ RECEIPT_METHODS = ("cash", "bank", "upi", "cheque", "card", "other")      # othe
 RECEIPT_STATUSES = ("posted", "reversed")
 # allocation: money applied to an invoice; unallocation: taken off it again, back to the receipt's advance; receipt_reversal:
 # taken off it when the whole receipt is reversed (a bounced cheque). Only an allocation is ever undone, once.
-ALLOCATION_KINDS = ("allocation", "unallocation", "receipt_reversal")
+# credit_note (roadmap 1.7): taken off it by a credit note, back to the receipt's advance (the money of a paid invoice
+# whose goods came back).
+ALLOCATION_KINDS = ("allocation", "unallocation", "receipt_reversal", "credit_note")
 
 
 class CustomerReceipt(Base):
@@ -244,14 +250,17 @@ class CustomerReceipt(Base):
     invoice holds (unallocated) is the customer's advance, a liability (2300 Customer Advances). Posted by its own
     journal entry (RECEIPT, ref the receipt): Dr 1000 / Cr 1100 what it allocates / Cr 2300 the rest; a payment from
     before 1.6 became a receipt pointing at its PAYMENT entry (ref the order). Reversed whole, once (status reversed,
-    unallocated 0). entry_id is set in the transaction that makes it (a deferred trigger refuses a commit without)."""
+    unallocated 0), never once part of it is refunded. refunded (roadmap 1.7): what of its advance went back to the
+    customer (its refunds), so amount = what its allocations apply + unallocated + refunded. entry_id is set in the
+    transaction that makes it (a deferred trigger refuses a commit without)."""
     __tablename__ = "customer_receipts"
     __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("customer_receipts"),
                       UniqueConstraint("entry_id", name="uq_customer_receipts_entry_id"),
                       one_of("customer_receipts", "method", RECEIPT_METHODS),
                       one_of("customer_receipts", "status", RECEIPT_STATUSES),
-                      CheckConstraint("amount > 0 AND unallocated >= 0 AND unallocated <= amount AND "
-                                      "(status = 'posted' OR unallocated = 0)", name="ck_customer_receipts_amounts"),
+                      CheckConstraint("amount > 0 AND unallocated >= 0 AND refunded >= 0 AND unallocated + refunded <= amount "
+                                      "AND (status = 'posted' OR (unallocated = 0 AND refunded = 0))",
+                                      name="ck_customer_receipts_amounts"),
                       tfk("customer_receipts", "customer_id", "partners"),
                       tfk("customer_receipts", "entry_id", "journal_entries"),
                       tfk("customer_receipts", "created_by", "users"),
@@ -264,6 +273,7 @@ class CustomerReceipt(Base):
     receipt_date: Mapped[date] = mapped_column(Date)              # its business date (its entry's)
     amount: Mapped[Decimal] = mapped_column(Money)
     unallocated: Mapped[Decimal] = mapped_column(Money)           # the advance: on no invoice
+    refunded: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")   # given back (1.7)
     method: Mapped[str] = mapped_column(String(10))
     reference: Mapped[str | None] = mapped_column(String(50), nullable=True)
     status: Mapped[str] = mapped_column(String(10), default="posted")
@@ -271,6 +281,7 @@ class CustomerReceipt(Base):
     created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)   # NULL: a payment posted before 0.2.6
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     allocations: Mapped[list["ReceiptAllocation"]] = relationship(order_by="ReceiptAllocation.id")
+    refunds: Mapped[list["CustomerRefund"]] = relationship(order_by="CustomerRefund.id")
 
 
 class ReceiptAllocation(Base):
@@ -305,16 +316,20 @@ class ReceiptAllocation(Base):
 
 class InvoiceBalance(Base):
     """What has been paid on one invoice (roadmap 1.6; invoices themselves never change): its total (a trigger keeps it
-    the invoice's) and the sum of its allocations, never more (CHECK). Locked FOR UPDATE by whatever allocates to it."""
+    the invoice's), the sum of its allocations and that of its credit notes (credited, 1.7); together never more than
+    the total (CHECK): open = total - allocated - credited. Locked FOR UPDATE by whatever allocates to it or credits
+    it."""
     __tablename__ = "invoice_balances"
     __table_args__ = (UniqueConstraint("tenant_id", "invoice_id", name="uq_invoice_balances_invoice"),
                       tfk("invoice_balances", "invoice_id", "invoices"),
-                      CheckConstraint("allocated >= 0 AND allocated <= total", name="ck_invoice_balances_allocated"))
+                      CheckConstraint("allocated >= 0 AND credited >= 0 AND allocated + credited <= total",
+                                      name="ck_invoice_balances_allocated"))
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
     invoice_id: Mapped[int] = mapped_column(Integer)
     total: Mapped[Decimal] = mapped_column(Money)
     allocated: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")
+    credited: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")
 
 
 RETURN_STATUSES = ("posted", "reversed")
@@ -378,3 +393,127 @@ class SalesReturnLine(Base):
     qty: Mapped[Decimal] = mapped_column(Qty)
     value: Mapped[Decimal] = mapped_column(Value)
     ledger_id: Mapped[int] = mapped_column(Integer)
+
+
+class CreditNote(Base):
+    """A credit note (roadmap 1.7): the tax document that gives back what one return brought back (UNIQUE return_id),
+    naming the original invoice (rule 53), numbered CN-26-27-000001 per company and financial year, dated its posting,
+    its lines the invoice lines' amounts in proportion to what came back (the credit note that completes an invoice line
+    takes what is left of it, so its GST split matches the invoice), the seller and buyer as on the invoice, posted by
+    its own entry (CREDIT_NOTE, ref the order) and append-only: never changed or reversed."""
+    __tablename__ = "credit_notes"
+    __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("credit_notes"),
+                      UniqueConstraint("entry_id", name="uq_credit_notes_entry_id"),
+                      UniqueConstraint("return_id", name="uq_credit_notes_return_id"),
+                      tfk("credit_notes", "so_id", "sales_orders"), tfk("credit_notes", "invoice_id", "invoices"),
+                      tfk("credit_notes", "return_id", "sales_returns"), tfk("credit_notes", "customer_id", "partners"),
+                      tfk("credit_notes", "entry_id", "journal_entries"), tfk("credit_notes", "created_by", "users"),
+                      one_of("credit_notes", "tax_mode", INVOICE_MODES), one_of("credit_notes", "supply", SUPPLIES),
+                      gst_state_check("credit_notes", "place_of_supply"),
+                      CheckConstraint("total = net_total + tax_total AND cgst_total = sgst_total AND net_total >= 0 AND "
+                                      "tax_total >= 0 AND cgst_total >= 0 AND igst_total >= 0 AND ("
+                                      "(tax_mode = 'line' AND tax_total = cgst_total + sgst_total + igst_total) OR "
+                                      "(tax_mode = 'flat' AND cgst_total = 0 AND igst_total = 0))",
+                                      name="ck_credit_notes_amounts"),
+                      CheckConstraint("(tax_mode = 'flat') = (place_of_supply IS NULL) AND "
+                                      "(place_of_supply IS NULL) = (supply IS NULL)", name="ck_credit_notes_gst"),
+                      Index("ix_credit_notes_so", "tenant_id", "so_id"), Index("ix_credit_notes_invoice", "tenant_id", "invoice_id"),
+                      Index("ix_credit_notes_date", "tenant_id", "note_date"),
+                      Index("ix_credit_notes_customer", "tenant_id", "customer_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    number: Mapped[str] = mapped_column(String(16))
+    so_id: Mapped[int] = mapped_column(Integer)
+    invoice_id: Mapped[int] = mapped_column(Integer)
+    return_id: Mapped[int] = mapped_column(Integer)
+    customer_id: Mapped[int] = mapped_column(Integer)
+    note_date: Mapped[date] = mapped_column(Date)
+    tax_mode: Mapped[str] = mapped_column(String(4))
+    place_of_supply: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    supply: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    net_total: Mapped[Decimal] = mapped_column(Money)
+    cgst_total: Mapped[Decimal] = mapped_column(Money)
+    sgst_total: Mapped[Decimal] = mapped_column(Money)
+    igst_total: Mapped[Decimal] = mapped_column(Money)
+    tax_total: Mapped[Decimal] = mapped_column(Money)
+    total: Mapped[Decimal] = mapped_column(Money)
+    reason: Mapped[str] = mapped_column(String(200))
+    entry_id: Mapped[int] = mapped_column(Integer)
+    seller_name: Mapped[str] = mapped_column(String(200))
+    seller_address: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    seller_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    seller_state: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    buyer_name: Mapped[str] = mapped_column(String(200))
+    buyer_address: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    buyer_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    buyer_state: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    created_by: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    lines: Mapped[list["CreditNoteLine"]] = relationship(order_by="CreditNoteLine.id")
+
+
+class CreditNoteLine(Base):
+    """What a credit note gives back of one invoice line, for one return line of the same shipment line (UNIQUE
+    return_line_id): its quantity, at the invoice line's price, HSN and rate, its taxable value and tax in proportion
+    (a database trigger checks the links and that an invoice line's credit notes never come to more than it)."""
+    __tablename__ = "credit_note_lines"
+    __table_args__ = (UniqueConstraint("return_line_id", name="uq_credit_note_lines_return_line_id"),
+                      tfk("credit_note_lines", "credit_note_id", "credit_notes"),
+                      tfk("credit_note_lines", "invoice_line_id", "invoice_lines"),
+                      tfk("credit_note_lines", "return_line_id", "sales_return_lines"),
+                      tfk("credit_note_lines", "item_id", "items"),
+                      CheckConstraint("qty > 0", name="ck_credit_note_lines_qty"),
+                      CheckConstraint("taxable_value >= 0 AND tax >= 0", name="ck_credit_note_lines_amounts"),
+                      CheckConstraint("(gst_rate IS NULL) = (cgst IS NULL) AND (gst_rate IS NULL) = (sgst IS NULL) AND "
+                                      "(gst_rate IS NULL) = (igst IS NULL) AND (gst_rate IS NULL OR "
+                                      "(tax = cgst + sgst + igst AND cgst = sgst AND (cgst = 0 OR igst = 0)))",
+                                      name="ck_credit_note_lines_gst"),
+                      CheckConstraint("gst_rate >= 0 AND gst_rate <= 40", name="ck_credit_note_lines_gst_rate"),
+                      pg_check(f"hsn_code ~ '{HSN_PATTERN}'", "ck_credit_note_lines_hsn_code"),
+                      Index("ix_credit_note_lines_note", "tenant_id", "credit_note_id"),
+                      Index("ix_credit_note_lines_invoice_line", "tenant_id", "invoice_line_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(Integer)
+    credit_note_id: Mapped[int] = mapped_column(Integer)
+    invoice_line_id: Mapped[int] = mapped_column(Integer)
+    return_line_id: Mapped[int] = mapped_column(Integer)
+    item_id: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(String(200))
+    uom: Mapped[str] = mapped_column(String(10))
+    hsn_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    gst_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    qty: Mapped[Decimal] = mapped_column(Qty)
+    unit_price: Mapped[Decimal] = mapped_column(Money)
+    taxable_value: Mapped[Decimal] = mapped_column(Money)
+    cgst: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    sgst: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    igst: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    tax: Mapped[Decimal] = mapped_column(Money)
+
+
+class CustomerRefund(Base):
+    """Money given back to a customer out of a receipt's advance (roadmap 1.7, part of R28), append-only: numbered
+    RF-26-27-000001 per company and financial year, dated, by a method and reference, with a reason, posted by its own
+    entry (REFUND, ref the receipt: Dr 2300 Customer Advances / Cr 1000 Cash). Never reversed."""
+    __tablename__ = "customer_refunds"
+    __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("customer_refunds"),
+                      UniqueConstraint("entry_id", name="uq_customer_refunds_entry_id"),
+                      one_of("customer_refunds", "method", RECEIPT_METHODS),
+                      CheckConstraint("amount > 0", name="ck_customer_refunds_amount"),
+                      tfk("customer_refunds", "receipt_id", "customer_receipts"),
+                      tfk("customer_refunds", "customer_id", "partners"),
+                      tfk("customer_refunds", "entry_id", "journal_entries"), tfk("customer_refunds", "created_by", "users"),
+                      Index("ix_customer_refunds_receipt", "tenant_id", "receipt_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    number: Mapped[str] = mapped_column(String(16))
+    receipt_id: Mapped[int] = mapped_column(Integer)
+    customer_id: Mapped[int] = mapped_column(Integer)
+    refund_date: Mapped[date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(Money)
+    method: Mapped[str] = mapped_column(String(10))
+    reference: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    reason: Mapped[str] = mapped_column(String(200))
+    entry_id: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

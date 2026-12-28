@@ -159,15 +159,16 @@ partially shipped one (see "Sales invoices"); a shipped order is not cancelled (
   never committed without its journal entry.
 - Existing data: every customer payment became a receipt dated and posted by its own `PAYMENT` entry (kept as it is),
   method `other`, numbered in date order, applied to its order's invoices oldest first; a reversed payment is a
-  reversed receipt. Out of scope (R28): refunding an advance, TDS and TCS deducted by customers and marketplaces, and
-  writing off small differences.
+  reversed receipt. Out of scope (R28): TDS and TCS deducted by customers and marketplaces, and writing off small
+  differences (refunds of advances since 1.7, below).
 
 ## Sales returns and sellable warehouses (roadmap 1.7)
 - A warehouse is `sellable` (default true; `POST /warehouses` takes it, `PATCH /warehouses/{id}` `{name?, sellable?}`
   changes it, `master.write`, audited). Stock in a warehouse that is not for sale (a returns quarantine: packaged food
   that came back and cannot be resold) is never reserved, confirmed or shipped: creating, confirming or shipping an
   order from it answers 409 "This warehouse's stock is not for sale". A warehouse where orders hold stock cannot be made
-  non-sellable (409 "Orders hold stock in this warehouse", `detail.so_ids`). Writing quarantined stock off comes later.
+  non-sellable (409 "Orders hold stock in this warehouse", `detail.so_ids`). Writing quarantined stock off comes later
+  (R29).
 - `POST /sales-orders/{id}/shipments/{shipment_id}/returns` (`sales.write`, `Idempotency-Key`): `{lines: [{line_id,
   qty}], reason, warehouse_id?, posting_date?}`, 201 with the return (`SR-26-27-000001`) and the order. Only an invoiced,
   posted shipment of the order (409 "Only an invoiced shipment is returned: reverse a shipment not invoiced yet", "This
@@ -184,6 +185,35 @@ partially shipped one (see "Sales invoices"); a shipped order is not cancelled (
 - The database: `sales_return_lines` is append-only; a trigger checks each line against its posted, invoiced shipment
   (never more than shipped less earlier returns) and its stock movement (into the return's warehouse, the same qty
   and value); a return changes only its status, posted to reversed.
+
+## Credit notes and refunds (roadmap 1.7)
+- `POST /sales-orders/{id}/returns/{return_id}/credit-note` (`sales.write`, `Idempotency-Key`, optional `{reason,
+  posting_date}`): the return's credit note (`CN-26-27-000001`), one per return (409 "This return already has a credit
+  note", `detail` with its id and number; "This return is reversed"), 201 with the order. Each line takes its invoice
+  line's taxable value and CGST, SGST and IGST in proportion to the quantity back, half up to the paisa, never more than
+  the invoice line has left; the credit note that completes an invoice line takes the rest, so an invoice's credit
+  notes add up to it exactly. Seller and buyer as on the invoice. Refused after 30 November following the invoice's
+  financial year (CGST Act section 34(2): 409 "Too late for a GST credit note on this invoice", `detail.last_day`).
+- One entry (`CREDIT_NOTE`, ref the order): `Dr 4100 Sales Returns` the net, `Dr 2101 / 2102 / 2103` the GST (`2100`
+  on a flat invoice); `Cr 1100` what the invoice leaves open, first; the rest is money the customer paid: the invoice's
+  allocations are taken off, newest first (kind `credit_note`), back to their receipts' advances (`Cr 2300`), the part
+  not needed applied again. The invoice gives `credited`, `balance` = total - paid - credited, `credit_notes`, and
+  `payment_status` `credited` once its credit notes give back all of it; the order gives `credited`, and `due` and
+  `payable` net of it. A return with a credit note is never reversed (409 "This return has a credit note: it stands").
+- `GET /sales-orders/{id}/credit-notes`, `GET /credit-notes` (`customer_id`, `from`, `to`, paging),
+  `GET /credit-notes/{id}` (`sales.read`): with the original invoice's number and date, for print.
+- `GET /reports/gst` lists credit notes apart (`credit_notes`: rows by rate, supply and B2B/B2C, totals, flat), with
+  `output_net` (output less them) and `net` after them; `matches` still checks every total against its account.
+- `POST /receipts/{id}/refunds` (`finance.write`, `Idempotency-Key`): `{amount, method, reference?, reason,
+  posting_date?}`, gives back part or all of what the receipt keeps as an advance (`RF-26-27-000001`, `Dr 2300 / Cr
+  1000`, `REFUND`, ref the receipt): 409 "The refund exceeds the receipt's advance" (`detail.unallocated`), "This
+  receipt is reversed"; never by the receipt's own author (403) unless an admin. The receipt gives `refunded` and
+  `refunds`; a receipt with refunds is not reversed (409 "This receipt has refunds"). Part of R28; TDS, write-offs and
+  marketplace settlements stay open there.
+- The database: `credit_notes`, `credit_note_lines` and `customer_refunds` are append-only; triggers check a credit
+  note against its own order's invoice and posted return, each line against its invoice line (never more than it has
+  left), and a refund against a posted receipt of its customer; CHECKs keep `allocated + credited <= total` per
+  invoice, `paid + credited <= invoiced` per order and `unallocated + refunded <= amount` per receipt.
 
 ## Business dates
 Every journal entry and stock movement has a business date, `entry_date`: the company's own date when it was posted,

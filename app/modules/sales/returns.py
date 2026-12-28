@@ -28,7 +28,7 @@ from app.modules.identity import service as identity
 from app.modules.inventory import service as inventory
 
 from . import service as orders
-from .models import SalesOrder, SalesReturn, SalesReturnLine, Shipment
+from .models import CreditNote, SalesOrder, SalesReturn, SalesReturnLine, Shipment
 
 ZERO, Q4 = Decimal("0.00"), Decimal("0.0001")
 RETURN_STATUSES = ("posted", "reversed")
@@ -128,12 +128,15 @@ def reverse_return(db: Session, ctx: Ctx, so_id: int, return_id: int, reason: st
                    posting_date: date | None = None) -> SalesOrder:
     """Undoes a return keyed in error (posting.reverse; never one's own unless admin): its stock goes back out at the
     value it came in with, its entry is reversed, its quantities no longer count as returned. 409 "Already reversed";
-    409 when its stock may have been used since (an issue of the item at that warehouse since) or is reserved. The
-    order. Lock order: order, return, finance settings, stock rows (inventory.reverse)."""
+    409 once it has its credit note (which is never reversed); 409 when its stock may have been used since (an issue of
+    the item at that warehouse since) or is reserved. The order. Lock order: order, return, finance settings, stock rows (inventory.reverse)."""
     so = orders.get_so(db, ctx, so_id)
     ret = _locked(db, ctx, so, return_id)
     if ret.status != "posted":
         raise DomainError(409, "Already reversed")
+    note = db.scalar(select(CreditNote).where(CreditNote.tenant_id == ctx.tenant_id, CreditNote.return_id == ret.id))
+    if note is not None:
+        raise DomainError(409, "This return has a credit note: it stands", {"credit_note_id": note.id, "number": note.number})
     identity.ensure_may_reverse(ctx, {ret.created_by})
     day = finance.posting_date(db, ctx.tenant_id, posting_date, orders._postings(db, ctx.tenant_id, so.id))
     value = inventory.reverse(db, ctx, [ln.ledger_id for ln in ret.lines], entry_date=day)

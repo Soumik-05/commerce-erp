@@ -43,7 +43,8 @@ def test_receivables_list_open_invoices_with_due_dates_and_equal_the_account(cli
     books_at("2026-12-13T06:30:00+00:00")
     line = lambda so, customer, name, invoiced, due, late, total, paid_, open_: {
         "so_id": so["id"], "so_number": so["number"], "customer_id": customer, "customer": name,
-        "invoice_date": invoiced, "due_date": due, "days_overdue": late, "total": total, "paid": paid_, "open": open_}
+        "invoice_date": invoiced, "due_date": due, "days_overdue": late, "total": total, "credited": "0.00",        # credit notes (roadmap 1.7)
+        "paid": paid_, "open": open_}
     report = receivables(client, acct)
     assert report["lines"] == [line(first, w["cust"], "BuyerCo", "2026-11-01", "2026-12-01", 12, "1180.00", "200.00", "980.00"),
                                line(second, quick, "QuickPay", "2026-12-10", "2026-12-25", 0, "590.00", "0.00", "590.00")]

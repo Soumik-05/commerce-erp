@@ -18,7 +18,7 @@ from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
 
 from . import receipts
-from .models import Invoice, InvoiceBalance, InvoiceLine, SalesOrder, Shipment, ShipmentLine, SOLine
+from .models import CreditNote, Invoice, InvoiceBalance, InvoiceLine, SalesOrder, Shipment, ShipmentLine, SOLine
 
 CENT, Q4 = Decimal("0.01"), Decimal("0.0001")
 log = logging.getLogger("erp.sales")
@@ -109,8 +109,9 @@ def find_so(db: Session, tenant_id: int, so_id: int) -> SalesOrder:
 def _postings(db: Session, tenant_id: int, so_id: int) -> list[tuple[str, int]]:
     """The journal entries of a sales order, kept in date order: its shipments, invoices and payments from before
     receipts (PAYMENT), since roadmap 1.6 those of every receipt applied to its invoices (RECEIPT), as payments were
-    before, and since 1.7 its returns (SO_RETURN, ref the order as shipments)."""
-    return [("SO_SHIP", so_id), ("INVOICE", so_id), ("PAYMENT", so_id), ("SO_RETURN", so_id),
+    before, and since 1.7 its returns and credit notes (SO_RETURN, CREDIT_NOTE, ref the order as shipments and
+    invoices)."""
+    return [("SO_SHIP", so_id), ("INVOICE", so_id), ("PAYMENT", so_id), ("SO_RETURN", so_id), ("CREDIT_NOTE", so_id),
             *(("RECEIPT", r) for r in receipts.receipt_ids_for_orders(db, tenant_id, [so_id]))]
 
 
@@ -218,10 +219,11 @@ def _shipped_status(so: SalesOrder) -> str:
 def _settle(so: SalesOrder) -> None:
     """The status of a confirmed or later order from its lines and payments (roadmap 1.5): partially shipped, shipped
     or confirmed as its shipments leave it (_shipped_status); invoiced once nothing is left to ship and every posted
-    shipment is invoiced; paid once it is invoiced and nothing is due (an order invoiced at 0 too: R25)."""
+    shipment is invoiced; paid once it is invoiced and nothing is due (an order invoiced at 0 too: R25), what its
+    credit notes gave back counting as settled (1.7: an order all returned and credited is paid)."""
     status = _shipped_status(so)
     if status == "shipped" and all(ln.invoiced_qty == ln.shipped_qty for ln in so.lines):
-        status = "paid" if so.paid == so.invoiced else "invoiced"
+        status = "paid" if so.paid == so.invoiced - (so.credited or ZERO) else "invoiced"
     so.status = status
 
 
@@ -481,13 +483,14 @@ def invoices(db: Session, tenant_id: int, so_id: int) -> list[Invoice]:
                            .options(selectinload(Invoice.lines)).order_by(Invoice.id)))
 
 
-PAYMENT_STATUSES = ("unpaid", "partly_paid", "paid", "open")     # open: unpaid or partly paid (roadmap 1.6)
+# open: unpaid or partly paid (roadmap 1.6); credited: all of it given back by credit notes (1.7)
+PAYMENT_STATUSES = ("unpaid", "partly_paid", "paid", "credited", "open")
 
 
 def list_invoices(db: Session, tenant_id: int, customer_id: int | None, start: date | None, end: date | None,
                   limit: int, offset: int, payment_status: str | None = None) -> list[tuple[Invoice, str]]:
     """The company's invoices, newest first, with their order's number: of one customer, dated start to end, by what is
-    paid on them (payment_status: unpaid, partly_paid, paid, or open: either of the first two)."""
+    paid on them (payment_status: unpaid, partly_paid, paid, credited, or open: unpaid or partly paid)."""
     if start and end and start > end:
         raise DomainError(422, "The start date is after the end date")
     if payment_status is not None and payment_status not in PAYMENT_STATUSES:
@@ -496,10 +499,13 @@ def list_invoices(db: Session, tenant_id: int, customer_id: int | None, start: d
                                                 & (SalesOrder.id == Invoice.so_id)).where(Invoice.tenant_id == tenant_id)
     if payment_status is not None:
         q = q.join(InvoiceBalance, (InvoiceBalance.tenant_id == Invoice.tenant_id) & (InvoiceBalance.invoice_id == Invoice.id))
-        q = q.where({"unpaid": (InvoiceBalance.allocated == 0) & (InvoiceBalance.total > 0),
-                     "partly_paid": (InvoiceBalance.allocated > 0) & (InvoiceBalance.allocated < InvoiceBalance.total),
-                     "paid": InvoiceBalance.allocated == InvoiceBalance.total,
-                     "open": InvoiceBalance.allocated < InvoiceBalance.total}[payment_status])
+        settled = InvoiceBalance.allocated + InvoiceBalance.credited
+        all_credited = (InvoiceBalance.total > 0) & (InvoiceBalance.credited == InvoiceBalance.total)
+        q = q.where({"unpaid": (InvoiceBalance.allocated == 0) & (settled < InvoiceBalance.total),
+                     "partly_paid": (InvoiceBalance.allocated > 0) & (settled < InvoiceBalance.total),
+                     "paid": (settled == InvoiceBalance.total) & ~all_credited,
+                     "credited": all_credited,
+                     "open": settled < InvoiceBalance.total}[payment_status])
     if customer_id is not None:
         q = q.where(Invoice.customer_id == customer_id)
     if start:
@@ -531,9 +537,20 @@ def invoices_by_entries(db: Session, tenant_id: int, entry_ids) -> dict[int, Inv
                                               .options(selectinload(Invoice.lines)))}
 
 
+def credit_notes_by_entries(db: Session, tenant_id: int, entry_ids) -> dict[int, CreditNote]:
+    """{entry id: credit note} of the company's credit notes posted by those journal entries, lines loaded (the GST
+    summary, roadmap 1.7)."""
+    ids = list(entry_ids)
+    if not ids:
+        return {}
+    return {n.entry_id: n for n in db.scalars(select(CreditNote).where(CreditNote.tenant_id == tenant_id,
+                                                                       CreditNote.entry_id.in_(ids))
+                                              .options(selectinload(CreditNote.lines)))}
+
+
 def takes_payment(so: SalesOrder) -> bool:
     """Whether the order takes a customer payment now (roadmap 1.5): it has invoices and is not paid or cancelled; up to
-    what they leave due (invoiced - paid)."""
+    what they leave due (invoiced - credited - paid, roadmap 1.7)."""
     return so.status in ("partially_shipped", "shipped", "invoiced") and any(ln.invoiced_qty for ln in so.lines)
 
 
@@ -652,35 +669,32 @@ def reverse_payment(db: Session, ctx: Ctx, so_id: int, payment_id: int, reason: 
 
 def receivables(db: Session, tenant_id: int) -> dict:
     """Orders whose invoices are not fully paid (also while other shipments wait, roadmap 1.5): each with its invoice
-    date (its first invoice's), due date (that of its oldest invoice payments have not covered, paid oldest first),
-    days overdue as of the company's today, total (what is invoiced), paid and open. Most overdue first. Their total is
-    the receivables account's balance, returned with it (account_balance); advances: what customers' receipts keep
-    unallocated (2300, roadmap 1.6), and net: total less advances."""
-    orders = db.scalars(select(SalesOrder).where(SalesOrder.tenant_id == tenant_id, SalesOrder.invoiced > SalesOrder.paid)
+    date (its first invoice's), due date (that of its oldest invoice with something still open), days overdue as of
+    the company's today, total (what is invoiced), credited (what its credit notes gave back, roadmap 1.7), paid and
+    open. Most overdue first. Their total is the receivables account's balance, returned with it (account_balance);
+    advances: what customers' receipts keep unallocated (2300, roadmap 1.6), and net: total less advances."""
+    orders = db.scalars(select(SalesOrder).where(SalesOrder.tenant_id == tenant_id,
+                                                 SalesOrder.invoiced > SalesOrder.paid + SalesOrder.credited)
                         .order_by(SalesOrder.id)).all()
     by_order: dict[int, list[Invoice]] = {}
     for inv in db.scalars(select(Invoice).where(Invoice.tenant_id == tenant_id, Invoice.so_id.in_([so.id for so in orders]))
                           .order_by(Invoice.invoice_date, Invoice.id)):
         by_order.setdefault(inv.so_id, []).append(inv)
+    bals = receipts.balances(db, tenant_id, [i.id for invs in by_order.values() for i in invs])
     customers = {p.id: p for p in partners.list_partners(db, tenant_id, "customer")}
     today = finance.today(db, tenant_id)
     rows = []
     for so in orders:
-        total, invs, left = so.invoiced.quantize(CENT), by_order.get(so.id, []), so.paid
-        open_inv = None
-        for inv in invs:                                    # payments cover the oldest invoices first
-            if left >= inv.total:
-                left -= inv.total
-                continue
-            open_inv = inv
-            break
+        total, invs = so.invoiced.quantize(CENT), by_order.get(so.id, [])
+        open_inv = next((i for i in invs if receipts._open(bals[i.id]) > 0), None)
         customer = customers.get(so.customer_id)
         day = invs[0].invoice_date if invs else None
         due = open_inv.due_date if open_inv else None
         rows.append({"so_id": so.id, "so_number": so.number, "customer_id": so.customer_id,
                      "customer": customer.name if customer else None, "invoice_date": day, "due_date": due,
                      "days_overdue": max((today - due).days, 0) if due else 0, "total": total,
-                     "paid": so.paid.quantize(CENT), "open": (total - so.paid).quantize(CENT)})
+                     "credited": so.credited.quantize(CENT), "paid": so.paid.quantize(CENT),
+                     "open": (total - so.credited - so.paid).quantize(CENT)})
     rows.sort(key=lambda r: (r["due_date"] or date.max, r["so_number"]))
     total = sum((r["open"] for r in rows), Decimal("0")).quantize(CENT)
     advances = receipts.advances_total(db, tenant_id).quantize(CENT)

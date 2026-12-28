@@ -10,7 +10,7 @@ from app.core.db import Base, Money, one_of, tenant_unique, tfk, utcnow
 ACCOUNT_TYPES = ("asset", "liability", "equity", "income", "expense")
 # What a journal entry records (ref_type, with ref_id the document); a new kind of posting adds its value by migration.
 JOURNAL_REF_TYPES = ("OPENING", "PO_RECEIPT", "SUPPLIER_BILL", "SUPPLIER_PAYMENT", "SO_SHIP", "INVOICE", "PAYMENT",
-                     "RECEIPT", "SO_RETURN")
+                     "RECEIPT", "SO_RETURN", "CREDIT_NOTE", "REFUND")
 
 
 class Account(Base):

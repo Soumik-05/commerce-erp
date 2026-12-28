@@ -50,6 +50,21 @@ class ReturnIn(BaseModel):
     posting_date: date | None = None
 
 
+class CreditNoteIn(BaseModel):
+    """A return's credit note (roadmap 1.7): why (default the return's reason) and its business date."""
+    reason: str | None = Field(default=None, min_length=3, max_length=200)
+    posting_date: date | None = None
+
+
+class RefundIn(BaseModel):
+    """Money given back out of a receipt's advance (roadmap 1.7): how much, how and its reference, why, its date."""
+    amount: Amount
+    method: Literal["cash", "bank", "upi", "cheque", "card"]
+    reference: str | None = Field(default=None, min_length=1, max_length=50)
+    reason: str = Field(min_length=3, max_length=200)
+    posting_date: date | None = None
+
+
 class AllocationIn(BaseModel):
     invoice_id: int
     amount: Amount
@@ -80,11 +95,13 @@ CENT, Q4 = Decimal("0.01"), Decimal("0.0001")
 def so_dict(so):
     """ordered_total: net plus GST (for the final quantities once a rest is cancelled, roadmap 1.5); invoiced_total: the
     sum of its invoices; total: what is invoiced once it has invoices, the ordered total before; due: total less what
-    has been paid (a payment is taken once the order has invoices, up to due). Money to the cent. Each line gives its
+    has been paid and what its credit notes gave back (credited, roadmap 1.7; a payment is taken once the order has
+    invoices, up to due). Money to the cent. Each line gives its
     id, what posted shipments hold (shipped_qty), its cancelled rest (cancelled_qty), what its invoices bill
     (invoiced_qty) and what is left to ship (to_ship), roadmaps 1.3 and 1.5. payable: what a payment can take now (what
     its invoices leave due; 0 before any invoice and once paid)."""
     ordered, paid = (so.net_total + so.tax_total).quantize(CENT), (so.paid or Decimal("0")).quantize(CENT)
+    credited = (so.credited or Decimal("0")).quantize(CENT)
     invoiced = (so.invoiced or Decimal("0")).quantize(CENT)    # a new order's defaults are 0 until it is read back
     total = invoiced if any(l.invoiced_qty for l in so.lines) else ordered
     per_line = so.tax_mode != "flat"
@@ -92,8 +109,8 @@ def so_dict(so):
              for k in ("cgst", "sgst", "igst")}
     return {"id": so.id, "number": so.number, "customer_id": so.customer_id, "warehouse_id": so.warehouse_id,
             "status": so.status, "net_total": so.net_total.quantize(CENT), "tax_total": so.tax_total.quantize(CENT),
-            "total": total, "paid": paid, "due": total - paid, "ordered_total": ordered, "invoiced_total": invoiced,
-            "payable": invoiced - paid if takes_payment(so) else Decimal("0.00"),
+            "total": total, "paid": paid, "credited": credited, "due": total - credited - paid, "ordered_total": ordered,
+            "invoiced_total": invoiced, "payable": invoiced - credited - paid if takes_payment(so) else Decimal("0.00"),
             "place_of_supply": so.place_of_supply, "supply": so.supply, "tax_mode": so.tax_mode,
             "customer_gstin": so.customer_gstin, "b2b": None if not per_line else so.customer_gstin is not None,
             "price_basis": so.price_basis, **split,
@@ -129,12 +146,14 @@ def shipment_dict(s, invoice: tuple[int, str] | None = None, returned: dict | No
                       for l in s.lines]}   # as read back, also on the POST's answer
 
 
-def invoice_dict(i, so_number: str | None = None, balance=None) -> dict:
+def invoice_dict(i, so_number: str | None = None, balance=None, notes: list | None = None) -> dict:
     """A tax invoice (roadmap 1.5): number, dates, the order, seller and buyer as frozen, place of supply, the amounts
     and its lines (description, HSN, rate, qty, unit, price, taxable value, CGST, SGST, IGST, tax); paid (what receipts
-    have applied to it), balance (what it leaves open) and payment_status (unpaid, partly_paid, paid: roadmap 1.6)."""
+    have applied to it), credited and its credit notes (roadmap 1.7), balance (what it leaves open) and
+    payment_status (unpaid, partly_paid, paid: roadmap 1.6; credited: all of it given back, 1.7)."""
     money = lambda v: None if v is None else v.quantize(CENT)
     paid = balance.allocated if balance is not None else Decimal("0")
+    credited = (balance.credited or Decimal("0")) if balance is not None else Decimal("0")
     return {"id": i.id, "number": i.number, "so_id": i.so_id, "so_number": so_number, "customer_id": i.customer_id,
             "invoice_date": i.invoice_date, "due_date": i.due_date, "tax_mode": i.tax_mode,
             "place_of_supply": i.place_of_supply, "supply": i.supply, "b2b": i.buyer_gstin is not None,
@@ -142,8 +161,9 @@ def invoice_dict(i, so_number: str | None = None, balance=None) -> dict:
             "igst_total": money(i.igst_total), "tax_total": money(i.tax_total), "total": money(i.total),
             "seller": {"name": i.seller_name, "address": i.seller_address, "gstin": i.seller_gstin, "state": i.seller_state},
             "buyer": {"name": i.buyer_name, "address": i.buyer_address, "gstin": i.buyer_gstin, "state": i.buyer_state},
-            "created_by": i.created_by, "paid": money(paid), "balance": money(i.total - paid),
-            "payment_status": payment_status(i.total, paid),
+            "created_by": i.created_by, "paid": money(paid), "credited": money(credited),
+            "balance": money(i.total - paid - credited), "payment_status": payment_status(i.total, paid, credited),
+            "credit_notes": [{**n, "total": money(n["total"])} for n in notes or []],
             "lines": [{"id": l.id, "so_line_id": l.so_line_id, "shipment_line_id": l.shipment_line_id, "item_id": l.item_id,
                        "description": l.description, "uom": l.uom, "hsn_code": l.hsn_code, "gst_rate": money(l.gst_rate),
                        "qty": l.qty.quantize(Q4), "unit_price": money(l.unit_price), "taxable_value": money(l.taxable_value),
@@ -152,14 +172,20 @@ def invoice_dict(i, so_number: str | None = None, balance=None) -> dict:
 
 
 def receipt_dict(r, invoices: dict[int, tuple[str, int]]) -> dict:
-    """A customer receipt (roadmap 1.6): number, customer, date, amount, what it applies to invoices (allocated) and
-    what it keeps as the customer's advance (unallocated), method, reference, status, who posted it, and its
-    allocations oldest first: each invoice (id, number, order), amount (negative: one undone, reverses_id naming it),
-    kind (allocation, unallocation, receipt_reversal), date, and whether it still stands."""
+    """A customer receipt (roadmap 1.6): number, customer, date, amount, what it applies to invoices (allocated), what
+    it keeps as the customer's advance (unallocated) and what of that went back to them (refunded, 1.7), method,
+    reference, status, who posted it, its allocations oldest first: each invoice (id, number, order), amount (negative:
+    one undone, reverses_id naming it), kind (allocation, unallocation, receipt_reversal, credit_note), date, and
+    whether it still stands; and its refunds (number, date, amount, method, reference, reason)."""
     undone = {a.reverses_id for a in r.allocations if a.reverses_id is not None}
+    refunded = r.refunded or Decimal("0")
     return {"id": r.id, "number": r.number, "customer_id": r.customer_id, "receipt_date": r.receipt_date,
-            "amount": r.amount.quantize(CENT), "allocated": (r.amount - r.unallocated).quantize(CENT)
+            "amount": r.amount.quantize(CENT), "allocated": (r.amount - r.unallocated - refunded).quantize(CENT)
             if r.status == "posted" else Decimal("0.00"), "unallocated": r.unallocated.quantize(CENT),
+            "refunded": refunded.quantize(CENT),
+            "refunds": [{"id": f.id, "number": f.number, "refund_date": f.refund_date, "amount": f.amount.quantize(CENT),
+                         "method": f.method, "reference": f.reference, "reason": f.reason, "created_by": f.created_by}
+                        for f in sorted(r.refunds, key=lambda f: f.id)],
             "method": r.method, "reference": r.reference, "status": r.status, "created_by": r.created_by,
             "allocations": [{"id": a.id, "invoice_id": a.invoice_id, "invoice_number": invoices.get(a.invoice_id, (None,))[0],
                              "so_id": invoices.get(a.invoice_id, (None, None))[1], "amount": a.amount.quantize(CENT),
@@ -168,13 +194,39 @@ def receipt_dict(r, invoices: dict[int, tuple[str, int]]) -> dict:
                             for a in sorted(r.allocations, key=lambda a: a.id)]}
 
 
-def return_dict(r, so_number: str | None = None, shipment_number: str | None = None) -> dict:
+def return_dict(r, so_number: str | None = None, shipment_number: str | None = None,
+                note: tuple[int, str] | None = None) -> dict:
     """A sales return (roadmap 1.7): number, the order and shipment it returns from, the warehouse the goods came back
-    into, posting date, the cost they came back at (value), status (posted or reversed), reason, who posted it, and its
-    lines (the shipment line and order line each returns, item, qty, value)."""
+    into, posting date, the cost they came back at (value), status (posted or reversed), reason, who posted it, its
+    credit note (credit_note_id and credit_note_number, null while it has none) and its lines (the shipment line and
+    order line each returns, item, qty, value)."""
     return {"id": r.id, "number": r.number, "so_id": r.so_id, "so_number": so_number, "shipment_id": r.shipment_id,
             "shipment_number": shipment_number, "warehouse_id": r.warehouse_id, "posting_date": r.entry_date,
             "value": r.value.quantize(CENT), "status": r.status, "reason": r.reason, "created_by": r.created_by,
+            "credit_note_id": note[0] if note else None, "credit_note_number": note[1] if note else None,
             "lines": [{"id": l.id, "shipment_line_id": l.shipment_line_id, "so_line_id": l.so_line_id,
                        "item_id": l.item_id, "qty": l.qty.quantize(Q4), "value": l.value.quantize(CENT)}
                       for l in sorted(r.lines, key=lambda l: l.id)]}
+
+
+def credit_note_dict(n, so_number: str | None = None, invoice: tuple[str, object] | None = None) -> dict:
+    """A credit note (roadmap 1.7): number, date, the order, the original invoice (id, number and date), the return it
+    gives back, the reason, seller and buyer as on the invoice, place of supply, the amounts and its lines (the invoice
+    line and return line each credits, description, HSN, rate, qty, unit, price, taxable value, CGST, SGST, IGST,
+    tax)."""
+    money = lambda v: None if v is None else v.quantize(CENT)
+    return {"id": n.id, "number": n.number, "so_id": n.so_id, "so_number": so_number, "invoice_id": n.invoice_id,
+            "invoice_number": invoice[0] if invoice else None, "invoice_date": invoice[1] if invoice else None,
+            "return_id": n.return_id, "customer_id": n.customer_id, "note_date": n.note_date, "reason": n.reason,
+            "tax_mode": n.tax_mode, "place_of_supply": n.place_of_supply, "supply": n.supply, "b2b": n.buyer_gstin is not None,
+            "net_total": money(n.net_total), "cgst_total": money(n.cgst_total), "sgst_total": money(n.sgst_total),
+            "igst_total": money(n.igst_total), "tax_total": money(n.tax_total), "total": money(n.total),
+            "seller": {"name": n.seller_name, "address": n.seller_address, "gstin": n.seller_gstin, "state": n.seller_state},
+            "buyer": {"name": n.buyer_name, "address": n.buyer_address, "gstin": n.buyer_gstin, "state": n.buyer_state},
+            "created_by": n.created_by,
+            "lines": [{"id": l.id, "invoice_line_id": l.invoice_line_id, "return_line_id": l.return_line_id,
+                       "item_id": l.item_id, "description": l.description, "uom": l.uom, "hsn_code": l.hsn_code,
+                       "gst_rate": money(l.gst_rate), "qty": l.qty.quantize(Q4), "unit_price": money(l.unit_price),
+                       "taxable_value": money(l.taxable_value), "cgst": money(l.cgst), "sgst": money(l.sgst),
+                       "igst": money(l.igst), "tax": money(l.tax), "total": money(l.taxable_value + l.tax)}
+                      for l in sorted(n.lines, key=lambda l: l.id)]}

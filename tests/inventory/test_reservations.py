@@ -215,5 +215,6 @@ def test_a_sales_order_has_no_route_that_edits_it_after_creation():
         "/sales-orders/{so_id}/shipments/{shipment_id}/reverse",   # shipments (1.3) take no more than each line holds
         "/sales-orders/{so_id}/shipments/{shipment_id}/invoice",   # invoices (1.5) bill what shipped; cancel of the
         # unshipped rest (1.5) releases exactly the reservation of what it cancels; returns (1.7) reserve nothing: they
-        # bring back shipped goods and never change the lines' quantities
-        "/sales-orders/{so_id}/shipments/{shipment_id}/returns", "/sales-orders/{so_id}/returns/{return_id}/reverse"}
+        # bring back shipped goods and never change the lines' quantities, nor do their credit notes (money only)
+        "/sales-orders/{so_id}/shipments/{shipment_id}/returns", "/sales-orders/{so_id}/returns/{return_id}/reverse",
+        "/sales-orders/{so_id}/returns/{return_id}/credit-note"}

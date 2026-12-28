@@ -522,6 +522,17 @@ def one_of_each(client, w, day) -> dict[str, tuple[str, dict]]:
     post(f"/production-orders/{released()}/complete", at)     # 10 widgets to sell
     bill = {"vendor_ref": f"INV-{unbilled['id']}", "bill_date": day, "lines": [
         {"line_id": l["id"], "qty": l["qty"], "unit_price": l["unit_price"]} for l in unbilled["lines"]]}
+
+    def returned(post_it):                                    # roadmap 1.7: an invoiced shipment, its return
+        so = sold("ship", "invoice")
+        [s] = client.get(f"/sales-orders/{so}/shipments", headers=w["h"]).json()
+        path = f"/sales-orders/{so}/shipments/{s['id']}/returns"
+        body = {"lines": [{"line_id": s["lines"][0]["id"], "qty": "1"}], "reason": "damaged in transit"}
+        return (path, body) if not post_it else (so, post(path, {**body, **at}))
+
+    so_back, ret = returned(True)
+    advance = post("/receipts", {"customer_id": w["cust"], "amount": "100", "method": "bank", "allocations": [],
+                                 "receipt_date": day})
     return {"PO receipt": (f"/purchase-orders/{pending['id']}/receive", receipt),
             "supplier bill": (f"/purchase-orders/{unbilled['id']}/bills", bill),
             "bill approval": (f"/purchase-orders/{to_approve['id']}/bills/{held['id']}/approve", {}),
@@ -529,7 +540,10 @@ def one_of_each(client, w, day) -> dict[str, tuple[str, dict]]:
             "production completion": (f"/production-orders/{released()}/complete", {}),
             "shipment": (f"/sales-orders/{sold()}/ship", {}),
             "invoice": (f"/sales-orders/{sold('ship')}/invoice", {}),
-            "customer payment": (f"/sales-orders/{sold('ship', 'invoice')}/payments", {"amount": "100"})}
+            "customer payment": (f"/sales-orders/{sold('ship', 'invoice')}/payments", {"amount": "100"}),
+            "sales return": returned(False),
+            "credit note": (f"/sales-orders/{so_back}/returns/{ret['id']}/credit-note", {}),
+            "refund": (f"/receipts/{advance['id']}/refunds", {"amount": "40", "method": "bank", "reason": "advance back"})}
 
 
 def assert_shipments_match_postings():
@@ -583,24 +597,29 @@ def assert_returns_match_postings():
 
 def assert_receipts_reconcile():
     """Roadmap 1.6, in the test's database: every invoice has its balance row at its total, allocated the sum of its
-    allocations; a posted receipt's allocations add up to what it applies (amount - unallocated), a reversed one's to 0;
-    every order's paid is what is allocated to its invoices; and per company 1100 Receivables is what the invoices leave
-    open and 2300 Customer Advances what the receipts leave unallocated."""
+    allocations and credited that of its credit notes (1.7); a posted receipt's allocations add up to what it applies
+    (amount - unallocated - refunded, refunded the sum of its refunds), a reversed one's to 0; every order's paid is
+    what is allocated to its invoices and its credited the sum of its credit notes; and per company 1100 Receivables is
+    what the invoices leave open and 2300 Customer Advances what the receipts leave unallocated."""
     from app.core.db import engine
     q = lambda c, sql: c.execute(sa.text(sql)).all()
     with engine.connect() as c:
         assert q(c, """SELECT i.id FROM invoices i LEFT JOIN invoice_balances b ON b.invoice_id = i.id
                        WHERE b.id IS NULL OR b.total <> i.total OR b.allocated <> coalesce((SELECT sum(a.amount)
-                             FROM receipt_allocations a WHERE a.invoice_id = i.id), 0)""") == []
+                             FROM receipt_allocations a WHERE a.invoice_id = i.id), 0)
+                          OR b.credited <> coalesce((SELECT sum(n.total) FROM credit_notes n WHERE n.invoice_id = i.id), 0)""") == []
         assert q(c, """SELECT r.id FROM customer_receipts r WHERE coalesce((SELECT sum(a.amount) FROM receipt_allocations a
                        WHERE a.receipt_id = r.id), 0) <> CASE WHEN r.status = 'posted' THEN r.amount - r.unallocated
-                       ELSE 0 END""") == []
+                       - r.refunded ELSE 0 END
+                       OR r.refunded <> coalesce((SELECT sum(f.amount) FROM customer_refunds f WHERE f.receipt_id = r.id), 0)""") == []
         assert q(c, """SELECT so.id FROM sales_orders so WHERE so.paid <> coalesce((SELECT sum(a.amount)
-                       FROM receipt_allocations a JOIN invoices i ON i.id = a.invoice_id WHERE i.so_id = so.id), 0)""") == []
+                       FROM receipt_allocations a JOIN invoices i ON i.id = a.invoice_id WHERE i.so_id = so.id), 0)
+                       OR so.credited <> coalesce((SELECT sum(n.total) FROM credit_notes n WHERE n.so_id = so.id), 0)""") == []
         assert q(c, """SELECT t.id FROM tenants t
                        WHERE coalesce((SELECT sum(l.debit - l.credit) FROM journal_lines l JOIN accounts a ON a.id = l.account_id
                                        WHERE a.tenant_id = t.id AND a.code = '1100'), 0)
-                          <> coalesce((SELECT sum(b.total - b.allocated) FROM invoice_balances b WHERE b.tenant_id = t.id), 0)
+                          <> coalesce((SELECT sum(b.total - b.allocated - b.credited) FROM invoice_balances b
+                                       WHERE b.tenant_id = t.id), 0)
                           OR coalesce((SELECT sum(l.credit - l.debit) FROM journal_lines l JOIN accounts a ON a.id = l.account_id
                                        WHERE a.tenant_id = t.id AND a.code = '2300'), 0)
                           <> coalesce((SELECT sum(r.unallocated) FROM customer_receipts r WHERE r.tenant_id = t.id), 0)""") == []
