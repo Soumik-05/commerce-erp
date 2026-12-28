@@ -217,6 +217,29 @@ partially shipped one (see "Sales invoices"); a shipped order is not cancelled (
   left), and a refund against a posted receipt of its customer; CHECKs keep `allocated + credited <= total` per
   invoice, `paid + credited <= invoiced` per order and `unallocated + refunded <= amount` per receipt.
 
+## AR aging (roadmap 1.8)
+- `GET /reports/ar-aging` (`reports.read`: admin, accountant), `as_of=YYYY-MM-DD` (default the company's today; a later
+  day is 422 "as_of cannot be in the future", `detail.today`), `customer_id` (one customer of the company, otherwise 404
+  "Customer not found"), `format=json|csv`. Per customer, sorted by name: their open invoices in buckets of days past
+  the due date frozen on the invoice (`not_due` before it, `0_30` from the due date itself to 30 days late, `31_60`,
+  `61_90`, `over_90`), `total`, `advances` (what their receipts keep unallocated, beside the buckets, never in one) and
+  `net` = total - advances; each invoice with its order, dates, `days_past_due` (negative before its due date),
+  `bucket`, `total`, `paid`, `credited` and `open`, oldest due date first. `totals` adds them up; without a customer
+  filter, `account_balance` (1100 as of as_of), `advances_balance` (2300) and `matches`: the bucket totals equal 1100
+  and the advances 2300.
+- As of any past day, from dated append-only rows only (invoices, allocations with their undoings, credit notes,
+  receipts, refunds, reversal entries), no snapshot: postings are never dated before a document's last posting or in a
+  closed period, so a past day gives what the report said on it. The same few grouped queries whatever the number of
+  invoices.
+- `format=csv`: `text/csv; charset=utf-8` with a byte order mark, `Content-Disposition: attachment;
+  filename="ar-aging-<as_of>.csv"`. Columns `kind` (invoice, advance, total), `customer`, `invoice`, `order`, dates,
+  `days_past_due`, `bucket`, one column per bucket (the invoice's open amount in its bucket's), `open`, `advances`.
+  Money is plain decimals. Text cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return get a leading
+  apostrophe, so a customer named `=HYPERLINK(...)` shows as text in a spreadsheet and never runs (CSV formula
+  injection).
+- Short payments, TDS and marketplace commissions age as open until write-offs exist (R28). Credit limits and stopping
+  supply to customers far past due are not part of it.
+
 ## Business dates
 Every journal entry and stock movement has a business date, `entry_date`: the company's own date when it was posted,
 in its time zone (`finance_settings.timezone`, `Asia/Kolkata` unless changed; no endpoint changes it yet), kept apart

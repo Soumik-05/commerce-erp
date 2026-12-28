@@ -188,12 +188,26 @@ def trial_balance(db: Session, tenant_id: int, as_of: date | None = None):
             for c, n, t, d, k in rows]
 
 
-def account_balance(db: Session, tenant_id: int, code: str) -> Decimal:
-    """One account's balance, debits less credits, over every entry (0 for an account with none)."""
-    total = db.execute(select(func.coalesce(func.sum(JournalLine.debit), 0), func.coalesce(func.sum(JournalLine.credit), 0))
-                       .join(Account, and_(Account.tenant_id == JournalLine.tenant_id, Account.id == JournalLine.account_id))
-                       .where(JournalLine.tenant_id == tenant_id, Account.code == code)).one()
+def account_balance(db: Session, tenant_id: int, code: str, as_of: date | None = None) -> Decimal:
+    """One account's balance, debits less credits, over every entry (0 for an account with none); as_of: only the
+    entries dated on or before it, as the trial balance (AR aging, roadmap 1.8)."""
+    q = (select(func.coalesce(func.sum(JournalLine.debit), 0), func.coalesce(func.sum(JournalLine.credit), 0))
+         .join(Account, and_(Account.tenant_id == JournalLine.tenant_id, Account.id == JournalLine.account_id))
+         .where(JournalLine.tenant_id == tenant_id, Account.code == code))
+    if as_of is not None:
+        q = q.join(JournalEntry, and_(JournalEntry.tenant_id == JournalLine.tenant_id,
+                                      JournalEntry.id == JournalLine.entry_id)).where(JournalEntry.entry_date <= as_of)
+    total = db.execute(q).one()
     return (Decimal(str(total[0])) - Decimal(str(total[1]))).quantize(CENT) + 0
+
+
+def reversal_dates(db: Session, tenant_id: int, entry_ids: Iterable[int]) -> dict[int, date]:
+    """{entry id: the date of the entry that reverses it}, for those of entry_ids that are reversed."""
+    ids = sorted(set(entry_ids))
+    if not ids:
+        return {}
+    return dict(db.execute(select(JournalEntry.reverses_id, JournalEntry.entry_date).where(
+        JournalEntry.tenant_id == tenant_id, JournalEntry.reverses_id.in_(ids))).all())
 
 
 def first_posting_dates(db: Session, tenant_id: int, ref_type: str, ref_ids: Iterable[int]) -> dict[int, date]:

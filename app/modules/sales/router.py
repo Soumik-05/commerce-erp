@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from app.core.context import Ctx
@@ -11,7 +11,7 @@ from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
 from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
-from . import credit_notes, receipts, returns
+from . import aging, credit_notes, receipts, returns
 from . import service as sales
 from .schemas import (AllocateIn, CreditNoteIn, ReceiptIn, RefundIn, ReturnIn, ShipmentIn, SOCancelIn, SOIn, credit_note_dict,
                       invoice_dict, receipt_dict, return_dict, shipment_dict, so_dict)
@@ -347,6 +347,21 @@ def receivables(ctx: Ctx = Depends(require("reports.read")), db: Session = Depen
     """Invoiced orders not fully paid, with invoice and due dates and days overdue; total equals the 1100 balance;
     advances (2300) and net (total less advances), roadmap 1.6."""
     return out(sales.receivables(db, ctx.tenant_id))
+
+
+@reports.get("/ar-aging")
+def ar_aging(as_of: date | None = None, customer_id: int | None = None,
+             fmt: Annotated[str, Query(alias="format", pattern=r"^(json|csv)$")] = "json",
+             ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
+    """AR aging as of a day (YYYY-MM-DD, the company's today by default, never after it): per customer the open
+    invoices in buckets of days past due (not_due, 0_30, 31_60, 61_90, over_90), total, advances beside them and net;
+    the totals equal 1100 Receivables and the advances 2300 as of that day (matches; without a customer filter),
+    roadmap 1.8. format=csv: the same as a CSV download (text cells starting with = + - @ get an apostrophe)."""
+    report = aging.aging(db, ctx.tenant_id, as_of, customer_id)
+    if fmt == "csv":
+        return Response(aging.aging_csv(report), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="ar-aging-{report["as_of"].isoformat()}.csv"'})
+    return out(report)
 
 
 @reports.get("/customer-advances")
