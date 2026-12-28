@@ -7,6 +7,7 @@ import { day } from "../dates";
 import { compare, isMoney, isPositive, isZero, minus, sameMoney, sumMoney } from "../decimal";
 import { inr } from "../format";
 import { toId } from "../ids";
+import { useReversal, WHAT } from "../ReverseDialog";
 import { oldestFirst } from "../receipts";
 import type { Invoice, PaymentStatus, Receipt, ReceiptMethod, ReceiptStatus } from "../types";
 import { ErrorBox, Money, Page, StatusBadge, type Tone, useAction, useLoad } from "../ui";
@@ -162,6 +163,7 @@ export function ReceiptDetail() {
   const [refunding, setRefunding] = useState(false);
   const [back, setBack] = useState({ amount: "", method: "bank" as ReceiptMethod, reference: "", reason: "" });
   const r: Receipt | null = receipt.data;
+  const rev = useReversal(() => receipt.reload());
   if (!r) return <Page title="Receipt"><ErrorBox error={receipt.error} />{receipt.loading && <p>Loading…</p>}</Page>;
   const customer = customers.data?.find((c) => c.id === r.customer_id)?.name ?? `#${r.customer_id}`;
   const allocate = async () => {
@@ -176,6 +178,7 @@ export function ReceiptDetail() {
       setRefunding(false); setBack({ amount: "", method: "bank", reference: "", reason: "" }); receipt.reload();
     }
   };
+  const takesOff = r.allocations.some((a) => a.can_take_off);
   const refundProblem = !isPositive(back.amount, 2) ? "Enter the amount given back, up to 2 decimals."
     : compare(back.amount, r.unallocated, 2) === 1 ? `The advance is only ${inr(r.unallocated)}.`
     : back.reason.trim().length < 3 ? "Say why the money goes back." : null;
@@ -216,16 +219,26 @@ export function ReceiptDetail() {
         </form>
       )}
       <ErrorBox error={act.error} />
+      {r.can_reverse && !rev.showing && <p><button disabled={act.busy} onClick={() => rev.open({
+        title: `Reverse ${r.number}`, what: WHAT.receipt, keyName: `receipt-reverse-${r.id}`, confirm: "Reverse the receipt",
+        send: (b, k) => api.reverseReceipt(r.id, b, k) })}>Reverse this receipt…</button></p>}
+      {rev.dialog}
       {r.allocations.length === 0 ? <p className="muted">Nothing applied to invoices yet.</p> : (
         <div className="table-wrap"><table aria-label="Allocations">
-          <thead><tr><th>Date</th><th>Invoice</th><th>Order</th><th>What</th><th className="num">Amount</th></tr></thead>
+          <thead><tr><th>Date</th><th>Invoice</th><th>Order</th><th>What</th><th className="num">Amount</th>
+            {takesOff && <th></th>}</tr></thead>
           <tbody>{r.allocations.map((a) => (
             <tr key={a.id} className={a.standing || a.kind !== "allocation" ? undefined : "muted"}>
               <td className="nowrap">{day(a.allocation_date)}</td>
               <td className="nowrap"><Link to={`/invoices/${a.invoice_id}`}>{a.invoice_number}</Link></td>
               <td>{a.so_id && <Link to={`/sales/${a.so_id}`}>Order</Link>}</td>
               <td>{KIND_LABEL[a.kind] ?? a.kind}{a.kind === "allocation" && !a.standing ? " (undone)" : ""}</td>
-              <td className="num"><Money value={a.amount} /></td></tr>
+              <td className="num"><Money value={a.amount} /></td>
+              {takesOff && <td>{a.can_take_off && <button className="small" disabled={rev.showing}
+                aria-label={`Take off ${inr(a.amount)} from ${a.invoice_number}`}
+                onClick={() => rev.open({ title: `Take ${inr(a.amount)} off ${a.invoice_number}`, what: WHAT.receiptAllocation,
+                                          keyName: `receipt-take-off-${a.id}`, confirm: "Take the allocation off",
+                                          send: (b, k) => api.takeOffReceiptAllocation(r.id, a.id, b, k) })}>Take off…</button>}</td>}</tr>
           ))}</tbody>
         </table></div>
       )}

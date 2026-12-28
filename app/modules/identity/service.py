@@ -51,12 +51,29 @@ def allowed(role: str, perm: str) -> bool:
     return "*" in perms or perm in perms
 
 
+def may_reverse(ctx: Ctx, posted_by: Iterable[int | None]) -> bool:
+    """Segregation of duties for reversals, as a yes or no: an admin may reverse any posting; anyone else neither one
+    they made themselves nor one whose author is not recorded (journal entries before 0.2.6). ensure_may_reverse
+    applies the same rule with its 403s."""
+    if allowed(ctx.role, "*"):
+        return True
+    posted_by = set(posted_by)
+    return ctx.user_id not in posted_by and None not in posted_by
+
+
+def can_reverse(ctx: Ctx, posted_by: Iterable[int | None]) -> bool:
+    """Whether this user may reverse a posting made by posted_by (roadmap 1.11, the screens' buttons): posting.reverse
+    and may_reverse. A document's own state (posted, not reversed) is the caller's part; the reversal itself still
+    checks everything again."""
+    return allowed(ctx.role, "posting.reverse") and may_reverse(ctx, posted_by)
+
+
 def ensure_may_reverse(ctx: Ctx, posted_by: Iterable[int | None]) -> None:
     """Segregation of duties for reversals: posted_by are the users who made the posting. Nobody but an admin reverses
     a posting they made themselves (403), nor one whose author is not recorded (journal entries before 0.2.6)."""
-    if allowed(ctx.role, "*"):
-        return
     posted_by = set(posted_by)
+    if may_reverse(ctx, posted_by):
+        return
     if ctx.user_id in posted_by:
         raise DomainError(403, "You cannot reverse your own posting")
     if None in posted_by:

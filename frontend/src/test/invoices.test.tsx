@@ -81,7 +81,7 @@ describe("invoices on the order page", () => {
 
 describe("cancelling a sales order", () => {
   it("cancels only the unshipped rest of a partly shipped order, and says so", async () => {
-    let order: object = PART;
+    let order: object = { ...PART, can_cancel: true };                       // the server's answer for sales
     const calls = mockApi({ ...session(ME.sales), ...master, "GET /sales-orders/9": () => ({ body: order }),
       "GET /sales-orders/9/payments": [], "GET /sales-orders/9/shipments": [SHIP1], "GET /sales-orders/9/invoices": [],
       "POST /sales-orders/9/cancel": () => {
@@ -107,7 +107,7 @@ describe("cancelling a sales order", () => {
   });
 
   it("cancels a confirmed order whole, and says so", async () => {
-    let order: object = { ...SO, status: "confirmed" };
+    let order: object = { ...SO, status: "confirmed", can_cancel: true };
     mockApi({ ...session(ME.sales), ...master, "GET /sales-orders/9": () => ({ body: order }),
       "GET /sales-orders/9/payments": [], "GET /sales-orders/9/shipments": [], "GET /sales-orders/9/invoices": [],
       "POST /sales-orders/9/cancel": () => { order = { ...SO, status: "cancelled" }; return { body: order }; } });
@@ -123,7 +123,7 @@ describe("cancelling a sales order", () => {
 
   it("is offered to sales only, and never on a shipped or invoiced order", async () => {
     for (const [me, status] of [[ME.accountant, "confirmed"], [ME.sales, "shipped"], [ME.sales, "invoiced"]] as const) {
-      mockApi({ ...session(me), ...master, "GET /sales-orders/9": { ...SO, status }, "GET /sales-orders/9/payments": [],
+      mockApi({ ...session(me), ...master, "GET /sales-orders/9": { ...SO, status, can_cancel: false }, "GET /sales-orders/9/payments": [],
         "GET /sales-orders/9/shipments": [], "GET /sales-orders/9/invoices": [] });
       const { unmount } = renderAt("/sales/9", pages);
       expect(await screen.findByRole("heading", { name: "SO-00009" })).toBeInTheDocument();

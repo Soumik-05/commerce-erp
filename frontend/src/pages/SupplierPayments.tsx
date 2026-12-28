@@ -7,6 +7,7 @@ import { day } from "../dates";
 import { compare, isMoney, isPositive, isZero, minus, sameMoney, sumMoney } from "../decimal";
 import { inr } from "../format";
 import { toId } from "../ids";
+import { useReversal, WHAT } from "../ReverseDialog";
 import { oldestFirst } from "../receipts";
 import type { OpenDocument, ReceiptMethod, ReceiptStatus, SupplierPayment } from "../types";
 import { ErrorBox, Money, Page, useAction, useLoad } from "../ui";
@@ -162,8 +163,10 @@ export function SupplierPaymentDetail() {
   const vendors = useLoad(api.vendors, []);
   const act = useAction();
   const p: SupplierPayment | null = payment.data;
+  const rev = useReversal(() => payment.reload());
   if (!p) return <Page title="Supplier payment"><ErrorBox error={payment.error} />{payment.loading && <p>Loading…</p>}</Page>;
   const vendor = vendors.data?.find((v) => v.id === p.vendor_id)?.name ?? `#${p.vendor_id}`;
+  const takesOff = p.allocations.some((a) => a.can_take_off);
   const allocate = async () => {
     const done = await act.run((k) => api.allocateSupplierPayment(p.id, k), `supplier-payment-allocate-${p.id}-${p.unallocated}`);
     if (done) payment.reload();
@@ -186,16 +189,26 @@ export function SupplierPaymentDetail() {
         </div>
       )}
       <ErrorBox error={act.error} />
+      {p.can_reverse && !rev.showing && <p><button disabled={act.busy} onClick={() => rev.open({
+        title: `Reverse ${p.number}`, what: WHAT.supplierPayment, keyName: `supplier-payment-reverse-${p.id}`,
+        confirm: "Reverse the payment", send: (b, k) => api.reverseSupplierPayment(p.id, b, k) })}>Reverse this payment…</button></p>}
+      {rev.dialog}
       {p.allocations.length === 0 ? <p className="muted">Nothing applied to bills yet.</p> : (
         <div className="table-wrap"><table aria-label="Allocations">
-          <thead><tr><th>Date</th><th>Bill</th><th>Order</th><th>What</th><th className="num">Amount</th></tr></thead>
+          <thead><tr><th>Date</th><th>Bill</th><th>Order</th><th>What</th><th className="num">Amount</th>
+            {takesOff && <th></th>}</tr></thead>
           <tbody>{p.allocations.map((a) => (
             <tr key={a.id} className={a.standing || a.kind !== "allocation" ? undefined : "muted"}>
               <td className="nowrap">{day(a.allocation_date)}</td>
               <td className="nowrap">{documentName(a)}{a.vendor_ref ? ` · ${a.vendor_ref}` : ""}</td>
               <td className="nowrap"><Link to={`/purchase/${a.po_id}`}>{a.po_number}</Link></td>
               <td>{KIND_LABEL[a.kind] ?? a.kind}{a.kind === "allocation" && !a.standing ? " (undone)" : ""}</td>
-              <td className="num"><Money value={a.amount} /></td></tr>
+              <td className="num"><Money value={a.amount} /></td>
+              {takesOff && <td>{a.can_take_off && <button className="small" disabled={rev.showing}
+                aria-label={`Take off ${inr(a.amount)} from ${documentName(a)}`}
+                onClick={() => rev.open({ title: `Take ${inr(a.amount)} off ${documentName(a)}`, what: WHAT.supplierAllocation,
+                                          keyName: `supplier-take-off-${a.id}`, confirm: "Take the allocation off",
+                                          send: (b, k) => api.takeOffSupplierAllocation(p.id, a.id, b, k) })}>Take off…</button>}</td>}</tr>
           ))}</tbody>
         </table></div>
       )}

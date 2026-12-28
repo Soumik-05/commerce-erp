@@ -140,6 +140,15 @@ def complete(db: Session, ctx: Ctx, order_id: int, posting_date: date | None = N
     return o
 
 
+def reversible(db: Session, ctx: Ctx, orders) -> set[int]:
+    """The ids of those completed orders whose completion this user may reverse (roadmap 1.11, the screens' button):
+    posting.reverse and segregation of duties against who posted its movements, as reverse_completion checks."""
+    if not identity.allowed(ctx.role, "posting.reverse"):
+        return set()
+    return {o.id for o in orders if o.status == "completed" and identity.can_reverse(
+        ctx, {m.user_id for m in inventory.open_movements(db, ctx.tenant_id, ["MO_CONSUME", "MO_OUTPUT"], o.id)})}
+
+
 def reverse_completion(db: Session, ctx: Ctx, order_id: int, reason: str, posting_date: date | None = None):
     """Undoes the order's completion: the components come back at the cost they left with, the finished goods go back
     out at the cost they came in with, and the order is released again (it can be completed again). Only if none of

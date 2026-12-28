@@ -619,6 +619,15 @@ shown only to who may reverse that posting (`posting.reverse`, never one's own u
 ("Reverse the supplier bills first", stock already used) in plain language.
 - Acceptance: component tests per button (happy path, plain-language error, idempotency key reused on retry); the
   button is absent for one's own posting.
+- Decided 2026-12-29 (design-1.11, within the rules the user set on 2026-12-28): buttons also for a sales return, a
+  return to vendor, "Cancel order" (1.2) and "Take allocation off" (1.6, 1.10). The answers the screens read carry
+  `can_reverse` (`can_take_off`, `can_cancel`), computed by the server from posting.reverse (cancel: sales.write), the
+  document's state and `identity.may_reverse`, the same rule `ensure_may_reverse` applies; a button shows only when
+  it is true. One dialog: a reason (3 to 500 characters), an optional date, one idempotency key per document, reason
+  and date until the server says yes; every 403, 409 and 422 on those paths has a plain-language sentence
+  (`tests/core/test_reversal_messages.py`).
+- Status: done (2026-12-29). Commit "Reversals in the screens, shown only to who may reverse (1.11)" (attack 61).
+  Checked in headless Chrome (harness with sample answers), not yet by a person.
 
 ## Phase 2: channels and fulfilment
 

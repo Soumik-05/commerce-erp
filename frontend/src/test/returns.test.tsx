@@ -68,7 +68,7 @@ describe("sales returns", () => {
   });
 
   it("are listed on the order: sales issues the credit note, accounts may reverse one without it", async () => {
-    let returns: object[] = [RETURN];
+    let returns: object[] = [{ ...RETURN, can_reverse: true }];             // the server's answer for an admin
     const calls = mockApi({ ...session(ME.admin), ...order([]), "GET /sales-orders/9/returns": () => ({ body: returns }),
       "POST /sales-orders/9/returns/60/credit-note": () => {
         returns = [{ ...RETURN, credit_note_id: 70, credit_note_number: NOTE.number }];
@@ -94,14 +94,14 @@ describe("sales returns", () => {
   });
 
   it("show accounts no credit note button, and reverse with a reason", async () => {
-    const calls = mockApi({ ...session(ME.accountant), ...order([RETURN]),
+    const calls = mockApi({ ...session(ME.accountant), ...order([{ ...RETURN, can_reverse: true }]),
       "POST /sales-orders/9/returns/60/reverse": { ...RETURN, status: "reversed" } });
     renderAt("/sales/9", pages);
     const table = await screen.findByRole("table", { name: "Returns" });
     expect(within(table).queryByRole("button", { name: /Credit note/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Return goods/ })).not.toBeInTheDocument();       // sales records returns
     await userEvent.click(within(table).getByRole("button", { name: "Reverse SR-26-27-000001" }));
-    const form = screen.getByRole("form", { name: "Reverse the return" });
+    const form = screen.getByRole("form", { name: "Reverse SR-26-27-000001" });
     await userEvent.type(within(form).getByLabelText(/Reason/), "keyed twice");
     await userEvent.click(within(form).getByRole("button", { name: "Reverse the return" }));
     expect(calls.find((c) => c.url.endsWith("/reverse"))!.body).toEqual({ reason: "keyed twice" });

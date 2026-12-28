@@ -48,6 +48,8 @@ export interface SOLine {
  *  payable (what a payment can take now) from roadmap 1.5. GST (roadmap 1.4): place of supply, intra (CGST + SGST) or inter (IGST),
  *  the customer's GSTIN on the order (B2B) and the totals per type; tax_mode flat for orders from before 1.4. */
 export interface SO {
+  /** Whether you may cancel it, whole or its unshipped rest (roadmap 1.11): the server's answer on GET. */
+  can_cancel?: boolean;
   id: number; number: string; customer_id: number; warehouse_id: number; status: SOStatus; net_total: string;
   tax_total: string; total: string; paid: string; due: string; lines: SOLine[];
   ordered_total?: string; invoiced_total?: string; payable?: string;
@@ -58,6 +60,8 @@ export interface SO {
 /** A shipment of a sales order (roadmap 1.3): its number, business date, warehouse, cost of goods sold (value) and the
  *  quantity it shipped of each order line; reversed once undone. */
 export interface Shipment {
+  /** Whether you may reverse it (roadmap 1.11): the server's answer, in the lists the screens read. */
+  can_reverse?: boolean;
   id: number; number: string; so_id: number; warehouse_id: number; posting_date: string; value: string;
   status: "posted" | "reversed"; created_by: number;
   invoice_id?: number | null; invoice_number?: string | null;     // its invoice (roadmap 1.5); null while not invoiced
@@ -66,6 +70,8 @@ export interface Shipment {
 /** Goods back from a customer (roadmap 1.7), SR-26-27-000001: against one invoiced shipment, into a warehouse of the
  *  company (a non-sellable one keeps them out of sale), at the cost they left with; its credit note, once issued. */
 export interface SalesReturn {
+  /** Whether you may reverse it (roadmap 1.11): the server's answer, in the lists the screens read. */
+  can_reverse?: boolean;
   id: number; number: string; so_id: number; so_number: string | null; shipment_id: number; shipment_number: string | null;
   warehouse_id: number; posting_date: string; value: string; status: "posted" | "reversed"; reason: string;
   created_by: number; credit_note_id: number | null; credit_note_number: string | null;
@@ -110,9 +116,13 @@ export type ReceiptStatus = "posted" | "reversed";
 export interface Allocation {
   id: number; invoice_id: number; invoice_number: string | null; so_id: number | null; amount: string;
   kind: "allocation" | "unallocation" | "receipt_reversal" | "credit_note"; allocation_date: string; reverses_id: number | null; standing: boolean;
+  /** Whether you may take it off again (roadmap 1.11): the server's answer. */
+  can_take_off?: boolean;
 }
 /** Money from a customer (roadmap 1.6), RC-26-27-000001: allocated to invoices, the rest (unallocated) their advance. */
 export interface Receipt {
+  /** Whether you may reverse it (roadmap 1.11): the server's answer, in the lists the screens read. */
+  can_reverse?: boolean;
   id: number; number: string; customer_id: number; receipt_date: string; amount: string; allocated: string;
   unallocated: string; method: ReceiptMethod; reference: string | null; status: ReceiptStatus; created_by: number | null;
   allocations: Allocation[];
@@ -185,6 +195,8 @@ export interface BillTax {
 /** POST .../bills/preview: the bill the lines would make, writing nothing. */
 export interface BillPreview extends BillTax { lines: BillLine[]; value: string; held: boolean }
 export interface Bill extends BillTax {
+  /** Whether you may reverse it (roadmap 1.11): the server's answer, in the lists the screens read. */
+  can_reverse?: boolean;
   id: number; number: string; po_id: number; vendor_id: number; vendor_ref: string; bill_date: string; due_date: string;
   status: BillStatus; value: string; variance: string | null; posting_date: string | null; created_by: number;
   approved_by: number | null; lines: BillLine[];
@@ -221,10 +233,16 @@ export interface UserRow {
 }
 export interface MfaStatus { enabled: boolean; required: boolean; backup_codes_left: number }
 export type MOStatus = "draft" | "released" | "completed";
-export interface MO { id: number; number: string; item_id: number; warehouse_id: number; qty: string; status: MOStatus; cost: string }
+export interface MO {
+  id: number; number: string; item_id: number; warehouse_id: number; qty: string; status: MOStatus; cost: string;
+  /** Whether you may reverse its completion (roadmap 1.11): the server's answer on GET. */
+  can_reverse?: boolean;
+}
 export interface Requirement { item_id: number; required: string; on_hand: string; reserved: string; available: string; shortage: string }
 /** GET /purchase-orders/{id}/receipts: a goods receipt with its lines (returned_qty: sent back since, roadmap 1.9). */
 export interface GoodsReceipt {
+  /** Whether you may reverse it (roadmap 1.11): the server's answer, in the lists the screens read. */
+  can_reverse?: boolean;
   id: number; number: string; warehouse_id: number; posting_date: string; value: string; status: "posted" | "reversed";
   created_by: number; payable_at_receipt: boolean;
   lines: { id: number; po_line_id: number; item_id: number; qty: string; value: string; returned_qty: string }[];
@@ -247,6 +265,8 @@ export interface DebitNote {
 export interface NoteParty { name: string; gstin: string | null; state_code: string | null; address: string | null }
 /** A return to vendor (roadmap 1.9), RV-26-27-000001, with its debit note when part of it was billed. */
 export interface VendorReturn {
+  /** Whether you may reverse it (roadmap 1.11): the server's answer, in the lists the screens read. */
+  can_reverse?: boolean;
   id: number; number: string; po_id: number; po_number?: string; vendor_id: number; warehouse_id: number; posting_date: string;
   value: string; grni_value: string; status: "posted" | "reversed"; reason: string; created_by: number;
   lines: { id: number; receipt_line_id: number; po_line_id: number; item_id: number; qty: string; value: string;
@@ -269,9 +289,13 @@ export interface SupplierAllocation {
   id: number; balance_id: number; kind: "allocation" | "unallocation" | "payment_reversal" | "debit_note";
   bill_id: number | null; number: string | null; vendor_ref: string | null; po_id: number; po_number: string | null;
   amount: string; allocation_date: string; reverses_id: number | null; standing: boolean;
+  /** Whether you may take it off again (roadmap 1.11): the server's answer. */
+  can_take_off?: boolean;
 }
 /** Money paid to a supplier (roadmap 1.10), PV-26-27-000001: allocated to bills, the rest (unallocated) their advance. */
 export interface SupplierPayment {
+  /** Whether you may reverse it (roadmap 1.11): the server's answer, in the lists the screens read. */
+  can_reverse?: boolean;
   id: number; number: string; vendor_id: number; payment_date: string; amount: string; allocated: string;
   unallocated: string; method: ReceiptMethod; reference: string | null; status: ReceiptStatus; created_by: number | null;
   allocations: SupplierAllocation[];
@@ -287,3 +311,6 @@ export interface OpenDocument {
   vendor_ref: string | null; po_id: number; po_number: string; date: string; posting_date: string; due_date: string;
   amount: string; paid: string; debited: string; balance: string; payment_status: SupplierPaymentStatus;
 }
+/** What a reversal, a cancel or a take-off sends (roadmap 1.11): why (kept in the audit trail) and, when the dialog
+ *  asks for one, the business date (left out: the company's today). */
+export interface ReverseBody { reason: string; posting_date?: string }

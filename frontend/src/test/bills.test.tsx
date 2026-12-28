@@ -92,7 +92,7 @@ describe("entering a supplier bill", () => {
 
 describe("bills on the purchase order", () => {
   const onPO = (me: object, bills: () => unknown[], more: object = {}) => mockApi({ ...session(me), "GET /purchase-orders/7": RECEIVED,
-    "GET /items": ITEMS, "GET /partners": partners, "GET /purchase-orders/7/bills": () => ({ body: bills() }), "GET /purchase-orders/7/returns": [], ...more });
+    "GET /items": ITEMS, "GET /partners": partners, "GET /purchase-orders/7/bills": () => ({ body: bills() }), "GET /purchase-orders/7/returns": [], "GET /purchase-orders/7/receipts": [], ...more });
 
   it("lists them, and lets finance enter one for what is received and not billed", async () => {
     onPO(ME.accountant, () => [bill()]);

@@ -628,4 +628,28 @@ rec("60 an accountant reverses their own supplier payment or its allocation, or 
     "id" not in own_pv or any(x < 300 for x in codes) or still != "posted" or adv.get("matches") is not True,
     f"own allocation off, own reversal, sales reverses, sales pays -> {codes}; the payment {still}; "
     f"supplier advances match {adv.get('matches')}")
+# 61 reversals in the screens (roadmap 1.11): can_reverse is only a read field; a user it says no to, calling the
+# endpoint anyway, is refused, and another company never even reads it
+ratelimit.current().reset()
+buy(H, H["steel"], "3")
+rs = c.post("/sales-orders", headers=hH, json={"customer_id": H["cust"], "warehouse_id": H["wh"],
+            "lines": [{"item_id": H["steel"], "qty": "1", "unit_price": "50"}]}).json()
+c.post(f"/sales-orders/{rs.get('id', 0)}/confirm", headers=hH)
+c.post(f"/sales-orders/{rs.get('id', 0)}/ship", headers=hH, json={})
+[rs_ship] = c.get(f"/sales-orders/{rs.get('id', 0)}/shipments", headers=hH).json() or [{"id": 0}]
+seen = {name: next(iter(c.get(f"/sales-orders/{rs.get('id', 0)}/shipments", headers=h).json() or [{}]), {}).get("can_reverse")
+        for name, h in (("sales", h_sales), ("accountant", h_acct))}
+codes = [c.post(f"/sales-orders/{rs.get('id', 0)}/shipments/{rs_ship['id']}/reverse", headers=h_sales,
+                json={"reason": "probe"}).status_code,
+         c.get(f"/sales-orders/{rs.get('id', 0)}/shipments", headers=hB).status_code,
+         c.post(f"/sales-orders/{rs.get('id', 0)}/shipments/{rs_ship['id']}/reverse", headers=hB,
+                json={"reason": "probe"}).status_code,
+         c.post(f"/supplier-payments/{own_pv.get('id', 0)}/reverse", headers=h_acct, json={"reason": "probe"}).status_code]
+own_seen = c.get(f"/supplier-payments/{own_pv.get('id', 0)}", headers=h_acct).json().get("can_reverse")
+after = [s_["status"] for s_ in c.get(f"/sales-orders/{rs.get('id', 0)}/shipments", headers=hH).json()]
+rec("61 a reversal the screens do not offer is made by calling the endpoint, or another company reads the offer",
+    seen != {"sales": False, "accountant": True} or own_seen is not False or any(x < 400 for x in codes)
+    or after != ["posted"],
+    f"can_reverse as sales / accountant {seen}, on one's own payment {own_seen}; sales reverses, B reads and reverses, "
+    f"the accountant reverses their own payment -> {codes}; the shipment {after}")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

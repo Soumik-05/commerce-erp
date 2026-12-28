@@ -104,7 +104,7 @@ def test_a_receipt_owes_grni_and_a_matched_bill_moves_it_to_payables(client, w):
     assert (b["1200"], b["2200"], b["2000"], b["5100"]) == (1400, 0, -1400, 0)
     now = fresh(client, w, po)
     assert (now["billed"], [l["billed_qty"] for l in now["lines"]]) == ("1400.00", ["100.0000", "400.0000"])
-    assert client.get(f"/purchase-orders/{po['id']}/bills", headers=w["h"]).json() == [got]
+    assert client.get(f"/purchase-orders/{po['id']}/bills", headers=w["h"]).json() == [{**got, "can_reverse": True}]  # 1.11
     assert client.get("/reports/stock-ledger/reconcile", headers=w["h"]).json()["consistent"]
 
 

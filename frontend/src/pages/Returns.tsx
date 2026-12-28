@@ -7,7 +7,9 @@ import { day } from "../dates";
 import { compare, isPositive, isZero, plain, remaining } from "../decimal";
 import { inr, qty as shown } from "../format";
 import { rate } from "../gst";
+import { stockShortage } from "../errors";
 import { toId } from "../ids";
+import { useReversal, WHAT } from "../ReverseDialog";
 import type { CreditNote, GstState, InvoiceParty, SalesReturn } from "../types";
 import { ErrorBox, Page, StatusBadge, useAction, useLoad } from "../ui";
 
@@ -112,15 +114,10 @@ export function OrderReturns({ soId, returns, warehouses, itemName, onChange }: 
 }) {
   const { can } = useAuth();
   const act = useAction();
-  const [reversing, setReversing] = useState<number | null>(null), [why, setWhy] = useState("");
+  const rev = useReversal(onChange);
   if (!returns.length) return null;
   const issue = async (r: SalesReturn) => {
     if (await act.run((k) => api.issueCreditNote(soId, r.id, k), `credit-note-${r.id}`)) onChange();
-  };
-  const reverse = async (r: SalesReturn) => {
-    if (await act.run((k) => api.reverseReturn(soId, r.id, why.trim(), k), `return-reverse-${r.id}`)) {
-      setReversing(null); setWhy(""); onChange();
-    }
   };
   return (<>
     <h2>Returns</h2>
@@ -136,23 +133,16 @@ export function OrderReturns({ soId, returns, warehouses, itemName, onChange }: 
             : r.status === "posted" && <>
               {can("sales.write") && <button className="small primary" disabled={act.busy} aria-label={`Credit note for ${r.number}`}
                                              onClick={() => issue(r)}>Credit note</button>}
-              {" "}{can("posting.reverse") && reversing !== r.id &&
-                <button className="small" disabled={act.busy} aria-label={`Reverse ${r.number}`} onClick={() => setReversing(r.id)}>Reverse…</button>}
+              {" "}{r.can_reverse &&
+                <button className="small" disabled={act.busy || rev.showing} aria-label={`Reverse ${r.number}`}
+                  onClick={() => rev.open({ title: `Reverse ${r.number}`, what: WHAT.salesReturn, keyName: `return-reverse-${r.id}`,
+                                            confirm: "Reverse the return", send: (b, k) => api.reverseReturn(soId, r.id, b, k),
+                                            describe: (e) => stockShortage(e, itemName) })}>
+                  Reverse…</button>}
             </>}</td></tr>
       ))}</tbody>
     </table></div>
-    {reversing !== null && (
-      <form className="inline" aria-label="Reverse the return" onSubmit={(e) => {
-        e.preventDefault(); const r = returns.find((x) => x.id === reversing); if (r) void reverse(r);
-      }}>
-        <p>The goods leave the warehouse again at the value they came back with.</p>
-        <label>Reason (kept in the audit trail)
-          <textarea value={why} onChange={(e) => setWhy(e.target.value)} minLength={3} maxLength={500} required />
-        </label>
-        <button className="danger" disabled={act.busy || why.trim().length < 3}>Reverse the return</button>
-        <button type="button" onClick={() => setReversing(null)}>Never mind</button>
-      </form>
-    )}
+    {rev.dialog}
   </>);
 }
 

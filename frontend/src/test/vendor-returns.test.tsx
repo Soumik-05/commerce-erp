@@ -119,7 +119,7 @@ describe("returns to the supplier", () => {
   });
 
   it("are listed on the PO with their debit notes; one without may be reversed by accounts, never by its author", async () => {
-    const plain = { ...RETURN, id: 82, number: "RV-26-27-000002", debit_note: null, created_by: 7 };
+    const plain = { ...RETURN, id: 82, number: "RV-26-27-000002", debit_note: null, created_by: 7, can_reverse: true };
     let n = 0;
     const calls = mockApi({ ...session(ME.accountant), ...poPage([RETURN, plain]),
       "POST /purchase-orders/7/returns/82/reverse": () => (++n === 1
@@ -142,7 +142,7 @@ describe("returns to the supplier", () => {
     expect(sent[0].headers["Idempotency-Key"]).toBe(sent[1].headers["Idempotency-Key"]);
     first.unmount();
 
-    mockApi({ ...session({ ...ME.accountant, id: 7 }), ...poPage([plain]) });  // its author
+    mockApi({ ...session({ ...ME.accountant, id: 7 }), ...poPage([{ ...plain, can_reverse: false }]) });  // its author: the server says no
     renderAt("/purchase/7", pages);
     const own = await screen.findByRole("table", { name: "Returns to the supplier" });
     expect(within(own).queryByRole("button")).toBeNull();

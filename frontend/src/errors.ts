@@ -136,6 +136,25 @@ const KNOWN: Record<string, string> = {
   "Return not found": "That return wasn't found.",
   "Debit note not found": "That debit note wasn't found.",
   "That month is not closed": "That month isn't closed, so there is nothing to reopen. Reload the page to see where the books stand.",
+  // reversals in the screens (roadmap 1.11): every refusal a reversal, a cancel or a take-off can give
+  "Already reversed": "This has already been reversed. Reload the page to see it.",
+  "You cannot reverse your own posting": "You can't reverse something you posted yourself. Ask another accountant or an admin.",
+  "Only an admin can reverse a posting whose author is not recorded":
+    "Nobody is recorded as having posted this (it is older than that record), so only an admin can reverse it.",
+  "Posting date cannot be in the future": "The date can't be in the future. Leave it empty to use today.",
+  "This date is in a closed period":
+    "That date is in a month whose books are closed. Choose a later date, or leave it empty to use today.",
+  "This document already has a later posting":
+    "Something on this document was posted on a later date. Choose that date or a later one, or leave it empty to use today.",
+  "This item already moved at this warehouse on a later date":
+    "This item has already moved at that warehouse on a later date. Choose that date or a later one, or leave it empty to use today.",
+  "Stock from this posting may already have been used":
+    "This stock has already been used or moved on, so it can't be taken back out. Use a return document instead.",
+  "Reverse the supplier bills first": "Some of this receipt is already billed. Reverse those supplier bills first.",
+  "This return has a credit note: it stands": "This return has a credit note, so it stands and can't be reversed.",
+  "This receipt has refunds": "Money from this receipt was refunded to the customer, so it can't be reversed.",
+  "This receipt pays other invoices too: reverse it as a receipt":
+    "This receipt also pays other invoices or keeps an advance. Reverse it from its own page under Customer receipts.",
 };
 
 /** A 409 "Insufficient stock" as a sentence naming the item and how much is short; null for any other error. */
@@ -164,6 +183,13 @@ const PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^Not a GST state code: (.+)$/, (m) => `${m[1]} is not a GST state code. Choose a state from the list.`],
   [/^Only a held bill can be (?:approved|rejected) \(this one is (\w+)\)$/,
    (m) => `This bill has already been dealt with: it is ${m[1]} now. Reload the page to see it.`],
+  [/^Only a posted bill can be reversed \(this one is (\w+)\)$/,
+   (m) => `This bill is ${m[1]}, so there is nothing to reverse. Reload the page to see it.`],
+  [/^Cannot reverse the completion of an order in status (\w+)$/,
+   (m) => `This production order is ${m[1]} now, so there is no completion to reverse. Reload the page to see it.`],
+  [/^Cannot cancel an order in status (\w+)$/,
+   (m) => `This order is ${m[1]} now, so it can't be cancelled. Goods already shipped come back with a return.`],
+  [/^Cannot cancel a PO in status (\w+)$/, (m) => `This purchase order is ${m[1]} now, so it can't be cancelled.`],
 ];
 
 export class ApiError extends Error {

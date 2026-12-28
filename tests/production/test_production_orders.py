@@ -28,7 +28,7 @@ def test_an_order_says_where_it_is_made_and_what_it_needs(client, world):
     mo = r.json()
     assert {k: mo[k] for k in ("item_id", "warehouse_id", "qty", "status", "cost")} == {
         "item_id": w["widget"], "warehouse_id": w["wh"], "qty": "8.0000", "status": "draft", "cost": "0.00"}
-    assert client.get(f"/production-orders/{mo['id']}", headers=w["h"]).json() == mo
+    assert client.get(f"/production-orders/{mo['id']}", headers=w["h"]).json() == {**mo, "can_reverse": False}  # 1.11
     assert [o["warehouse_id"] for o in client.get("/production-orders", headers=w["h"]).json()] == [w["wh"]]
     need = client.get(f"/production-orders/{mo['id']}/requirements", headers=w["h"]).json()
     assert need == [{"item_id": w["steel"], "required": "16.0000", "on_hand": "10.0000", "reserved": "0.0000",

@@ -6,6 +6,7 @@ import { isPositive, isZero } from "../decimal";
 import { inr, qty } from "../format";
 import { materialShortage } from "../errors";
 import { toId } from "../ids";
+import { useReversal, WHAT } from "../ReverseDialog";
 import type { MOStatus } from "../types";
 import { ErrorBox, MO_STATUS_LABEL, MOBadge, Page, useAction, useLoad } from "../ui";
 
@@ -108,6 +109,7 @@ export function MODetail() {
   const needs = useLoad(() => (status && status !== "completed" ? api.moRequirements(id) : Promise.resolve(null)), [id, status]);
   const act = useAction();
   const o = mo.data;
+  const rev = useReversal(() => { mo.reload(); needs.reload(); });
   const step = async (kind: "release" | "complete") => {
     const call = kind === "release" ? api.releaseMO : api.completeMO;
     if (await act.run((k) => call(id, k), `mo-${kind}-${id}`, (e) => materialShortage(e, itemName))) { mo.reload(); needs.reload(); }
@@ -140,6 +142,10 @@ export function MODetail() {
         </div>
       )}
       {o.status === "released" && writer && <p className="muted">Completing takes the materials from stock at their average cost and puts the finished goods in at that cost.</p>}
+      {o.can_reverse && !rev.showing && <p><button disabled={act.busy} onClick={() => rev.open({
+        title: `Reverse the completion of ${o.number}`, what: WHAT.completion, keyName: `mo-complete-reverse-${o.id}`,
+        confirm: "Reverse the completion", send: (b, k) => api.reverseCompletion(o.id, b, k) })}>Reverse the completion…</button></p>}
+      {rev.dialog}
     </Page>
   );
 }

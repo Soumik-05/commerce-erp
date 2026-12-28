@@ -11,6 +11,7 @@ import type { GstState, SO } from "../types";
 import { toId } from "../ids";
 import { ErrorBox, Page, SOBadge, StatusBadge, useAction, useLoad } from "../ui";
 import { OrderReturns } from "./Returns";
+import { useReversal, WHAT } from "../ReverseDialog";
 
 /** One sales order and its next step: confirm, ship (on the Ship screen, in one or more shipments), invoice each
  *  shipment (sales), then the customer's payment (accounts), which an order takes once it has invoices (payable, from
@@ -29,9 +30,10 @@ export default function SODetail() {
   const items = useLoad(api.items, []), customers = useLoad(api.customers, []), wh = useLoad(api.warehouses, []);
   const act = useAction();
   const [amount, setAmount] = useState<string | null>(null);     // null: what the order takes now
-  const [cancelling, setCancelling] = useState(false), [reason, setReason] = useState("");
   const [done, setDone] = useState<string | null>(null);          // what the last cancel did, in words
   const s = so.data;
+  const reload = () => { setAmount(null); so.reload(); payments.reload(); shipments.reload(); invoices.reload(); returns.reload(); };
+  const cancelling = useReversal(reload), rev = useReversal(reload);     // the cancel dialog up here, reversals by their table
   const itemName = (i: number) => items.data?.find((x) => x.id === i)?.name ?? `Item #${i}`;
   if (!s) return <Page title="Sales order"><ErrorBox error={so.error} />{so.loading && <p>Loading…</p>}</Page>;
   const refresh = () => {
@@ -48,7 +50,7 @@ export default function SODetail() {
   const cancelledSome = s.lines.some((l) => isPositive(l.cancelled_qty ?? "0", 4));
   const invoicedSome = s.lines.some((l) => isPositive(l.invoiced_qty ?? "0", 4));
   const rest = s.status === "partially_shipped";
-  const cancellable = sells && (s.status === "draft" || s.status === "confirmed" || rest);
+  const cancellable = s.can_cancel === true;                     // the server's answer (roadmap 1.11)
   const left = s.lines.filter((l) => isPositive(l.to_ship, 4)).map((l) => `${itemName(l.item_id)} ${qty(l.to_ship)}`).join(", ");
   return (
     <Page title={s.number}>
@@ -80,27 +82,19 @@ export default function SODetail() {
       {s.status === "shipped" && sells && <button className="primary" disabled={act.busy} onClick={() => step("invoice", api.invoiceSO)}>Create invoice</button>}
       {!["paid", "invoiced", "cancelled"].includes(s.status) && !sells && <p className="muted">The sales team takes this order to its next step.</p>}
 
-      {cancellable && !cancelling && (
-        <button disabled={act.busy} onClick={() => { setDone(null); setCancelling(true); }}>{rest ? "Cancel the rest…" : "Cancel this order…"}</button>
+      {cancellable && !cancelling.showing && (
+        <button disabled={act.busy} onClick={() => {
+          setDone(null);
+          cancelling.open({ title: rest ? "Cancel the rest" : "Cancel this order", withDate: false, keyName: `so-cancel-${s.id}`,
+                     what: rest ? `Only what is left to ship is cancelled: ${left}. What has shipped stays on the order and is invoiced.`
+                       : "The whole order is cancelled and its reserved stock is released.",
+                     confirm: rest ? "Cancel what is left to ship" : "Cancel the whole order",
+                     send: (b, k) => api.cancelSO(s.id, b.reason, k),
+                     after: () => setDone(rest ? `The unshipped rest of ${s.number} is cancelled (${left}); what has shipped stays on the order.`
+                       : `${s.number} is cancelled.`) });
+        }}>{rest ? "Cancel the rest…" : "Cancel this order…"}</button>
       )}
-      {cancellable && cancelling && (
-        <form className="inline" aria-label={rest ? "Cancel the rest" : "Cancel this order"} onSubmit={async (e) => {
-          e.preventDefault();
-          const what = rest ? `The unshipped rest of ${s.number} is cancelled (${left}); what has shipped stays on the order.`
-            : `${s.number} is cancelled.`;
-          if (await act.run((k) => api.cancelSO(s.id, reason.trim(), k), `so-cancel-${s.id}`)) {
-            setCancelling(false); setReason(""); setDone(what); refresh();
-          }
-        }}>
-          <p>{rest ? `Only what is left to ship is cancelled: ${left}. What has shipped stays on the order and is invoiced.`
-            : "The whole order is cancelled and its reserved stock is released."}</p>
-          <label>Reason (kept in the audit trail)
-            <textarea value={reason} onChange={(e) => setReason(e.target.value)} minLength={3} maxLength={500} required />
-          </label>
-          <button className="danger" disabled={act.busy || reason.trim().length < 3}>{rest ? "Cancel what is left to ship" : "Cancel the whole order"}</button>
-          <button type="button" onClick={() => setCancelling(false)}>Never mind</button>
-        </form>
-      )}
+      {cancelling.dialog}
 
       {isPositive(payable, 2) && (can("finance.write") ? (
         <form className="inline" onSubmit={async (e) => {
@@ -139,9 +133,14 @@ export default function SODetail() {
               : sh.status === "posted" && sells
                 ? <button className="small" disabled={act.busy} aria-label={`Invoice ${sh.number}`}
                     onClick={() => step(`invoice-${sh.id}`, (o, k) => api.invoiceShipment(o, sh.id, k))}>Invoice</button>
-                : ""}</td></tr>)}</tbody>
+                : ""}
+              {sh.can_reverse && <> <button className="small" disabled={rev.showing} aria-label={`Reverse ${sh.number}`}
+                onClick={() => rev.open({ title: `Reverse ${sh.number}`, what: WHAT.shipment, keyName: `shipment-reverse-${sh.id}`,
+                                          confirm: "Reverse the shipment", send: (b, k) => api.reverseShipment(s.id, sh.id, b, k) })}>
+                Reverse…</button></>}</td></tr>)}</tbody>
         </table></div>
       )}
+      {rev.dialog}
 
       <ErrorBox error={returns.error} />
       {returns.data && <OrderReturns soId={s.id} returns={returns.data} warehouses={wh.data ?? []} itemName={itemName}

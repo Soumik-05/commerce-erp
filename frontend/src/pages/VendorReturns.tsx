@@ -9,6 +9,7 @@ import { stockShortage } from "../errors";
 import { inr, qty as shown } from "../format";
 import { rate } from "../gst";
 import { toId } from "../ids";
+import { useReversal, WHAT } from "../ReverseDialog";
 import type { DebitNote, GstState, NoteParty, VendorReturn } from "../types";
 import { ErrorBox, Page, StatusBadge, useAction, useLoad } from "../ui";
 
@@ -125,21 +126,10 @@ export function POReturns({ poId, returns, warehouses, itemName, onChange }: {
   poId: number; returns: VendorReturn[]; warehouses: { id: number; code: string }[]; itemName: (id: number) => string;
   onChange: () => void;
 }) {
-  const { me, can } = useAuth();
-  const act = useAction();
-  const [reversing, setReversing] = useState<number | null>(null), [why, setWhy] = useState("");
+  const rev = useReversal(onChange);
   if (!returns.length) return null;
-  const mayReverse = (r: VendorReturn) => r.status === "posted" && !r.debit_note && can("posting.reverse")
-    && (r.created_by !== me?.id || can("*"));
-  const reverse = async (r: VendorReturn) => {
-    if (await act.run((k) => api.reverseVendorReturn(poId, r.id, why.trim(), k), `vendor-return-reverse-${r.id}`,
-                      (e) => stockShortage(e, itemName))) {
-      setReversing(null); setWhy(""); onChange();
-    }
-  };
   return (<>
     <h2>Returns to the supplier</h2>
-    <ErrorBox error={act.error} />
     <div className="table-wrap"><table aria-label="Returns to the supplier">
       <thead><tr><th>Return</th><th>Date</th><th>From</th><th>Items</th><th className="num">Value</th><th>Status</th><th>Debit note</th></tr></thead>
       <tbody>{returns.map((r) => (
@@ -148,23 +138,15 @@ export function POReturns({ poId, returns, warehouses, itemName, onChange }: {
           <td>{r.lines.map((l) => `${itemName(l.item_id)} ${shown(l.qty)}`).join(", ")}</td>
           <td className="num">{inr(r.value)}</td><td><VendorReturnBadge status={r.status} /></td>
           <td className="nowrap">{r.debit_note ? <Link to={`/debit-notes/${r.debit_note.id}`}>{r.debit_note.number}</Link>
-            : mayReverse(r) && reversing !== r.id ? <button className="small" disabled={act.busy} aria-label={`Reverse ${r.number}`}
-                                                           onClick={() => setReversing(r.id)}>Reverse…</button>
+            : r.can_reverse ? <button className="small" disabled={rev.showing} aria-label={`Reverse ${r.number}`}
+                onClick={() => rev.open({ title: `Reverse ${r.number}`, what: WHAT.vendorReturn, keyName: `vendor-return-reverse-${r.id}`,
+                                          confirm: "Reverse the return", send: (b, k) => api.reverseVendorReturn(poId, r.id, b, k),
+                                          describe: (e) => stockShortage(e, itemName) })}>
+                Reverse…</button>
             : r.status === "posted" && <span className="muted">Not billed</span>}</td></tr>
       ))}</tbody>
     </table></div>
-    {reversing !== null && (
-      <form className="inline" aria-label="Reverse the return" onSubmit={(e) => {
-        e.preventDefault(); const r = returns.find((x) => x.id === reversing); if (r) void reverse(r);
-      }}>
-        <p>The goods come back into the warehouse at the value they left with, and are waiting for their bill again.</p>
-        <label>Reason (kept in the audit trail)
-          <textarea value={why} onChange={(e) => setWhy(e.target.value)} minLength={3} maxLength={500} required />
-        </label>
-        <button className="danger" disabled={act.busy || why.trim().length < 3}>Reverse the return</button>
-        <button type="button" onClick={() => setReversing(null)}>Never mind</button>
-      </form>
-    )}
+    {rev.dialog}
   </>);
 }
 

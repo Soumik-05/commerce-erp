@@ -55,7 +55,7 @@ def po_receipts(po_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Se
     """The PO's goods receipts, oldest first: id (to reverse one), number, warehouse, posting_date, value, status
     (posted or reversed), who received it, and its lines, each with returned_qty (sent back since, roadmap 1.9)."""
     found, back = returns.receipts(db, ctx.tenant_id, po_id)
-    return out([receipt_dict(g, back) for g in found])
+    return out([receipt_dict(g, back, ctx) for g in found])
 
 
 @router.post("/purchase-orders/{po_id}/receipts/{receipt_id}/reverse")
@@ -87,7 +87,7 @@ def preview_bill(po_id: int, b: BillPreviewIn, ctx: Ctx = Depends(require("finan
 @router.get("/purchase-orders/{po_id}/bills")
 def po_bills(po_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
     """The PO's supplier bills, oldest first, with their lines."""
-    return out([bill_dict(x) for x in procurement.bills(db, ctx.tenant_id, po_id)])
+    return out([bill_dict(x, ctx) for x in procurement.bills(db, ctx.tenant_id, po_id)])
 
 
 @router.post("/purchase-orders/{po_id}/bills/{bill_id}/approve")
@@ -195,7 +195,7 @@ def create_vendor_return(po_id: int, b: VendorReturnIn, ctx: Ctx = Depends(requi
 @router.get("/purchase-orders/{po_id}/returns")
 def po_vendor_returns(po_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
     """The PO's returns to vendor, oldest first, with their lines and debit notes."""
-    return out([vendor_return_dict(r, n) for r, n in returns.po_returns(db, ctx.tenant_id, po_id)])
+    return out([vendor_return_dict(r, n, ctx=ctx) for r, n in returns.po_returns(db, ctx.tenant_id, po_id)])
 
 
 @router.post("/purchase-orders/{po_id}/returns/{return_id}/reverse")
@@ -211,7 +211,7 @@ def reverse_vendor_return(po_id: int, return_id: int, b: ReverseIn, ctx: Ctx = D
 @router.get("/vendor-returns/{return_id}")
 def get_vendor_return(return_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
     r, note, number = returns.get_return(db, ctx.tenant_id, return_id)
-    return out(vendor_return_dict(r, note, number))
+    return out(vendor_return_dict(r, note, number, ctx))
 
 
 @router.get("/debit-notes")
@@ -246,7 +246,7 @@ def supplier_advances(ctx: Ctx = Depends(require("reports.read")), db: Session =
 
 # ---- supplier payments (roadmap 1.10)
 def _payment(db: Session, ctx: Ctx):
-    return lambda p: payment_dict(p, payments.documents(db, ctx.tenant_id, [p]))
+    return lambda p: payment_dict(p, payments.documents(db, ctx.tenant_id, [p]), ctx)
 
 
 @router.post("/supplier-payments", status_code=201)
@@ -271,7 +271,7 @@ def list_supplier_payments(vendor_id: int | None = None, start: Annotated[date |
     reversed, paged."""
     found = payments.list_payments(db, ctx.tenant_id, vendor_id, start, to, status, limit, offset)
     docs = payments.documents(db, ctx.tenant_id, found)
-    return out([payment_dict(p, docs) for p in found])
+    return out([payment_dict(p, docs, ctx) for p in found])
 
 
 @router.get("/supplier-payments/{payment_id}")

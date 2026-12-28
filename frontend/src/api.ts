@@ -1,6 +1,6 @@
 import { ApiError, friendlyMessage } from "./errors";
 import type { Aging, CreditNote, CustomerAdvances, Receipt, ReceiptIn, ReceivablesLedger, SalesReturn } from "./types";
-import type { DebitNote, GoodsReceipt, OpenDocument, SupplierAdvances, SupplierPayment, SupplierPaymentIn, VendorReturn, VendorReturnIn } from "./types";
+import type { DebitNote, GoodsReceipt, OpenDocument, ReverseBody, SupplierAdvances, SupplierPayment, SupplierPaymentIn, VendorReturn, VendorReturnIn } from "./types";
 import type { Bill, BillIn, BillLineIn, BillPreview, GstSummary, CloseCheck, CompanySettings, GrniRow, ImportReport, Invoice, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss, Shipment, GstState,
   SO, StockRow, TrialBalance, Warehouse } from "./types";
 
@@ -203,8 +203,24 @@ export const api = {
   createVendorReturn: (id: number, body: VendorReturnIn, key: string) =>
     request<VendorReturn & { po: PO }>("POST", `/purchase-orders/${id}/returns`, body, key),
   poVendorReturns: (id: number) => request<VendorReturn[]>("GET", `/purchase-orders/${id}/returns`),
-  reverseVendorReturn: (id: number, ret: number, reason: string, key: string) =>
-    request<PO>("POST", `/purchase-orders/${id}/returns/${ret}/reverse`, { reason }, key),
+  reverseVendorReturn: (id: number, ret: number, body: ReverseBody, key: string) =>
+    request<PO>("POST", `/purchase-orders/${id}/returns/${ret}/reverse`, body, key),
+  // reversals in the screens (roadmap 1.11): each takes { reason, posting_date? } and an Idempotency-Key
+  reverseGoodsReceipt: (id: number, receipt: number, body: ReverseBody, key: string) =>
+    request<unknown>("POST", `/purchase-orders/${id}/receipts/${receipt}/reverse`, body, key),
+  reverseBill: (id: number, bill: number, body: ReverseBody, key: string) =>
+    request<unknown>("POST", `/purchase-orders/${id}/bills/${bill}/reverse`, body, key),
+  reverseSupplierPayment: (id: number, body: ReverseBody, key: string) =>
+    request<SupplierPayment>("POST", `/supplier-payments/${id}/reverse`, body, key),
+  takeOffSupplierAllocation: (id: number, allocation: number, body: ReverseBody, key: string) =>
+    request<SupplierPayment>("POST", `/supplier-payments/${id}/allocations/${allocation}/reverse`, body, key),
+  reverseReceipt: (id: number, body: ReverseBody, key: string) => request<Receipt>("POST", `/receipts/${id}/reverse`, body, key),
+  takeOffReceiptAllocation: (id: number, allocation: number, body: ReverseBody, key: string) =>
+    request<Receipt>("POST", `/receipts/${id}/allocations/${allocation}/reverse`, body, key),
+  reverseShipment: (id: number, shipment: number, body: ReverseBody, key: string) =>
+    request<unknown>("POST", `/sales-orders/${id}/shipments/${shipment}/reverse`, body, key),
+  reverseCompletion: (id: number, body: ReverseBody, key: string) =>
+    request<MO>("POST", `/production-orders/${id}/completion/reverse`, body, key),
   getVendorReturn: (id: number) => request<VendorReturn>("GET", `/vendor-returns/${id}`),
   listDebitNotes: () => request<DebitNote[]>("GET", `/debit-notes?${query({ limit: 200 })}`),
   getDebitNote: (id: number) => request<DebitNote>("GET", `/debit-notes/${id}`),
@@ -255,8 +271,8 @@ export const api = {
                  warehouse_id?: number; posting_date?: string }, key: string) =>
     request<SalesReturn & { order: SO }>("POST", `/sales-orders/${id}/shipments/${shipment}/returns`, body, key),
   soReturns: (id: number) => request<SalesReturn[]>("GET", `/sales-orders/${id}/returns`),
-  reverseReturn: (id: number, ret: number, reason: string, key: string) =>
-    request<SalesReturn>("POST", `/sales-orders/${id}/returns/${ret}/reverse`, { reason }, key),
+  reverseReturn: (id: number, ret: number, body: ReverseBody, key: string) =>
+    request<SalesReturn>("POST", `/sales-orders/${id}/returns/${ret}/reverse`, body, key),
   /** The credit note of one return (roadmap 1.7), with the order as it now stands. */
   issueCreditNote: (id: number, ret: number, key: string) =>
     request<CreditNote & { order: SO }>("POST", `/sales-orders/${id}/returns/${ret}/credit-note`, undefined, key),

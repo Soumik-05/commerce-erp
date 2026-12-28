@@ -134,7 +134,7 @@ def test_a_rate_or_hsn_change_on_an_item_does_not_change_an_existing_order(clien
     r = client.patch(f"/items/{w['CHIPS']}", headers=w["h"], json={"gst_rate": "18", "hsn_code": "20052000"})
     assert r.status_code == 200
     again = client.get(f"/sales-orders/{so['id']}", headers=w["h"]).json()
-    assert again == so                                                             # the line keeps 5 %, HSN 2501
+    assert again == {**so, "can_cancel": True}                    # the line keeps 5 %, HSN 2501 (can_cancel: 1.11)
     assert (again["lines"][0]["gst_rate"], again["lines"][0]["hsn_code"], again["tax_total"]) == ("5.00", "2501", "5.00")
     invoiced(client, w, so["id"])
     assert balances(client, w)["2101"] == D("-2.50")                               # posted at the frozen 5 %

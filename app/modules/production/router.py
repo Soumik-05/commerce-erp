@@ -31,12 +31,15 @@ def create_bom(b: BOMIn, ctx: Ctx = Depends(require("master.write")), db: Sessio
 @operations.get("/production-orders")
 def list_mos(status: str | None = None, limit: int = Page["limit"], offset: int = Page["offset"],
              ctx: Ctx = Depends(require("production.read")), db: Session = Depends(get_db)):
-    return out([mo_dict(r) for r in production.list_orders(db, ctx.tenant_id, status, limit, offset)])
+    found = list(production.list_orders(db, ctx.tenant_id, status, limit, offset))
+    may = production.reversible(db, ctx, found)
+    return out([mo_dict(r, r.id in may) for r in found])
 
 
 @operations.get("/production-orders/{order_id}")
 def get_mo(order_id: int, ctx: Ctx = Depends(require("production.read")), db: Session = Depends(get_db)):
-    return out(mo_dict(production.find_order(db, ctx.tenant_id, order_id)))
+    o = production.find_order(db, ctx.tenant_id, order_id)
+    return out(mo_dict(o, o.id in production.reversible(db, ctx, [o])))
 
 
 @operations.post("/production-orders", status_code=201)

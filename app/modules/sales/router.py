@@ -29,7 +29,7 @@ def list_sos(status: str | None = None, customer_id: int | None = None, limit: i
 
 @router.get("/sales-orders/{so_id}")
 def get_so(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
-    return out(so_dict(sales.find_so(db, ctx.tenant_id, so_id)))
+    return out(so_dict(sales.find_so(db, ctx.tenant_id, so_id), ctx))
 
 
 @router.post("/sales-orders", status_code=201)
@@ -86,7 +86,7 @@ def so_shipments(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Sess
     found = sales.shipments(db, ctx.tenant_id, so_id)
     invoiced = sales.shipment_invoices(db, ctx.tenant_id, [s.id for s in found])
     back = returns.returned(db, ctx.tenant_id, [l.id for s in found for l in s.lines])
-    return out([shipment_dict(s, invoiced.get(s.id), back) for s in found])
+    return out([shipment_dict(s, invoiced.get(s.id), back, ctx) for s in found])
 
 
 def _invoices(db: Session, ctx: Ctx, rows) -> list[dict]:
@@ -173,7 +173,7 @@ def so_returns(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Sessio
     """The order's returns, oldest first, with their lines and credit notes (roadmap 1.7)."""
     found = returns.order_returns(db, ctx.tenant_id, so_id)
     notes = credit_notes.notes_for_returns(db, ctx.tenant_id, [r.id for r in found])
-    return out([return_dict(r, note=notes.get(r.id)) for r in found])
+    return out([return_dict(r, note=notes.get(r.id), ctx=ctx) for r in found])
 
 
 @router.post("/sales-orders/{so_id}/returns/{return_id}/reverse")
@@ -199,7 +199,8 @@ def list_returns(start: Annotated[date | None, Query(alias="from")] = None, to: 
 def get_return(return_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
     """One sales return with its lines and its credit note."""
     found = returns.get_return(db, ctx.tenant_id, return_id)
-    return out(return_dict(*found, note=credit_notes.notes_for_returns(db, ctx.tenant_id, [return_id]).get(return_id)))
+    return out(return_dict(*found, note=credit_notes.notes_for_returns(db, ctx.tenant_id, [return_id]).get(return_id),
+                           ctx=ctx))
 
 
 @router.post("/sales-orders/{so_id}/returns/{return_id}/credit-note", status_code=201)
@@ -265,7 +266,7 @@ def reverse_so_payment(so_id: int, payment_id: int, b: ReverseIn, ctx: Ctx = Dep
 
 
 def _receipt(db: Session, ctx: Ctx):
-    return lambda r: receipt_dict(r, receipts.invoice_numbers(db, ctx.tenant_id, [r]))
+    return lambda r: receipt_dict(r, receipts.invoice_numbers(db, ctx.tenant_id, [r]), ctx)
 
 
 @router.post("/receipts", status_code=201)
@@ -290,7 +291,7 @@ def list_receipts(customer_id: int | None = None, start: Annotated[date | None, 
     reversed, paged."""
     found = receipts.list_receipts(db, ctx.tenant_id, customer_id, start, to, status, limit, offset)
     numbers = receipts.invoice_numbers(db, ctx.tenant_id, found)
-    return out([receipt_dict(r, numbers) for r in found])
+    return out([receipt_dict(r, numbers, ctx) for r in found])
 
 
 @router.get("/receipts/{receipt_id}")

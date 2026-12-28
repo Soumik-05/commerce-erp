@@ -131,7 +131,7 @@ describe("sales orders", () => {
   });
 
   it("shows what has shipped and what is left, and each shipment, on a partly shipped order", async () => {
-    const order = { ...SO, status: "partially_shipped", lines: [{ ...SO.lines[0], qty: "5.0000", shipped_qty: "2.0000", to_ship: "3.0000" }] };
+    const order = { ...SO, status: "partially_shipped", can_cancel: true, lines: [{ ...SO.lines[0], qty: "5.0000", shipped_qty: "2.0000", to_ship: "3.0000" }] };
     mockApi({ ...session(ME.sales), ...master, "GET /sales-orders/9": order, "GET /sales-orders/9/payments": [],
       "GET /sales-orders/9/invoices": [], "GET /sales-orders/9/shipments": [SHIPMENT, { ...SHIPMENT, id: 32, number: "SH-2026-27-00002", status: "reversed",
         lines: [{ ...SHIPMENT.lines[0], qty: "1.0000" }] }] });

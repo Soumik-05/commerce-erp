@@ -9,6 +9,7 @@ from sqlalchemy.orm import object_session
 from app.core.config import settings
 from app.core.schemas import Line
 from app.core.types import Amount, GstRate, Price, Qty
+from app.modules.identity import service as identity
 
 from .models import CYCLES, PAYMENT_METHODS, PO_CYCLE, BillBalance, PurchaseOrder
 
@@ -92,9 +93,11 @@ def po_dict(po, cycle: str | None = None):
                  "debited_qty": _qty(l.debited_qty)} for l in po.lines]}
 
 
-def receipt_dict(g, returned: dict | None = None):
-    """A goods receipt; with returned ({receipt line id: qty}, roadmap 1.9) each line also says what went back since."""
-    return {"id": g.id, "number": g.number, "warehouse_id": g.warehouse_id, "posting_date": g.entry_date,
+def receipt_dict(g, returned: dict | None = None, ctx=None):
+    """A goods receipt; with returned ({receipt line id: qty}, roadmap 1.9) each line also says what went back since;
+    with ctx, can_reverse (roadmap 1.11): posted, and this user may reverse its author's posting."""
+    return {**({"can_reverse": g.status == "posted" and identity.can_reverse(ctx, {g.created_by})} if ctx else {}),
+            "id": g.id, "number": g.number, "warehouse_id": g.warehouse_id, "posting_date": g.entry_date,
             "value": g.value, "status": g.status, "created_by": g.created_by, "payable_at_receipt": g.payable_at_receipt,
             "lines": [{"id": l.id, "po_line_id": l.po_line_id, "item_id": l.item_id, "qty": l.qty, "value": l.value,
                        **({"returned_qty": _qty(returned.get(l.id, 0))} if returned is not None else {})}
@@ -124,10 +127,11 @@ def tax_split(lines) -> dict:
             for k in ("cgst", "sgst", "igst")}
 
 
-def bill_dict(b):
+def bill_dict(b, ctx=None):
     """value: what is owed, net_total + tax_total (roadmap 1.4); variance compares net amounts only. paid, debited,
     balance and payment_status (roadmap 1.10): its own balance, what payments and debit notes took off it; null on a
-    held or rejected bill (nothing is owed on it)."""
+    held or rejected bill (nothing is owed on it). With ctx, can_reverse (roadmap 1.11): posted, no debit note on it,
+    and this user may reverse what its author and approver posted."""
     bal = object_session(b).scalar(select(BillBalance).where(BillBalance.tenant_id == b.tenant_id,
                                                              BillBalance.bill_id == b.id))
     from .payments import open_of, payment_status   # noqa: PLC0415 (payments imports the service, which needs these)
@@ -138,7 +142,10 @@ def bill_dict(b):
             "approved_by": b.approved_by, "lines": [bill_line_dict(l) for l in b.lines],
             "paid": _money(bal.allocated) if bal else None, "debited": _money(bal.debited) if bal else None,
             "balance": _money(open_of(bal)) if bal else None,
-            "payment_status": (payment_status(bal) if b.status == "posted" else None) if bal else None}
+            "payment_status": (payment_status(bal) if b.status == "posted" else None) if bal else None,
+            **({"can_reverse": b.status == "posted" and not any(l.debited_qty for l in b.lines)
+                and identity.can_reverse(ctx, {b.created_by} | ({b.approved_by} if b.approved_by else set()))}
+               if ctx else {})}
 
 
 def preview_dict(p: dict) -> dict:
@@ -174,9 +181,12 @@ def note_dict(n, view: dict | None = None) -> dict:
     return d
 
 
-def vendor_return_dict(r, note=None, po_number: str | None = None) -> dict:
-    """A return to vendor (roadmap 1.9) with its debit note (null when nothing it sent back was billed)."""
-    return {"id": r.id, "number": r.number, "po_id": r.po_id, **({"po_number": po_number} if po_number else {}),
+def vendor_return_dict(r, note=None, po_number: str | None = None, ctx=None) -> dict:
+    """A return to vendor (roadmap 1.9) with its debit note (null when nothing it sent back was billed); with ctx,
+    can_reverse (roadmap 1.11): posted, without a debit note, and this user may reverse its author's posting."""
+    return {**({"can_reverse": r.status == "posted" and note is None and identity.can_reverse(ctx, {r.created_by})}
+               if ctx else {}),
+            "id": r.id, "number": r.number, "po_id": r.po_id, **({"po_number": po_number} if po_number else {}),
             "vendor_id": r.vendor_id, "warehouse_id": r.warehouse_id, "posting_date": r.entry_date, "value": r.value,
             "grni_value": r.grni_value, "status": r.status, "reason": r.reason, "created_by": r.created_by,
             "lines": [{"id": l.id, "receipt_line_id": l.receipt_line_id, "po_line_id": l.po_line_id, "item_id": l.item_id,
@@ -210,21 +220,26 @@ class PayAllocateIn(BaseModel):
     posting_date: date | None = None
 
 
-def payment_dict(p, docs: dict[int, dict]) -> dict:
+def payment_dict(p, docs: dict[int, dict], ctx=None) -> dict:
     """A supplier payment (roadmap 1.10): number, supplier, date, amount, what it applies to documents (allocated), what
     it keeps as the supplier's advance (unallocated), method, reference, status, who posted it, and its allocations
     oldest first: each document (bill id and number, the PO; documents from before bills have no bill), amount
     (negative: one undone, reverses_id naming it), kind (allocation, unallocation, payment_reversal, debit_note), date,
-    and whether it still stands."""
+    and whether it still stands. With ctx (roadmap 1.11): can_reverse (posted, and this user may reverse its author's
+    posting) and each allocation's can_take_off (it stands on a posted payment, and this user may reverse it)."""
     undone = {a.reverses_id for a in p.allocations if a.reverses_id is not None}
-    return {"id": p.id, "number": p.number, "vendor_id": p.vendor_id, "payment_date": p.payment_date,
+    posted = p.status == "posted"
+    return {**({"can_reverse": posted and identity.can_reverse(ctx, {p.created_by})} if ctx else {}),
+            "id": p.id, "number": p.number, "vendor_id": p.vendor_id, "payment_date": p.payment_date,
             "amount": p.amount.quantize(CENT),
             "allocated": (p.amount - p.unallocated).quantize(CENT) if p.status == "posted" else Decimal("0.00"),
             "unallocated": p.unallocated.quantize(CENT), "method": p.method, "reference": p.reference,
             "status": p.status, "created_by": p.created_by,
             "allocations": [{"id": a.id, "balance_id": a.balance_id, **docs.get(a.balance_id, {}),
                              "amount": a.amount.quantize(CENT), "kind": a.kind, "allocation_date": a.allocation_date,
-                             "reverses_id": a.reverses_id, "standing": a.kind == "allocation" and a.id not in undone}
+                             "reverses_id": a.reverses_id, "standing": a.kind == "allocation" and a.id not in undone,
+                             **({"can_take_off": posted and a.kind == "allocation" and a.id not in undone
+                                 and identity.can_reverse(ctx, {a.created_by})} if ctx else {})}
                             for a in sorted(p.allocations, key=lambda a: a.id)]}
 
 

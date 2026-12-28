@@ -4,6 +4,30 @@ Multi-tenant ERP for a small manufacturer: **buy -> make -> sell -> books**.
 FastAPI + SQLAlchemy 2 + PostgreSQL. The full test suite runs on PostgreSQL, with every trigger and constraint live
 (locally and in CI); SQLite runs a quick local subset without triggers.
 
+## What the ERP does (Phase 1)
+- **Purchasing**: purchase orders with approval (never one's own); goods receipts into a warehouse; supplier bills
+  matched to the order and the receipts (three-way match), held for approval beyond the company's price limits; goods
+  received not billed (GRNI) and payables reports that equal their accounts.
+- **Paying suppliers**: supplier payments (`PV-26-27-000001`) applied to chosen bills or oldest due first, the rest
+  kept as the supplier's advance; returns to vendor (`RV-...`) with their debit notes (`DN-...`), which take the bill
+  price and its input GST off what is owed.
+- **Making**: bills of materials and production orders that take the materials out at their moving-average cost and
+  put the output in at what they cost; stock per item and warehouse, with reservations for confirmed sales orders and non-sellable (quarantine)
+  warehouses.
+- **Order to cash**: sales orders shipped in one or more shipments; one tax invoice per shipment (`INV-26-27-000001`,
+  numbered per company and financial year); customer receipts (`RC-...`) applied to invoices, the rest kept as the
+  customer's advance and refundable (`RF-...`); sales returns (`SR-...`) with their credit notes (`CN-...`).
+- **GST**: an HSN code and rate per item; CGST and SGST, or IGST, by place of supply, frozen on every order, bill,
+  invoice and note line; input and output tax accounts and a GST summary that checks each total against its account.
+- **Receivables**: AR aging as of any date, per customer and per invoice, also as CSV, equal to receivables and
+  customer advances in the books.
+- **Books you can trust**: double entry checked by the database; append-only stock ledger, journal and audit log;
+  every correction a reversing document, never an edit; business dates in the company's time zone; month-end close
+  after checks; idempotency keys on every posting.
+- **Reversals in the screens**: a reason, an optional date and one button per document, shown only to someone who
+  may reverse it (never their own posting unless an admin), with every refusal explained in plain language.
+- **Access**: separate companies on one installation, roles, two-factor sign-in for admins and approvers, rate limits.
+
 ## Flow
 PO (draft -> approved -> received) -> stock ledger + `Dr Inventory / Cr GRNI`; supplier bill against received lines
 `Dr GRNI / Cr AP` (price difference to Purchase Price Variance); supplier payment `Dr AP / Cr Cash`.
@@ -297,6 +321,24 @@ partially shipped one (see "Sales invoices"); a shipped order is not cancelled (
 - The migration turns every earlier per-PO payment into a payment document applied oldest due first (reversed ones
   reversed on their date) and refuses, changing nothing, data it cannot place.
 
+## Reversals in the screens (roadmap 1.11)
+- Every reversible document a screen reads says whether the user reading it may reverse it: `can_reverse` on goods
+  receipts (`GET /purchase-orders/{id}/receipts`), supplier bills (`GET /purchase-orders/{id}/bills`), returns to
+  vendor (`GET /purchase-orders/{id}/returns`, `GET /vendor-returns/{id}`), supplier payments, customer receipts,
+  shipments (`GET /sales-orders/{id}/shipments`), sales returns and production orders (`GET /production-orders`,
+  `GET /production-orders/{id}`); `can_take_off` on each allocation of a supplier payment or customer receipt;
+  `can_cancel` on `GET /sales-orders/{id}`. The server computes them from the same rules the reversal applies:
+  posting.reverse (cancel: sales.write), the document's state (posted, not reversed; no debit or credit note on a
+  return or bill; a shipment not invoiced; an order not yet shipped whole) and `identity.may_reverse` (never one's own
+  posting unless an admin; a posting with no recorded author only by an admin), which `ensure_may_reverse` also uses.
+  What the flag does not foresee (stock used since, a bill or payment on the document) stays the endpoint's 409.
+- The screens show a "Reverse…", "Take off…" or "Cancel…" button only when the flag is true. One dialog asks for a
+  reason (3 to 500 characters) and an optional date (not for a cancel, which posts nothing), keeps one Idempotency-Key
+  per document, reason and date until the server says yes (a retry or double click never reverses twice), reloads the
+  page after, and shows every refusal in plain language with the server's own words under it.
+- `tests/core/test_reversal_messages.py` collects every 403, 409 and 422 message the reversal, cancel and take-off
+  paths raise and fails unless `frontend/src/errors.ts` has a sentence for it.
+
 ## Business dates
 Every journal entry and stock movement has a business date, `entry_date`: the company's own date when it was posted,
 in its time zone (`finance_settings.timezone`, `Asia/Kolkata` unless changed; no endpoint changes it yet), kept apart
@@ -455,7 +497,7 @@ supplier bill against the PO's received lines moves it to payables, and only bil
 - A reversal restores stock, value and books exactly; nothing is reversed twice; nobody but an admin reverses their own
   posting (database triggers check every reversal row and entry too).
 
-## Security hardening (red-teamed: 41 attacks, all blocked; see redteam_probe.py)
+## Security hardening (red-teamed: 61 attacks, all blocked; see redteam_probe.py)
 - `python redteam_probe.py` (CI runs it; it must end "SUMMARY: 0 of 41 probes succeeded as attacks") signs up its own
   companies on a throwaway SQLite database in production mode. Attacks 37-41 (roadmap 1.4): GST rates of -1, 41 or 3
   decimals, a GSTIN with a wrong check character, changing another company's item or partner, changing an item's rate
@@ -913,7 +955,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
 
 ## Known gaps (still not a finished product)
 - Supplier payments: no TDS deducted at payment and no cash refund of a supplier advance (R32); customer receipts: no
-  TDS receivable or short-payment write-off (R28). Reversals have no buttons in the screens (1.11).
+  TDS receivable or short-payment write-off (R28).
 - Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version. Base images are pinned
   by exact version and digest, and Dependabot proposes updates weekly (`.github/dependabot.yml`; minor and patch
   grouped per ecosystem). It proposes no major upgrade, nor a minor one of Python (a new language release) or of the
@@ -925,9 +967,7 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
 - No connection pooler or replica. Backups are nightly logical dumps plus WAL archiving for point-in-time recovery
   ("Operations": `db/postgresql.archiving.conf`, drilled by `scripts/pitr_drill.sh`, which CI runs).
 - No SSO.
-- No return documents (stock that may already have been used is not reversed: a return to vendor, roadmap 1.9; an
-  invoiced order needs a credit note, 1.7), invoices per shipment (1.5; the unshipped rest of an order is not
-  cancelled), stock transfers between warehouses, multi-currency;
+- No value-only credit or debit notes, stock write-offs (R29), stock transfers between warehouses, multi-currency;
   GST: no compensation cess, reverse charge, e-invoicing (IRN), e-way bills, GSTR filing, marketplace TCS, exports
   or SEZ supplies, input tax set-off or several GSTINs per company; prices are exclusive of GST (roadmap 1.4).
 - No AI layer yet. No monitoring beyond health check and logs. No load testing.
