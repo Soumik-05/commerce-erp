@@ -94,10 +94,10 @@ def test_a_receipt_owes_grni_and_a_matched_bill_moves_it_to_payables(client, w):
         "net_total": "1400.00", "tax_total": "0.00", "supply": None, "cgst_total": "0.00", "sgst_total": "0.00",
         "igst_total": "0.00", "lines": [
             {"po_line_id": lines[w["steel"]], "item_id": w["steel"], "qty": "100.0000", "unit_price": "10.00",
-             "value": "1000.00", "grni_value": "1000.00", "held_for": [], "hsn_code": None, "gst_rate": "0.00",
+             "value": "1000.00", "grni_value": "1000.00", "held_for": [], "hsn_code": None, "debited_qty": "0.0000", "gst_rate": "0.00",
              "cgst": "0.00", "sgst": "0.00", "igst": "0.00"},
             {"po_line_id": lines[w["bolt"]], "item_id": w["bolt"], "qty": "400.0000", "unit_price": "1.00",
-             "value": "400.00", "grni_value": "400.00", "held_for": [], "hsn_code": None, "gst_rate": "0.00",
+             "value": "400.00", "grni_value": "400.00", "held_for": [], "hsn_code": None, "debited_qty": "0.0000", "gst_rate": "0.00",
              "cgst": "0.00", "sgst": "0.00", "igst": "0.00"}]}
     b = balances(client, w["h"])
     assert (b["1200"], b["2200"], b["2000"], b["5100"]) == (1400, 0, -1400, 0)
@@ -660,7 +660,8 @@ def test_payables_list_open_bills_oldest_due_paid_first_and_equal_the_account(cl
     row = lambda po, vendor, name, kind, b_, date, due, late, amount, paid, open_: {
         "vendor_id": vendor, "vendor": name, "po_id": po["id"], "po_number": po["number"], "kind": kind,
         "bill_id": b_ and b_["id"], "number": b_ and b_["number"], "vendor_ref": b_ and b_["vendor_ref"],
-        "date": date, "due_date": due, "days_overdue": late, "amount": amount, "paid": paid, "open": open_}
+        "date": date, "due_date": due, "days_overdue": late, "amount": amount, "debited": "0.00", "paid": paid,
+        "open": open_}
     report = payables(client, acct)
     assert report["lines"] == [
         row(b, slow, "Slow Steel", "bill", b2, "2026-12-05", "2026-12-10", 3, "400.00", "0.00", "400.00"),

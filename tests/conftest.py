@@ -531,6 +531,15 @@ def one_of_each(client, w, day) -> dict[str, tuple[str, dict]]:
         return (path, body) if not post_it else (so, post(path, {**body, **at}))
 
     so_back, ret = returned(True)
+
+    def to_vendor(bill_it):                                   # roadmap 1.9: a received PO, billed or not, and its return
+        po, _ = bought(True)
+        if bill_it:
+            bill_received(client, w, po["id"], day)
+        [g] = client.get(f"/purchase-orders/{po['id']}/receipts", headers=w["h"]).json()
+        return (f"/purchase-orders/{po['id']}/returns",
+                {"lines": [{"receipt_line_id": g["lines"][0]["id"], "qty": "1"}], "reason": "wrong grade"})
+
     advance = post("/receipts", {"customer_id": w["cust"], "amount": "100", "method": "bank", "allocations": [],
                                  "receipt_date": day})
     return {"PO receipt": (f"/purchase-orders/{pending['id']}/receive", receipt),
@@ -543,7 +552,9 @@ def one_of_each(client, w, day) -> dict[str, tuple[str, dict]]:
             "customer payment": (f"/sales-orders/{sold('ship', 'invoice')}/payments", {"amount": "100"}),
             "sales return": returned(False),
             "credit note": (f"/sales-orders/{so_back}/returns/{ret['id']}/credit-note", {}),
-            "refund": (f"/receipts/{advance['id']}/refunds", {"amount": "40", "method": "bank", "reason": "advance back"})}
+            "refund": (f"/receipts/{advance['id']}/refunds", {"amount": "40", "method": "bank", "reason": "advance back"}),
+            "return to vendor": to_vendor(False),
+            "debit note": to_vendor(True)}
 
 
 def assert_shipments_match_postings():
@@ -624,6 +635,65 @@ def assert_receipts_reconcile():
                           OR round(coalesce((SELECT sum(l.credit - l.debit) FROM journal_lines l JOIN accounts a ON a.id = l.account_id
                                        WHERE a.tenant_id = t.id AND a.code = '2300'), 0), 2)
                           <> round(coalesce((SELECT sum(r.unallocated) FROM customer_receipts r WHERE r.tenant_id = t.id), 0), 2)""") == []
+
+
+def assert_vendor_returns_reconcile():
+    """Roadmap 1.9, in the test's database: every VENDOR_RETURN stock movement and journal entry that is not a reversal
+    is exactly one return's (a line's ledger_id, a return's entry_id, of the same PO and company), every DEBIT_NOTE
+    entry exactly one debit note's; a return is reversed exactly when its entry and movements are, never with a debit
+    note; a return's value and GRNI value are its lines', a note's totals its lines' and its cost what its return's lines
+    sent back billed; every PO line's returned_qty and debited_qty and every bill line's debited_qty are what posted
+    returns and debit notes hold; every PO's debited and advanced are its notes'; and per company 1500 Supplier Advances
+    is what the notes advanced and 2000 Accounts Payable what the POs owe (billed - paid - debited). Amounts are compared
+    rounded to 2 dp (SQLite sums Numeric as floats)."""
+    from app.core.db import engine
+    q = lambda c, sql: c.execute(sa.text(sql)).all()
+    with engine.connect() as c:
+        assert q(c, """SELECT m.id FROM stock_ledger m WHERE m.ref_type = 'VENDOR_RETURN' AND m.reverses_id IS NULL
+                       AND (SELECT count(*) FROM vendor_return_lines l JOIN vendor_returns r ON r.id = l.return_id
+                            WHERE l.ledger_id = m.id AND r.po_id = m.ref_id AND r.tenant_id = m.tenant_id) != 1""") == []
+        assert q(c, """SELECT e.id FROM journal_entries e WHERE e.ref_type = 'VENDOR_RETURN' AND e.reverses_id IS NULL
+                       AND (SELECT count(*) FROM vendor_returns r WHERE r.entry_id = e.id AND r.po_id = e.ref_id
+                            AND r.tenant_id = e.tenant_id) != 1""") == []
+        assert q(c, """SELECT e.id FROM journal_entries e WHERE e.ref_type = 'DEBIT_NOTE' AND (e.reverses_id IS NOT NULL
+                       OR (SELECT count(*) FROM supplier_debit_notes n WHERE n.entry_id = e.id AND n.po_id = e.ref_id
+                           AND n.tenant_id = e.tenant_id) != 1)""") == []
+        assert q(c, """SELECT r.id FROM vendor_returns r
+                       WHERE (r.status = 'reversed') != (r.entry_id IS NOT NULL AND EXISTS (SELECT 1 FROM journal_entries x
+                                                          WHERE x.reverses_id = r.entry_id))
+                          OR EXISTS (SELECT 1 FROM vendor_return_lines l WHERE l.return_id = r.id AND (r.status = 'reversed')
+                                     != EXISTS (SELECT 1 FROM stock_ledger x WHERE x.reverses_id = l.ledger_id))
+                          OR (r.status = 'reversed' AND EXISTS (SELECT 1 FROM supplier_debit_notes n WHERE n.return_id = r.id))
+                          OR round(r.value, 2) <> round((SELECT sum(l.value) FROM vendor_return_lines l WHERE l.return_id = r.id), 2)
+                          OR round(r.grni_value, 2) <> round((SELECT sum(l.grni_value) FROM vendor_return_lines l
+                                                              WHERE l.return_id = r.id), 2)
+                          OR (r.entry_id IS NULL) != NOT EXISTS (SELECT 1 FROM vendor_return_lines l
+                                                                 WHERE l.return_id = r.id AND l.unbilled_qty > 0)""") == []
+        assert q(c, """SELECT n.id FROM supplier_debit_notes n
+                       WHERE round(n.total, 2) <> round((SELECT sum(l.value + l.cgst + l.sgst + l.igst)
+                                                         FROM supplier_debit_note_lines l WHERE l.note_id = n.id), 2)
+                          OR round(n.cost, 2) <> round((SELECT sum(l.cost) FROM supplier_debit_note_lines l WHERE l.note_id = n.id), 2)
+                          OR round(n.cost, 2) <> round((SELECT sum(l.value - l.unbilled_value) FROM vendor_return_lines l
+                                                        WHERE l.return_id = n.return_id), 2)""") == []
+        assert q(c, """SELECT l.id FROM po_lines l
+                       WHERE l.returned_qty != coalesce((SELECT sum(rl.qty) FROM vendor_return_lines rl
+                             JOIN vendor_returns r ON r.id = rl.return_id WHERE rl.po_line_id = l.id AND r.status = 'posted'), 0)
+                          OR l.debited_qty != coalesce((SELECT sum(nl.qty) FROM supplier_debit_note_lines nl
+                                                        WHERE nl.po_line_id = l.id), 0)""") == []
+        assert q(c, """SELECT b.id FROM supplier_bill_lines b WHERE b.debited_qty != coalesce((SELECT sum(nl.qty)
+                       FROM supplier_debit_note_lines nl WHERE nl.bill_line_id = b.id), 0)""") == []
+        assert q(c, """SELECT p.id FROM purchase_orders p
+                       WHERE round(p.debited, 2) <> round(coalesce((SELECT sum(n.ap_amount) FROM supplier_debit_notes n
+                                                                    WHERE n.po_id = p.id), 0), 2)
+                          OR round(p.advanced, 2) <> round(coalesce((SELECT sum(n.advance_amount) FROM supplier_debit_notes n
+                                                                     WHERE n.po_id = p.id), 0), 2)""") == []
+        balance = """round(coalesce((SELECT sum(l.debit - l.credit) FROM journal_lines l JOIN accounts a ON a.id = l.account_id
+                     WHERE a.tenant_id = t.id AND a.code = '{code}'), 0), 2)"""
+        assert q(c, f"""SELECT t.id FROM tenants t
+                        WHERE {balance.format(code='1500')} <> round(coalesce((SELECT sum(n.advance_amount)
+                              FROM supplier_debit_notes n WHERE n.tenant_id = t.id), 0), 2)
+                           OR -{balance.format(code='2000')} <> round(coalesce((SELECT sum(p.billed - p.paid - p.debited)
+                              FROM purchase_orders p WHERE p.tenant_id = t.id), 0), 2)""") == []
 
 
 def po(client, w, price="10", qty="2", h=None):

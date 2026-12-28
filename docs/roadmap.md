@@ -588,6 +588,15 @@ date = invoice date + customer credit days).
 the item has left that warehouse since) cannot be reversed, so goods sent back to a supplier, or a receipt found wrong
 after its stock moved on, are corrected by a return-to-vendor document against the PO: it takes the quantity out of
 stock and reduces what is owed to the supplier. Its valuation, postings and acceptance are decided before coding.
+- Decided 2026-12-28 (design-1.9, with the answers to its Q1 and Q2): a return document `RV-26-27-000001` against the
+  PO's goods receipt lines (never more than received less earlier returns), from any warehouse of the company (a
+  quarantine too) at that warehouse's moving-average cost, never reserved stock; the unbilled part first, Dr 2200 at
+  the receipt price / Cr 1200, billable = received - returned; the billed part a debit note `DN-26-27-000001` raised by
+  the return, Dr 2000 at the bill price and the input GST in proportion in the bill's split, beyond what is owed Dr
+  1500 Supplier Advances; every difference between cost and price to 5100; after 30 November following the bill's
+  financial year value-only (no GST reversed); debit notes stand (their return and bills are not reversed); returns
+  against receipts from before bills refused; the supplier's credit note number recorded once (R31).
+- Status: done (2026-12-29). Commit "Returns to vendor and supplier debit notes (1.9)" (attacks 55 to 57).
 
 **1.10 Supplier payment allocation.** Decided 2026-12-14 (with 0.2.8): a supplier payment is recorded per PO today, so
 the payables list applies it to the PO's oldest-due documents first. A payment document allocated to one or more

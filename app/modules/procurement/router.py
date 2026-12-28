@@ -10,8 +10,10 @@ from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
 from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
+from . import returns
 from . import service as procurement
-from .schemas import BillIn, BillPreviewIn, Cycle, POIn, ReasonIn, ReceiveIn, bill_dict, po_dict, preview_dict, receipt_dict
+from .schemas import (BillIn, BillPreviewIn, Cycle, POIn, ReasonIn, ReceiveIn, SupplierCreditIn, VendorReturnIn, bill_dict,
+                      note_dict, po_dict, preview_dict, receipt_dict, vendor_return_dict)
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
@@ -170,3 +172,69 @@ def payables(ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(
     """What is owed to suppliers per bill (and receipts from before bills), payments applied oldest due first, with
     due dates and days overdue; total equals the 2000 balance."""
     return out(procurement.payables(db, ctx.tenant_id))
+
+
+# ---- returns to vendor and supplier debit notes (roadmap 1.9)
+@router.post("/purchase-orders/{po_id}/returns", status_code=201)
+def create_vendor_return(po_id: int, b: VendorReturnIn, ctx: Ctx = Depends(require("purchase.write")),
+                         db: Session = Depends(get_db), key: str | None = Idem):
+    """Goods sent back to the supplier against the PO's goods receipt lines, from the warehouse given (default the
+    receipts' own) at its average cost: the part not yet billed clears GRNI, the billed part raises a debit note (in
+    the answer). 409 "Return exceeds what this receipt line received less earlier returns", "Insufficient stock", a
+    quantity on a held bill, a reversed receipt or one from before bills; 422 a line not on the PO's receipts."""
+    return _run(db, ctx, key, f"po.return.{po_id}", lambda: returns.create_return(
+        db, ctx, po_id, [l.model_dump() for l in b.lines], b.reason, b.warehouse_id, b.posting_date),
+        lambda r: {**vendor_return_dict(r[0], r[1], r[2].number), "po": po_dict(r[2])},
+        b.model_dump_json(exclude_none=True))
+
+
+@router.get("/purchase-orders/{po_id}/returns")
+def po_vendor_returns(po_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
+    """The PO's returns to vendor, oldest first, with their lines and debit notes."""
+    return out([vendor_return_dict(r, n) for r, n in returns.po_returns(db, ctx.tenant_id, po_id)])
+
+
+@router.post("/purchase-orders/{po_id}/returns/{return_id}/reverse")
+def reverse_vendor_return(po_id: int, return_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posting.reverse")),
+                          db: Session = Depends(get_db), key: str | None = Idem):
+    """Undoes a return without a debit note (never one's own unless admin): the stock comes back, GRNI is open again.
+    409 "This return has a debit note: it stands"."""
+    return _run(db, ctx, key, f"po.return.reverse.{po_id}.{return_id}",
+                lambda: returns.reverse_return(db, ctx, po_id, return_id, b.reason, b.posting_date), po_dict,
+                b.model_dump_json(exclude_none=True))
+
+
+@router.get("/vendor-returns/{return_id}")
+def get_vendor_return(return_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
+    r, note, number = returns.get_return(db, ctx.tenant_id, return_id)
+    return out(vendor_return_dict(r, note, number))
+
+
+@router.get("/debit-notes")
+def list_debit_notes(limit: int = Page["limit"], offset: int = Page["offset"],
+                     ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
+    """The company's supplier debit notes, newest first, as printed."""
+    return out([note_dict(v["note"], v) for v in returns.list_notes(db, ctx.tenant_id, limit, offset)])
+
+
+@router.get("/debit-notes/{note_id}")
+def get_debit_note(note_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
+    """One debit note as printed: its lines with their bills, the supplier and the company."""
+    v = returns.get_note(db, ctx.tenant_id, note_id)
+    return out(note_dict(v["note"], v))
+
+
+@router.post("/debit-notes/{note_id}/supplier-credit-note")
+def record_supplier_credit(note_id: int, b: SupplierCreditIn, ctx: Ctx = Depends(require("finance.write")),
+                           db: Session = Depends(get_db), key: str | None = Idem):
+    """Records the supplier's own credit note number on the debit note, once (409 after)."""
+    return _run(db, ctx, key, f"debit_note.credit.{note_id}",
+                lambda: returns.record_supplier_credit(db, ctx, note_id, b.ref), lambda v: note_dict(v["note"], v),
+                b.model_dump_json(exclude_none=True))
+
+
+@reports.get("/supplier-advances")
+def supplier_advances(ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
+    """What suppliers owe back: per debit note, what it took off beyond what its PO still owed; the total equals 1500
+    Supplier Advances (matches)."""
+    return out(returns.supplier_advances(db, ctx.tenant_id))

@@ -240,6 +240,35 @@ partially shipped one (see "Sales invoices"); a shipped order is not cancelled (
 - Short payments, TDS and marketplace commissions age as open until write-offs exist (R28). Credit limits and stopping
   supply to customers far past due are not part of it.
 
+## Returns to vendor and debit notes (roadmap 1.9)
+- `POST /purchase-orders/{id}/returns` (purchase.write, Idempotency-Key):
+  `{lines: [{receipt_line_id, qty}], reason, warehouse_id?, posting_date?}` sends goods back to the supplier against
+  the PO's posted goods receipt lines, numbered `RV-26-27-000001` per company and financial year. A line never takes
+  more than its receipt line less earlier returns (409, also a database trigger); receipts from before supplier bills
+  (payable at receipt) are refused.
+- **Stock** leaves from `warehouse_id` (default the receipts' own; any warehouse of the company, a non-sellable
+  quarantine too) at that warehouse's moving-average cost, only from available stock (never reserved: 409
+  "Insufficient stock").
+- **Not billed yet** (each line's quantity is first the PO line's unbilled part): Dr 2200 GRNI at the receipt price
+  (the line's share of what is open in GRNI) / Cr 1200 at cost, the difference to 5100 Purchase Price Variance
+  (`VENDOR_RETURN`, ref the PO). What may be billed becomes received - returned - (billed - debited).
+- **Billed**: the return raises its debit note `DN-26-27-000001` in the same transaction, against the PO's posted bill
+  lines newest bill first (409 while the quantity is still on a held bill): Dr 2000 at the bill price plus the input
+  GST in proportion (the note completing a bill line takes what is left of it), and beyond what the PO still owes Dr
+  1500 Supplier Advances (money the supplier owes back; roadmap 1.10 allocates it) / Cr 1200 at cost / Cr 1401-1403 in
+  the bill's CGST/SGST/IGST split, the difference to 5100 (`DEBIT_NOTE`, ref the PO). After 30 November following the
+  bill's financial year a line is value-only: it takes only the net amount off and reverses no GST (`gst_reversed`
+  false, and the note's `gst_note` says why).
+- A supplier is paid at most billed - debited - paid; the payables list shows each bill's `debited`;
+  `GET /reports/supplier-advances` lists what suppliers owe back and equals 1500 (`matches`); the GST summary lists
+  debit notes (`debit_notes`, `input_net`) and still checks every total against its account.
+- Debit notes stand: a return with one, and a bill with one, are not reversed (409). A return without one is reversed
+  whole (`POST .../returns/{rid}/reverse`, posting.reverse, never one's own unless admin): its stock comes back at the
+  value it left with and GRNI is open again. A receipt with returns is not reversed (409).
+- `GET /purchase-orders/{id}/returns`, `GET /vendor-returns/{id}`, `GET /debit-notes`, `GET /debit-notes/{id}` (as
+  printed: supplier, company, bills) and `POST /debit-notes/{id}/supplier-credit-note` `{ref}` (finance.write: the
+  supplier's own credit note number, recorded once; R31).
+
 ## Business dates
 Every journal entry and stock movement has a business date, `entry_date`: the company's own date when it was posted,
 in its time zone (`finance_settings.timezone`, `Asia/Kolkata` unless changed; no endpoint changes it yet), kept apart

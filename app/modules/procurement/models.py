@@ -14,13 +14,17 @@ PO_STATUSES = ("draft", "approved", "partially_received", "received", "rejected"
 
 class PurchaseOrder(Base):
     """billed: what the supplier may be paid, from posted bills (0.2.7) and from receipts posted before bills existed
-    (they credited AP; the migration counted them as billed). paid never exceeds it."""
+    (they credited AP; the migration counted them as billed). debited: what debit notes (roadmap 1.9) took off what is
+    owed; advanced: what they came to beyond it once the bills were paid, money the supplier owes back (1500 Supplier
+    Advances). paid + debited never exceeds billed."""
     __tablename__ = "purchase_orders"
     __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("purchase_orders"),
                       one_of("purchase_orders", "status", PO_STATUSES), tfk("purchase_orders", "created_by", "users"),
                       tfk("purchase_orders", "approved_by", "users"),
                       tfk("purchase_orders", "vendor_id", "partners"),
                       CheckConstraint("paid >= 0 AND paid <= billed", name="ck_purchase_orders_paid"),
+                      pg_check("debited >= 0 AND advanced >= 0 AND paid + debited <= billed",
+                               name="ck_purchase_orders_debited"),
                       Index("ix_po_tenant_status", "tenant_id", "status"),
                       Index("ix_po_vendor_approved", "tenant_id", "vendor_id", "approved_at"))
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -31,6 +35,8 @@ class PurchaseOrder(Base):
     total: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
     paid: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")  # supplier payments
     billed: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")
+    debited: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")    # debit notes, off AP
+    advanced: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")   # beyond it, to 1500
     created_by: Mapped[int] = mapped_column(Integer)
     approved_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -40,10 +46,16 @@ class PurchaseOrder(Base):
 
 class POLine(Base):
     """billed_qty: the quantity on posted and held bills, and received before bills existed; never above received_qty
-    (a bill takes only received, unbilled quantity, and a receipt whose quantity is billed is not reversed)."""
+    (a bill takes only received, unbilled quantity, and a receipt whose quantity is billed is not reversed).
+    returned_qty (roadmap 1.9): sent back to the supplier by posted returns; debited_qty: the part of it that was billed,
+    taken off its bills by debit notes. What may still be billed: received - returned - (billed - debited)."""
     __tablename__ = "po_lines"
     __table_args__ = (CheckConstraint("qty > 0", name="ck_po_qty"), CheckConstraint("unit_price >= 0", name="ck_po_price"),
                       CheckConstraint("billed_qty >= 0 AND billed_qty <= received_qty", name="ck_po_lines_billed"),
+                      CheckConstraint("returned_qty >= 0 AND returned_qty <= received_qty AND debited_qty >= 0 AND "
+                                      "debited_qty <= returned_qty AND debited_qty <= billed_qty",
+                                      name="ck_po_lines_returned"),
+                      pg_check("billed_qty - debited_qty <= received_qty - returned_qty", name="ck_po_lines_billable"),
                       tfk("po_lines", "po_id", "purchase_orders"), tfk("po_lines", "item_id", "items"),
                       Index("ix_po_lines_po", "po_id"), tenant_unique("po_lines"))
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -54,6 +66,8 @@ class POLine(Base):
     unit_price: Mapped[Decimal] = mapped_column(Money)
     received_qty: Mapped[Decimal] = mapped_column(Qty, default=Decimal("0"))
     billed_qty: Mapped[Decimal] = mapped_column(Qty, default=Decimal("0"), server_default="0")
+    returned_qty: Mapped[Decimal] = mapped_column(Qty, default=Decimal("0"), server_default="0")
+    debited_qty: Mapped[Decimal] = mapped_column(Qty, default=Decimal("0"), server_default="0")
 
 
 class GoodsReceipt(Base):
@@ -92,7 +106,7 @@ class GoodsReceiptLine(Base):
                       tfk("goods_receipt_lines", "po_line_id", "po_lines"),
                       tfk("goods_receipt_lines", "item_id", "items"),
                       tfk("goods_receipt_lines", "ledger_id", "stock_ledger"),
-                      Index("ix_goods_receipt_lines_receipt", "receipt_id"))
+                      Index("ix_goods_receipt_lines_receipt", "receipt_id"), tenant_unique("goods_receipt_lines"))
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(Integer)
     receipt_id: Mapped[int] = mapped_column(Integer)
@@ -154,15 +168,17 @@ class SupplierBill(Base):
 
 class SupplierBillLine(Base):
     """What a bill charges for one PO line: quantity, unit price and value (qty x price, 2 dp); grni_value is the
-    received value it cleared from GRNI when the bill posted. held_for: the price limits it broke (comma separated)."""
+    received value it cleared from GRNI when the bill posted. held_for: the price limits it broke (comma separated).
+    debited_qty (roadmap 1.9): what debit notes took off it, never more than its quantity."""
     __tablename__ = "supplier_bill_lines"
     __table_args__ = (CheckConstraint("qty > 0", name="ck_supplier_bill_lines_qty"),
                       CheckConstraint("unit_price >= 0", name="ck_supplier_bill_lines_price"),
+                      CheckConstraint("debited_qty >= 0 AND debited_qty <= qty", name="ck_supplier_bill_lines_debited"),
                       UniqueConstraint("bill_id", "po_line_id"),
                       tfk("supplier_bill_lines", "bill_id", "supplier_bills"),
                       tfk("supplier_bill_lines", "po_line_id", "po_lines"),
                       tfk("supplier_bill_lines", "item_id", "items"),
-                      Index("ix_supplier_bill_lines_po_line", "tenant_id", "po_line_id"),
+                      Index("ix_supplier_bill_lines_po_line", "tenant_id", "po_line_id"), tenant_unique("supplier_bill_lines"),
                       CheckConstraint("(gst_rate IS NULL) = (cgst IS NULL) AND (gst_rate IS NULL) = (sgst IS NULL) AND "
                                       "(gst_rate IS NULL) = (igst IS NULL)", name="ck_supplier_bill_lines_gst"),
                       CheckConstraint("gst_rate >= 0 AND gst_rate <= 40", name="ck_supplier_bill_lines_gst_rate"),
@@ -186,6 +202,159 @@ class SupplierBillLine(Base):
     cgst: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
     sgst: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
     igst: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    debited_qty: Mapped[Decimal] = mapped_column(Qty, default=Decimal("0"), server_default="0")
+
+
+RETURN_STATUSES = ("posted", "reversed")
+
+
+class VendorReturn(Base):
+    """Goods sent back to the supplier against a PO's goods receipt lines (roadmap 1.9): numbered RV-26-27-000001 per
+    company and financial year, dated, from one warehouse of the company (any, a non-sellable quarantine included), at
+    that warehouse's moving-average cost (value). The part not yet billed clears GRNI at the receipt price (grni_value)
+    by its own entry (VENDOR_RETURN, ref the PO: Dr 2200 / Cr 1200, the difference to 5100; none when every unit was
+    billed); the billed part raises its debit note. Reversed whole, once, only without a debit note (status reversed);
+    otherwise never changed (a trigger)."""
+    __tablename__ = "vendor_returns"
+    __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("vendor_returns"),
+                      UniqueConstraint("entry_id", name="uq_vendor_returns_entry_id"),
+                      one_of("vendor_returns", "status", RETURN_STATUSES),
+                      CheckConstraint("value >= 0 AND grni_value >= 0", name="ck_vendor_returns_value"),
+                      tfk("vendor_returns", "po_id", "purchase_orders"), tfk("vendor_returns", "vendor_id", "partners"),
+                      tfk("vendor_returns", "warehouse_id", "warehouses"), tfk("vendor_returns", "entry_id", "journal_entries"),
+                      tfk("vendor_returns", "created_by", "users"),
+                      Index("ix_vendor_returns_po", "tenant_id", "po_id"), Index("ix_vendor_returns_date", "tenant_id", "entry_date"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    number: Mapped[str] = mapped_column(String(16))
+    po_id: Mapped[int] = mapped_column(Integer)
+    vendor_id: Mapped[int] = mapped_column(Integer)
+    warehouse_id: Mapped[int] = mapped_column(Integer)
+    entry_date: Mapped[date] = mapped_column(Date)             # its business date
+    value: Mapped[Decimal] = mapped_column(Value)              # the stock cost that left
+    grni_value: Mapped[Decimal] = mapped_column(Money)         # GRNI cleared by the part not yet billed
+    entry_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(10), default="posted")
+    reason: Mapped[str] = mapped_column(String(200))
+    created_by: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    lines: Mapped[list["VendorReturnLine"]] = relationship(cascade="all, delete-orphan", order_by="VendorReturnLine.id")
+
+
+class VendorReturnLine(Base):
+    """What a return sent back of one goods receipt line (append-only): never more than the receipt line less its other
+    posted returns, of its PO line and item (a database trigger), at the warehouse's average cost (value), and the stock
+    movement that took it out. unbilled_qty of it was not billed yet: it cleared grni_value from GRNI, its cost
+    unbilled_value; the rest is on the return's debit note."""
+    __tablename__ = "vendor_return_lines"
+    __table_args__ = (CheckConstraint("qty > 0 AND value >= 0", name="ck_vendor_return_lines_qty"),
+                      CheckConstraint("unbilled_qty >= 0 AND unbilled_qty <= qty AND unbilled_value >= 0 AND "
+                                      "unbilled_value <= value AND grni_value >= 0", name="ck_vendor_return_lines_unbilled"),
+                      UniqueConstraint("return_id", "receipt_line_id"),
+                      UniqueConstraint("ledger_id", name="uq_vendor_return_lines_ledger_id"),
+                      tfk("vendor_return_lines", "return_id", "vendor_returns"),
+                      tfk("vendor_return_lines", "receipt_line_id", "goods_receipt_lines"),
+                      tfk("vendor_return_lines", "po_line_id", "po_lines"), tfk("vendor_return_lines", "item_id", "items"),
+                      tfk("vendor_return_lines", "ledger_id", "stock_ledger"), tenant_unique("vendor_return_lines"),
+                      Index("ix_vendor_return_lines_receipt_line", "tenant_id", "receipt_line_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(Integer)
+    return_id: Mapped[int] = mapped_column(Integer)
+    receipt_line_id: Mapped[int] = mapped_column(Integer)
+    po_line_id: Mapped[int] = mapped_column(Integer)
+    item_id: Mapped[int] = mapped_column(Integer)
+    qty: Mapped[Decimal] = mapped_column(Qty)
+    value: Mapped[Decimal] = mapped_column(Value)
+    unbilled_qty: Mapped[Decimal] = mapped_column(Qty)
+    unbilled_value: Mapped[Decimal] = mapped_column(Value)
+    grni_value: Mapped[Decimal] = mapped_column(Money)
+    ledger_id: Mapped[int] = mapped_column(Integer)
+
+
+class SupplierDebitNote(Base):
+    """What a return took off the supplier's bills (roadmap 1.9), raised by the return itself for its billed part (UNIQUE
+    return_id): numbered DN-26-27-000001 per company and financial year, dated the return's posting, its lines the bill
+    lines' amounts in proportion (the note that completes a bill line takes what is left of it, so its GST split matches
+    the bill). Posted by its own entry (DEBIT_NOTE, ref the PO): Dr 2000 ap_amount and, beyond what the PO still owed,
+    Dr 1500 advance_amount; Cr 1200 the stock cost; Cr 1401-1403 the input GST reversed; the difference to 5100.
+    Append-only: never reversed; only supplier_credit_ref, the supplier's own credit note number, is recorded once later
+    (a trigger)."""
+    __tablename__ = "supplier_debit_notes"
+    __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("supplier_debit_notes"),
+                      UniqueConstraint("entry_id", name="uq_supplier_debit_notes_entry_id"),
+                      UniqueConstraint("return_id", name="uq_supplier_debit_notes_return_id"),
+                      tfk("supplier_debit_notes", "po_id", "purchase_orders"),
+                      tfk("supplier_debit_notes", "vendor_id", "partners"),
+                      tfk("supplier_debit_notes", "return_id", "vendor_returns"),
+                      tfk("supplier_debit_notes", "entry_id", "journal_entries"),
+                      tfk("supplier_debit_notes", "created_by", "users"),
+                      pg_check("total = net_total + tax_total AND tax_total = cgst_total + sgst_total + igst_total AND "
+                               "cgst_total = sgst_total AND total = ap_amount + advance_amount AND net_total >= 0 AND "
+                               "cgst_total >= 0 AND igst_total >= 0 AND ap_amount >= 0 AND advance_amount >= 0 AND "
+                               "cost >= 0 AND variance = cost - net_total", name="ck_supplier_debit_notes_amounts"),
+                      Index("ix_supplier_debit_notes_po", "tenant_id", "po_id"),
+                      Index("ix_supplier_debit_notes_date", "tenant_id", "note_date"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    number: Mapped[str] = mapped_column(String(16))
+    po_id: Mapped[int] = mapped_column(Integer)
+    vendor_id: Mapped[int] = mapped_column(Integer)
+    return_id: Mapped[int] = mapped_column(Integer)
+    note_date: Mapped[date] = mapped_column(Date)
+    net_total: Mapped[Decimal] = mapped_column(Money)
+    cgst_total: Mapped[Decimal] = mapped_column(Money)
+    sgst_total: Mapped[Decimal] = mapped_column(Money)
+    igst_total: Mapped[Decimal] = mapped_column(Money)
+    tax_total: Mapped[Decimal] = mapped_column(Money)
+    total: Mapped[Decimal] = mapped_column(Money)               # net + GST reversed: what it takes off the supplier
+    cost: Mapped[Decimal] = mapped_column(Value)                # the stock cost of the billed part (Cr 1200)
+    variance: Mapped[Decimal] = mapped_column(Money)            # cost - net: Dr 5100 when positive, Cr when negative
+    ap_amount: Mapped[Decimal] = mapped_column(Money)           # off what the PO still owed (Dr 2000)
+    advance_amount: Mapped[Decimal] = mapped_column(Money)      # beyond it: the supplier owes it back (Dr 1500)
+    entry_id: Mapped[int] = mapped_column(Integer)
+    supplier_credit_ref: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    created_by: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    lines: Mapped[list["SupplierDebitNoteLine"]] = relationship(order_by="SupplierDebitNoteLine.id")
+
+
+class SupplierDebitNoteLine(Base):
+    """What a debit note takes off one bill line for one return line (append-only; a trigger checks the links and that a
+    bill line's debit notes never come to more than its quantity): the quantity at the bill's price, its net value, the
+    stock cost that left, and the input GST reversed with the bill line's rate and split. gst_reversed is false on a
+    value-only line, after 30 November following the bill's financial year (CGST Act section 34(2)): no GST then."""
+    __tablename__ = "supplier_debit_note_lines"
+    __table_args__ = (UniqueConstraint("return_line_id", "bill_line_id"),
+                      tfk("supplier_debit_note_lines", "note_id", "supplier_debit_notes"),
+                      tfk("supplier_debit_note_lines", "return_line_id", "vendor_return_lines"),
+                      tfk("supplier_debit_note_lines", "bill_id", "supplier_bills"),
+                      tfk("supplier_debit_note_lines", "bill_line_id", "supplier_bill_lines"),
+                      tfk("supplier_debit_note_lines", "po_line_id", "po_lines"),
+                      tfk("supplier_debit_note_lines", "item_id", "items"), tenant_unique("supplier_debit_note_lines"),
+                      CheckConstraint("qty > 0 AND value >= 0 AND cost >= 0", name="ck_supplier_debit_note_lines_qty"),
+                      CheckConstraint("cgst = sgst AND cgst >= 0 AND igst >= 0 AND (cgst = 0 OR igst = 0) AND "
+                                      "(gst_reversed OR (cgst = 0 AND igst = 0))", name="ck_supplier_debit_note_lines_gst"),
+                      one_of("supplier_debit_note_lines", "supply", ("intra", "inter")),
+                      Index("ix_supplier_debit_note_lines_note", "tenant_id", "note_id"),
+                      Index("ix_supplier_debit_note_lines_bill_line", "tenant_id", "bill_line_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(Integer)
+    note_id: Mapped[int] = mapped_column(Integer)
+    return_line_id: Mapped[int] = mapped_column(Integer)
+    bill_id: Mapped[int] = mapped_column(Integer)
+    bill_line_id: Mapped[int] = mapped_column(Integer)
+    po_line_id: Mapped[int] = mapped_column(Integer)
+    item_id: Mapped[int] = mapped_column(Integer)
+    qty: Mapped[Decimal] = mapped_column(Qty)
+    unit_price: Mapped[Decimal] = mapped_column(Money)
+    value: Mapped[Decimal] = mapped_column(Money)
+    cost: Mapped[Decimal] = mapped_column(Value)
+    gst_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    supply: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    cgst: Mapped[Decimal] = mapped_column(Money)
+    sgst: Mapped[Decimal] = mapped_column(Money)
+    igst: Mapped[Decimal] = mapped_column(Money)
+    gst_reversed: Mapped[bool] = mapped_column(Boolean)
 
 
 # A PO's buy-to-pay cycle (roadmap 0.2.8b), derived and never stored: the one definition behind the `cycle` field of PO
@@ -206,7 +375,7 @@ def _cycle_expression():
                    SupplierBill.status == "held")
             .scalar_subquery())
     unbilled = exists().where(POLine.tenant_id == PurchaseOrder.tenant_id, POLine.po_id == PurchaseOrder.id,
-                              POLine.received_qty > POLine.billed_qty - held)
+                              POLine.received_qty - POLine.returned_qty > POLine.billed_qty - POLine.debited_qty - held)
     posted = exists().where(SupplierBill.tenant_id == PurchaseOrder.tenant_id, SupplierBill.po_id == PurchaseOrder.id,
                             SupplierBill.status == "posted")
     billed_any, received = or_(PurchaseOrder.billed > 0, posted), PurchaseOrder.status == "received"
@@ -214,7 +383,7 @@ def _cycle_expression():
     return case(
         (PurchaseOrder.status == "draft", "ordered"),
         (PurchaseOrder.status.in_(("approved", "rejected", "cancelled")), PurchaseOrder.status),
-        (and_(billed_all, PurchaseOrder.paid == PurchaseOrder.billed), "paid"),
+        (and_(billed_all, PurchaseOrder.paid + PurchaseOrder.debited == PurchaseOrder.billed), "paid"),
         (PurchaseOrder.paid > 0, "partly_paid"),
         (billed_all, "billed"),
         (billed_any, "partly_billed"),

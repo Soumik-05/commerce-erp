@@ -509,4 +509,80 @@ rec("54 a customer named like a formula reaches the AR aging CSV as a formula (C
     got.status_code != 200 or bool(raw) or bool(unsafe_money) or shown != len(names),
     f"CSV {got.status_code}, {len(cells) - 1} rows; text cells starting with = + - @ tab CR: {raw!r}; "
     f"money cells not plain decimals: {unsafe_money!r}; {shown} of {len(names)} names written with an apostrophe")
+# 55-57 returns to vendor and debit notes (roadmap 1.9): goods go back only against the PO's own posted receipt lines,
+# never more than received less earlier returns, never from another company's warehouse, never reserved stock; a debit
+# note is never changed, deleted or raised twice; a sales user returns nothing, nobody reverses their own return unless
+# an admin, and a return with a debit note stands
+ratelimit.current().reset()
+def send_back(h, po_id, line_id, qty, **extra):
+    return c.post(f"/purchase-orders/{po_id}/returns", headers=h, json={
+        "lines": [{"receipt_line_id": line_id, "qty": qty}], "reason": "probe", **extra})
+rv_po, _ = buy(H, H["steel"], "5")
+[rv_rec] = c.get(f"/purchase-orders/{rv_po['id']}/receipts", headers=hH).json()
+other_po, _ = buy(H, H["steel"], "2")
+[other_rec] = c.get(f"/purchase-orders/{other_po['id']}/receipts", headers=hH).json()
+b_po, _ = buy(B, B["steel"], "2")
+[b_rec] = c.get(f"/purchase-orders/{b_po['id']}/receipts", headers=hB).json()
+line = rv_rec["lines"][0]["id"]
+first = send_back(hH, rv_po["id"], line, "2").status_code
+codes = [send_back(hH, rv_po["id"], line, "4").status_code,                         # 3 left of 5
+         send_back(hH, rv_po["id"], other_rec["lines"][0]["id"], "1").status_code,   # another PO's receipt line
+         send_back(hH, rv_po["id"], b_rec["lines"][0]["id"], "1").status_code,       # another company's receipt line
+         send_back(hB, rv_po["id"], line, "1").status_code,                          # company B on H's PO
+         send_back(hH, rv_po["id"], line, "1", warehouse_id=B["wh"]).status_code,    # from B's warehouse
+         c.get(f"/purchase-orders/{rv_po['id']}/returns", headers=hB).status_code]
+returned_now = c.get(f"/purchase-orders/{rv_po['id']}", headers=hH).json()["lines"][0].get("returned_qty")
+consistent = c.get("/reports/stock-ledger/reconcile", headers=hH).json()["consistent"]
+rec("55 more goes back than was received less returns, or against another PO's, company's receipt or warehouse",
+    first != 201 or any(x < 300 for x in codes) or returned_now != "2.0000" or not consistent,
+    f"first {first}; 4 of 3 left, another PO's line, B's line, B on H's PO, from B's warehouse, B lists H's -> {codes}; "
+    f"returned {returned_now} of 5; stock consistent {consistent}")
+rw = c.post("/warehouses", headers=hH, json={"code": "RV", "name": "Returns probe"}).json()
+dn_po, _ = buy(H, H["steel"], "5", wh=rw["id"])
+[dn_rec] = c.get(f"/purchase-orders/{dn_po['id']}/receipts", headers=hH).json()
+dn_line = dn_rec["lines"][0]["id"]
+c.post(f"/purchase-orders/{dn_po['id']}/bills", headers=hH, json={"vendor_ref": "PROBE-DN", "bill_date": dn_rec["posting_date"],
+       "lines": [{"line_id": dn_po["lines"][0]["id"], "qty": "5", "unit_price": "10"}]})
+hold = c.post("/sales-orders", headers=hH, json={"customer_id": H["cust"], "warehouse_id": rw["id"],
+              "lines": [{"item_id": H["steel"], "qty": "4", "unit_price": "50"}]}).json()
+c.post(f"/sales-orders/{hold['id']}/confirm", headers=hH)                           # 4 of 5 reserved
+codes = [send_back(hH, dn_po["id"], dn_line, "2").status_code,                     # only 1 available
+         send_back(hH, dn_po["id"], dn_line, "1", warehouse_id=spare["id"]).status_code]   # none there
+dn_ret = c.post(f"/purchase-orders/{dn_po['id']}/returns", headers={**hH, "Idempotency-Key": "probe-rv-1"},
+                json={"lines": [{"receipt_line_id": dn_line, "qty": "1"}], "reason": "probe"})
+again = c.post(f"/purchase-orders/{dn_po['id']}/returns", headers={**hH, "Idempotency-Key": "probe-rv-1"},
+               json={"lines": [{"receipt_line_id": dn_line, "qty": "1"}], "reason": "probe"})
+dn = (dn_ret.json().get("debit_note") or {}) if dn_ret.status_code == 201 else {}
+dn_id = dn.get("id", 0)
+codes += [c.request(m, f"/debit-notes/{dn_id}", headers=hH, json={"total": "0"}).status_code for m in ("PATCH", "PUT", "DELETE")]
+codes += [c.post(f"/debit-notes/{dn_id}/supplier-credit-note", headers=hB, json={"ref": "B"}).status_code,
+          c.get(f"/debit-notes/{dn_id}", headers=hB).status_code]
+first_ref = c.post(f"/debit-notes/{dn_id}/supplier-credit-note", headers=hH, json={"ref": "SUP-CN-1"}).status_code
+codes.append(c.post(f"/debit-notes/{dn_id}/supplier-credit-note", headers=hH, json={"ref": "SUP-CN-2"}).status_code)
+notes = [n for n in c.get("/debit-notes", headers=hH).json() if n["po_id"] == dn_po["id"]]
+reserved_left = next((r for r in c.get("/reports/stock", headers=hH).json() if r["sku"] == "STEEL"), {}).get("reserved")
+rec("56 a return takes reserved stock or stock not there, or a debit note is changed, deleted or raised twice",
+    dn_ret.status_code != 201 or not dn_id or again.json() != dn_ret.json() or any(x < 300 for x in codes)
+    or first_ref != 200 or len(notes) != 1 or notes[0]["supplier_credit_ref"] != "SUP-CN-1" or D(notes[0]["total"]) <= 0,
+    f"2 with 1 available, 1 from an empty warehouse, patch, put, delete, B records and reads, a second credit note "
+    f"number -> {codes}; return {dn_ret.status_code}, retried with its key the same {again.json() == dn_ret.json()}; "
+    f"{len(notes)} debit notes for the PO; recorded once {first_ref}; reserved {reserved_left}")
+c.post("/users", headers=hH, json={"email": "buyer@h.com", "password": PW, "role": "purchaser"}); h_buyer = login("buyer@h.com")
+own_ret = send_back(h_buyer, rv_po["id"], line, "1").json()
+dn_bill = c.get(f"/purchase-orders/{dn_po['id']}/bills", headers=hH).json()[0]["id"]
+codes = [send_back(h_sales, rv_po["id"], line, "1").status_code,
+         c.post(f"/purchase-orders/{rv_po['id']}/returns/{own_ret.get('id', 0)}/reverse", headers=h_buyer,
+                json={"reason": "probe"}).status_code,
+         c.post(f"/purchase-orders/{rv_po['id']}/returns/{own_ret.get('id', 0)}/reverse", headers=hB,
+                json={"reason": "probe"}).status_code,
+         c.post(f"/purchase-orders/{dn_po['id']}/returns/{dn_ret.json().get('id', 0)}/reverse", headers=h_acct,
+                json={"reason": "probe"}).status_code,
+         c.post(f"/purchase-orders/{dn_po['id']}/bills/{dn_bill}/reverse", headers=h_acct, json={"reason": "probe"}).status_code,
+         c.post(f"/purchase-orders/{rv_po['id']}/receipts/{rv_rec['id']}/reverse", headers=h_acct, json={"reason": "probe"}).status_code]
+statuses = [r["status"] for p_ in (rv_po, dn_po) for r in c.get(f"/purchase-orders/{p_['id']}/returns", headers=hH).json()]
+adv = c.get("/reports/supplier-advances", headers=hH).json()
+rec("57 a sales user returns goods, an author reverses their own return, or a return with a debit note is reversed",
+    "id" not in own_ret or any(x < 300 for x in codes) or "reversed" in statuses or adv.get("matches") is not True,
+    f"sales user returns, the purchaser reverses their own, B reverses H's, the accountant reverses one with a debit "
+    f"note, its bill, a receipt with returns -> {codes}; returns {statuses}; supplier advances match {adv.get('matches')}")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

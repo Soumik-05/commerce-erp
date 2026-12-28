@@ -31,6 +31,7 @@ from .models import Account, FinanceSettings, JournalEntry, JournalLine
 CHART = [("1000", "Cash", "asset"), ("1100", "Accounts Receivable", "asset"),
          ("1200", "Inventory", "asset"), ("2000", "Accounts Payable", "liability"),
          ("1401", "Input CGST", "asset"), ("1402", "Input SGST/UTGST", "asset"), ("1403", "Input IGST", "asset"),
+         ("1500", "Supplier Advances", "asset"),
          ("2100", "GST Payable", "liability"), ("2101", "Output CGST", "liability"),
          ("2102", "Output SGST/UTGST", "liability"), ("2103", "Output IGST", "liability"),
          ("2200", "Goods Received Not Invoiced", "liability"),

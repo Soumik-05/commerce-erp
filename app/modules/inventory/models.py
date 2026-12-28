@@ -8,7 +8,7 @@ from app.core.db import Base, Qty, Value, one_of, tenant_unique, tfk, utcnow
 
 
 # What a stock movement records (ref_type, with ref_id the document); a new kind adds its value by migration.
-STOCK_REF_TYPES = ("OPENING", "PO_RECEIPT", "MO_CONSUME", "MO_OUTPUT", "SO_SHIP", "SO_RETURN")
+STOCK_REF_TYPES = ("OPENING", "PO_RECEIPT", "MO_CONSUME", "MO_OUTPUT", "SO_SHIP", "SO_RETURN", "VENDOR_RETURN")
 # Stock reservations (roadmap 1.1): what a row does, and which documents reserve (ref_type, with ref_id and line_id).
 RESERVATION_KINDS = ("RESERVE", "RELEASE", "CONSUME")
 RESERVATION_REF_TYPES = ("SO",)
