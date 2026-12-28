@@ -8,7 +8,7 @@ import { ITEMS, ME, mockApi, partners, PO, session, SO, WAREHOUSES } from "./hel
 afterEach(() => { token.clear(); window.location.hash = ""; localStorage.clear(); });
 
 const HOME = { "GET /purchase-orders": [], "GET /supplier-bills": [] };
-const PO_PAGE = { "GET /purchase-orders/7": PO, "GET /purchase-orders/7/bills": [], "GET /items": ITEMS, "GET /partners": partners,
+const PO_PAGE = { "GET /purchase-orders/7": PO, "GET /purchase-orders/7/bills": [], "GET /purchase-orders/7/returns": [], "GET /items": ITEMS, "GET /partners": partners,
                   "GET /periods": { timezone: "Asia/Kolkata", today: "2026-12-13", closed_through: null } };
 const openAt = async (hash: string, me: object, routes: object = {}) => {
   mockApi({ ...session(me), ...HOME, ...PO_PAGE, ...routes });
@@ -23,17 +23,17 @@ const menuOf = (nav: HTMLElement) => within(nav).getAllByRole("group").map((g) =
 describe("the menu", () => {
   it.each([
     ["admin", ME.admin, [["home", ["Home"]],
-      ["purchasing", ["Purchase orders", "Receive goods", "Supplier bills", "Bills to approve", "Goods to bill", "Suppliers"]],
+      ["purchasing", ["Purchase orders", "Receive goods", "Supplier bills", "Bills to approve", "Debit notes", "Goods to bill", "Suppliers"]],
       ["sales", ["Sales orders", "Ship orders", "Invoices", "Credit notes", "Customer receipts", "Customers"]], ["production", ["Production orders"]],
       ["inventory", ["Items", "Warehouses", "Stock"]], ["finance", ["Reports", "AR aging", "Periods"]],
       ["admin", ["Users", "Import from Excel", "Company settings"]]]],
     ["accountant", ME.accountant, [["home", ["Home"]],
-      ["purchasing", ["Purchase orders", "Supplier bills", "Goods to bill", "Suppliers"]],
+      ["purchasing", ["Purchase orders", "Supplier bills", "Debit notes", "Goods to bill", "Suppliers"]],
       ["sales", ["Sales orders", "Invoices", "Credit notes", "Customer receipts", "Customers"]],
       ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]], ["finance", ["Reports", "AR aging", "Periods"]]]],
     ["approver", ME.approver, [["home", ["Home"]],
-      ["purchasing", ["Purchase orders", "Supplier bills", "Bills to approve", "Suppliers"]], ["inventory", ["Items", "Warehouses"]]]],
-    ["warehouse", ME.warehouse, [["home", ["Home"]], ["purchasing", ["Purchase orders", "Receive goods", "Supplier bills", "Suppliers"]],
+      ["purchasing", ["Purchase orders", "Supplier bills", "Bills to approve", "Debit notes", "Suppliers"]], ["inventory", ["Items", "Warehouses"]]]],
+    ["warehouse", ME.warehouse, [["home", ["Home"]], ["purchasing", ["Purchase orders", "Receive goods", "Supplier bills", "Debit notes", "Suppliers"]],
       ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]]]],
     ["sales", ME.sales, [["home", ["Home"]], ["sales", ["Sales orders", "Ship orders", "Invoices", "Credit notes", "Customers"]], ["inventory", ["Items", "Warehouses", "Stock"]]]],
   ])("shows %s only what the role may use", async (_name, me, expected) => {

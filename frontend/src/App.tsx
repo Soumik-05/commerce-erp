@@ -19,6 +19,7 @@ import NewSO from "./pages/NewSO";
 import SODetail from "./pages/SODetail";
 import { InvoiceList, InvoicePrint } from "./pages/Invoices";
 import { CreditNoteList, CreditNotePrint, ReturnForm } from "./pages/Returns";
+import { DebitNoteList, DebitNotePrint, SupplierAdvancesReport, VendorReturnForm } from "./pages/VendorReturns";
 import { CustomerAdvances, NewReceipt, ReceiptDetail, ReceiptList } from "./pages/Receipts";
 import SOList from "./pages/SOList";
 import { ShipForm, ShipList } from "./pages/Ship";
@@ -96,6 +97,10 @@ function Shell() {
           <Route path="/purchase/new" element={<NewPO />} />
           <Route path="/purchase/:id" element={<PODetail />} />
           <Route path="/purchase/:id/bill" element={<NewBill />} />
+          <Route path="/purchase/:id/return" element={<VendorReturnForm />} />
+          <Route path="/debit-notes" element={<DebitNoteList />} />
+          <Route path="/debit-notes/:id" element={<DebitNotePrint />} />
+          <Route path="/reports/supplier-advances" element={<SupplierAdvancesReport />} />
           <Route path="/bills" element={<BillList />} />
           <Route path="/bills/held" element={<HeldBills />} />
           <Route path="/sales" element={<SOList />} />

@@ -395,11 +395,14 @@ def test_every_receipt_is_recorded(client, world):
     assert client.get(f"/purchase-orders/{po['id']}/receipts", headers=w["h"]).json() == [
         {"id": first["id"], "number": "GRN-00001", "warehouse_id": w["wh"], "posting_date": today, "value": "700.00",
          "status": "posted", "created_by": me(client, w["h"]), "payable_at_receipt": False, "lines": [
-             {"id": ids[0], "po_line_id": lines[w["steel"]], "item_id": w["steel"], "qty": "30.0000", "value": "300.00"},
-             {"id": ids[1], "po_line_id": lines[w["bolt"]], "item_id": w["bolt"], "qty": "400.0000", "value": "400.00"}]},
+             {"id": ids[0], "po_line_id": lines[w["steel"]], "item_id": w["steel"], "qty": "30.0000", "value": "300.00",
+              "returned_qty": "0.0000"},
+             {"id": ids[1], "po_line_id": lines[w["bolt"]], "item_id": w["bolt"], "qty": "400.0000", "value": "400.00",
+              "returned_qty": "0.0000"}]},
         {"id": second["id"], "number": "GRN-00002", "warehouse_id": w["wh"], "posting_date": today, "value": "700.00",
          "status": "posted", "created_by": me(client, w["h"]), "payable_at_receipt": False, "lines": [
-             {"id": ids[2], "po_line_id": lines[w["steel"]], "item_id": w["steel"], "qty": "70.0000", "value": "700.00"}]}]
+             {"id": ids[2], "po_line_id": lines[w["steel"]], "item_id": w["steel"], "qty": "70.0000", "value": "700.00",
+              "returned_qty": "0.0000"}]}]
     stock, entries = rows("PO_RECEIPT", po["id"])      # the stock and the books say the same
     assert sum(Decimal(r.value_delta) for r in stock) == sum(Decimal(e.debit) for e in entries) == 1400
     assert client.get(f"/purchase-orders/{po['id']}/receipts", headers=signup(client, "Other Co", "boss@other.com")

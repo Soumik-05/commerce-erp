@@ -478,3 +478,19 @@ def test_returns_of_one_receipt_line_at_once_never_send_back_more_than_received(
         {"Return exceeds what this receipt line received less earlier returns"}
     assert sorted(r.json()["number"] for r in answers if r.status_code == 201) == ["RV-26-27-000001", "RV-26-27-000002"]
     consistent(client, w)
+
+
+def test_a_receipt_lists_what_each_of_its_lines_sent_back(client, shop):
+    """GET .../receipts: each line's returned_qty, what posted returns sent back of it (the Return goods screen limits
+    a return to received less that); a reversed return gives it back."""
+    w = shop
+    po, rec = bought(client, w, {"CHIPS": ("10", "10.00"), "NUTS": ("2", "5.00")})
+    sent = lambda: [(l["item_id"], l["returned_qty"]) for l in
+                    client.get(f"/purchase-orders/{po['id']}/receipts", headers=w["h"]).json()[0]["lines"]]
+    assert sent() == [(w["CHIPS"], "0.0000"), (w["NUTS"], "0.0000")]
+    r = ok(send_back(client, w, po, rec, {"CHIPS": "4"}))
+    ok(send_back(client, w, po, rec, {"CHIPS": "1.5", "NUTS": "2"}))
+    assert sent() == [(w["CHIPS"], "5.5000"), (w["NUTS"], "2.0000")]
+    ok(client.post(f"/purchase-orders/{po['id']}/returns/{r['id']}/reverse", headers=w["acct"],
+                   json={"reason": "counted wrong"}), 200)
+    assert sent() == [(w["CHIPS"], "1.5000"), (w["NUTS"], "2.0000")]

@@ -104,6 +104,23 @@ const KNOWN: Record<string, string> = {
   "That month has not ended yet": "That month hasn't ended yet, so it can't be closed.",
   "That month is already closed": "That month is already closed. Reload the page to see where the books stand.",
   "Pre-close checks failed": "The checks did not pass, so nothing was closed. See what failed below.",
+  "Return exceeds what this receipt line received less earlier returns":
+    "You can't send back more than this receipt brought in, less what has already gone back. Reload the page to see what is left.",
+  "This receipt was posted before supplier bills: reverse it or correct it by hand":
+    "These goods were received before supplier bills were recorded, so they can't be returned here. Reverse the receipt instead.",
+  "Part of this quantity is on a held bill: approve or reject it first":
+    "Part of this quantity is on a supplier bill waiting for approval. Approve or reject that bill first.",
+  "This receipt is reversed": "That receipt was reversed, so nothing from it can go back. Reload the page.",
+  "These receipts were received at different warehouses: name the warehouse the goods leave from":
+    "These goods were received at different warehouses. Choose the warehouse they leave from.",
+  "This return has a debit note: it stands":
+    "This return has a debit note, so it stands. The supplier's credit note settles it; it can't be reversed.",
+  "This receipt has returns to vendor":
+    "Goods from this receipt have been sent back to the supplier, so it can't be reversed. Reverse those returns first.",
+  "This bill has debit notes: it stands": "Debit notes have been raised against this bill, so it stands and can't be reversed.",
+  "The supplier's credit note is already recorded": "The supplier's credit note is already recorded. Reload the page to see it.",
+  "Return not found": "That return wasn't found.",
+  "Debit note not found": "That debit note wasn't found.",
   "That month is not closed": "That month isn't closed, so there is nothing to reopen. Reload the page to see where the books stand.",
 };
 

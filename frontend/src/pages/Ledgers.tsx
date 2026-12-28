@@ -20,7 +20,7 @@ const Overdue = ({ days }: { days: number }) =>
   days > 0 ? <span className="overdue">{days === 1 ? "1 day overdue" : `${days} days overdue`}</span> : <span className="muted">Not overdue</span>;
 
 /** A list's total, and whether it equals its ledger account (the server checks both from the books). */
-function AccountCheck({ ledger, account }: { ledger: Ledger<unknown>; account: string }) {
+export function AccountCheck({ ledger, account }: { ledger: Ledger<unknown>; account: string }) {
   return <>
     <p className="total">Total <b><Money value={ledger.total} /></b></p>
     {sameMoney(ledger.total, ledger.account_balance)
@@ -107,12 +107,13 @@ export function Payables() {
       {r.data && <>
         {r.data.lines.length === 0 && <p className="muted">Nothing is owed to suppliers.</p>}
         <div className="table-wrap"><table aria-label="Payables">
-          <thead><tr><th>Supplier</th><th>Order</th><th>Document</th><th>Dated</th><th>Due</th><th /><th className="num">Amount</th><th className="num">Paid</th><th className="num">Open</th></tr></thead>
+          <thead><tr><th>Supplier</th><th>Order</th><th>Document</th><th>Dated</th><th>Due</th><th /><th className="num">Amount</th><th className="num">Debit notes</th><th className="num">Paid</th><th className="num">Open</th></tr></thead>
           <tbody>{r.data.lines.map((l) => (
             <tr key={`${l.po_id}-${l.bill_id ?? "before"}`}><td>{l.vendor}</td><td><Link to={`/purchase/${l.po_id}`}>{l.po_number}</Link></td>
               <td>{l.kind === "bill" ? `${l.number} (${l.vendor_ref})` : "Received before supplier bills"}</td>
               <td>{day(l.date)}</td><td>{day(l.due_date)}</td><td><Overdue days={l.days_overdue} /></td>
-              <td className="num">{inr(l.amount)}</td><td className="num">{inr(l.paid)}</td><td className="num"><b>{inr(l.open)}</b></td></tr>
+              <td className="num">{inr(l.amount)}</td><td className="num">{inr(l.debited ?? "0.00")}</td><td className="num">{inr(l.paid)}</td>
+              <td className="num"><b>{inr(l.open)}</b></td></tr>
           ))}</tbody>
         </table></div>
         <p className="muted">A payment is recorded against its purchase order, so it counts against that order's oldest-due bills first.</p>

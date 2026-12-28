@@ -51,8 +51,9 @@ def pay_po(po_id: int, b: PaymentIn, ctx: Ctx = Depends(require("finance.write")
 @router.get("/purchase-orders/{po_id}/receipts")
 def po_receipts(po_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
     """The PO's goods receipts, oldest first: id (to reverse one), number, warehouse, posting_date, value, status
-    (posted or reversed), who received it, and its lines."""
-    return out([receipt_dict(g) for g in procurement.receipts(db, ctx.tenant_id, po_id)])
+    (posted or reversed), who received it, and its lines, each with returned_qty (sent back since, roadmap 1.9)."""
+    found, back = returns.receipts(db, ctx.tenant_id, po_id)
+    return out([receipt_dict(g, back) for g in found])
 
 
 @router.post("/purchase-orders/{po_id}/receipts/{receipt_id}/reverse")

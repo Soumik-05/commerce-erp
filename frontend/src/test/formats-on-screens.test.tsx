@@ -18,11 +18,11 @@ describe("formats on the screens", () => {
   });
 
   it("trims quantities and groups money the Indian way, right-aligned in tables", async () => {
-    mockApi({ ...session(ME.accountant), "GET /purchase-orders/7": BIG, "GET /purchase-orders/7/bills": [], "GET /items": ITEMS,
+    mockApi({ ...session(ME.accountant), "GET /purchase-orders/7": BIG, "GET /purchase-orders/7/bills": [], "GET /purchase-orders/7/returns": [], "GET /items": ITEMS,
               "GET /partners": VENDORS });
     renderAt("/purchase/7", { "/purchase/:id": <PODetail /> });
     const row = await screen.findByRole("row", { name: /Steel rod/ });
-    expect([...row.querySelectorAll("td")].map((c) => c.textContent)).toEqual(["Steel rod", "10", "2.5", "0", "₹ 12,000.00"]);
+    expect([...row.querySelectorAll("td")].map((c) => c.textContent)).toEqual(["Steel rod", "10", "2.5", "0", "0", "₹ 12,000.00"]);
     expect([...row.querySelectorAll("td")].slice(1).every((c) => c.classList.contains("num"))).toBe(true);
     expect(screen.getByText("₹ 1,20,000.00")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/\d\.0000|\d\.5000/);              // full precision stays in the data

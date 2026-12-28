@@ -13,13 +13,18 @@ export interface GstState { code: string; name: string }
 /** sellable (roadmap 1.7): false for a warehouse whose stock is not for sale (a returns quarantine): no order
  *  reserves, confirms or ships from it. */
 export interface Warehouse { id: number; code: string; name: string; sellable: boolean }
-export interface POLine { id: number; item_id: number; qty: string; unit_price: string; received_qty: string; billed_qty: string }
+/** returned_qty: sent back to the supplier (roadmap 1.9); debited_qty: of what was billed, taken off by debit notes. */
+export interface POLine {
+  id: number; item_id: number; qty: string; unit_price: string; received_qty: string; billed_qty: string;
+  returned_qty: string; debited_qty: string;
+}
 export type POStatus = "draft" | "approved" | "partially_received" | "received" | "rejected" | "cancelled";
 /** Where an order is from ordering to paying: derived by the API (roadmap 0.2.8b), shown as it is. */
 export type POCycle = "ordered" | "approved" | "partly_received" | "received" | "partly_billed" | "billed" | "partly_paid"
   | "paid" | "rejected" | "cancelled";
 export interface PO {
   id: number; number: string; vendor_id: number; status: POStatus; cycle: POCycle; total: string; billed: string; paid: string;
+  debited: string; advanced: string;   // what debit notes took off what is owed, and beyond it (owed back, roadmap 1.9)
   created_by: number; approved_by: number | null; approved_at: string | null; lines: POLine[];
 }
 export interface ImportReport {
@@ -160,7 +165,7 @@ export interface Aging {
 export interface Payable {
   vendor_id: number; vendor: string | null; po_id: number; po_number: string; kind: "bill" | "received_before_bills";
   bill_id: number | null; number: string | null; vendor_ref: string | null; date: string | null; due_date: string | null;
-  days_overdue: number; amount: string; paid: string; open: string;
+  days_overdue: number; amount: string; debited: string; paid: string; open: string;
 }
 export interface GrniRow { vendor_id: number; vendor: string | null; po_id: number; po_number: string; po_line_id: number; item_id: number; qty: string; value: string }
 export type BillStatus = "held" | "posted" | "rejected" | "reversed";
@@ -188,7 +193,11 @@ export interface GstAmounts { taxable: string; cgst: string; sgst: string; igst:
 export interface GstSummary {
   from: string; to: string;
   output: { rows: (GstAmounts & { rate: string; supply: Supply; kind: "B2B" | "B2C" })[]; totals: GstAmounts; flat: { taxable: string; tax: string } };
+  credit_notes: { rows: (GstAmounts & { rate: string; supply: Supply; kind: "B2B" | "B2C" })[]; totals: GstAmounts; flat: { taxable: string; tax: string } };
+  output_net: GstAmounts;
   input: { rows: (GstAmounts & { rate: string; supply: Supply })[]; totals: GstAmounts };
+  debit_notes: { rows: (GstAmounts & { rate: string; supply: Supply })[]; totals: GstAmounts };   // roadmap 1.9
+  input_net: GstAmounts;
   net: { cgst: string; sgst: string; igst: string }; accounts: Record<string, string>; matches: boolean;
 }
 export interface Periods { timezone: string; today: string; closed_through: string | null }
@@ -208,3 +217,40 @@ export interface MfaStatus { enabled: boolean; required: boolean; backup_codes_l
 export type MOStatus = "draft" | "released" | "completed";
 export interface MO { id: number; number: string; item_id: number; warehouse_id: number; qty: string; status: MOStatus; cost: string }
 export interface Requirement { item_id: number; required: string; on_hand: string; reserved: string; available: string; shortage: string }
+/** GET /purchase-orders/{id}/receipts: a goods receipt with its lines (returned_qty: sent back since, roadmap 1.9). */
+export interface GoodsReceipt {
+  id: number; number: string; warehouse_id: number; posting_date: string; value: string; status: "posted" | "reversed";
+  created_by: number; payable_at_receipt: boolean;
+  lines: { id: number; po_line_id: number; item_id: number; qty: string; value: string; returned_qty: string }[];
+}
+/** A supplier debit note (roadmap 1.9), DN-26-27-000001: raised by a return of goods already billed, at the bill price
+ *  with its input GST in proportion (none on value-only lines: gst_reversed false, gst_note says why). ap_amount: taken
+ *  off what the PO owes; advance_amount: beyond it, owed back by the supplier (1500). */
+export interface DebitNote {
+  id: number; number: string; po_id: number; vendor_id: number; return_id: number; note_date: string;
+  net_total: string; cgst_total: string; sgst_total: string; igst_total: string; tax_total: string; total: string;
+  cost: string; variance: string; ap_amount: string; advance_amount: string; supplier_credit_ref: string | null;
+  gst_reversed: boolean; gst_note: string | null; created_by: number;
+  return_number?: string; po_number?: string;                                  // GET /debit-notes and /debit-notes/{id}
+  supplier?: NoteParty; company?: NoteParty;
+  lines: { id: number; return_line_id: number; bill_id: number; bill_line_id: number; po_line_id: number; item_id: number;
+           qty: string; unit_price: string; value: string; cost: string; gst_rate: string | null; supply: Supply | null;
+           cgst: string; sgst: string; igst: string; gst_reversed: boolean;
+           bill_number?: string; vendor_ref?: string; bill_date?: string }[];
+}
+export interface NoteParty { name: string; gstin: string | null; state_code: string | null; address: string | null }
+/** A return to vendor (roadmap 1.9), RV-26-27-000001, with its debit note when part of it was billed. */
+export interface VendorReturn {
+  id: number; number: string; po_id: number; po_number?: string; vendor_id: number; warehouse_id: number; posting_date: string;
+  value: string; grni_value: string; status: "posted" | "reversed"; reason: string; created_by: number;
+  lines: { id: number; receipt_line_id: number; po_line_id: number; item_id: number; qty: string; value: string;
+           unbilled_qty: string; grni_value: string }[];
+  debit_note: DebitNote | null;
+}
+export interface VendorReturnIn { lines: { receipt_line_id: number; qty: string }[]; reason: string; warehouse_id?: number; posting_date?: string }
+/** GET /reports/supplier-advances: what suppliers owe back, per debit note; total equals 1500 (matches). */
+export interface SupplierAdvances {
+  lines: { vendor_id: number; vendor: string | null; po_id: number; po_number: string; debit_note_id: number; number: string;
+           date: string; amount: string }[];
+  total: string; account_balance: string; matches: boolean;
+}

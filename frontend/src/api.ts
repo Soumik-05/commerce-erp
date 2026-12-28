@@ -1,5 +1,6 @@
 import { ApiError, friendlyMessage } from "./errors";
 import type { Aging, CreditNote, CustomerAdvances, Receipt, ReceiptIn, ReceivablesLedger, SalesReturn } from "./types";
+import type { DebitNote, GoodsReceipt, SupplierAdvances, VendorReturn, VendorReturnIn } from "./types";
 import type { Bill, BillIn, BillLineIn, BillPreview, GstSummary, CloseCheck, CompanySettings, GrniRow, ImportReport, Invoice, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss, Shipment, GstState,
   SO, StockRow, TrialBalance, Warehouse } from "./types";
 
@@ -197,6 +198,20 @@ export const api = {
   mfaConfirm: (code: string) => request<{ backup_codes: string[] }>("POST", "/auth/mfa/confirm", { code }),
   mfaDisable: (code: string) => request<null>("POST", "/auth/mfa/disable", { code }),
   logoutAll: () => request<null>("POST", "/auth/logout-all"),
+  poReceipts: (id: number) => request<GoodsReceipt[]>("GET", `/purchase-orders/${id}/receipts`),
+  /** Goods sent back to the supplier (roadmap 1.9): the return with its debit note, and the PO as it now stands. */
+  createVendorReturn: (id: number, body: VendorReturnIn, key: string) =>
+    request<VendorReturn & { po: PO }>("POST", `/purchase-orders/${id}/returns`, body, key),
+  poVendorReturns: (id: number) => request<VendorReturn[]>("GET", `/purchase-orders/${id}/returns`),
+  reverseVendorReturn: (id: number, ret: number, reason: string, key: string) =>
+    request<PO>("POST", `/purchase-orders/${id}/returns/${ret}/reverse`, { reason }, key),
+  getVendorReturn: (id: number) => request<VendorReturn>("GET", `/vendor-returns/${id}`),
+  listDebitNotes: () => request<DebitNote[]>("GET", `/debit-notes?${query({ limit: 200 })}`),
+  getDebitNote: (id: number) => request<DebitNote>("GET", `/debit-notes/${id}`),
+  /** The supplier's own credit note number for a debit note, recorded once (R31). */
+  recordSupplierCredit: (id: number, ref: string, key: string) =>
+    request<DebitNote>("POST", `/debit-notes/${id}/supplier-credit-note`, { ref }, key),
+  supplierAdvances: () => request<SupplierAdvances>("GET", "/reports/supplier-advances"),
   poBills: (id: number) => request<Bill[]>("GET", `/purchase-orders/${id}/bills`),
   heldBills: () => request<Bill[]>("GET", `/supplier-bills?${query({ status: "held", limit: 200 })}`),
   /** Supplier bills of every PO, newest first (the latest 200), of one status or all. */

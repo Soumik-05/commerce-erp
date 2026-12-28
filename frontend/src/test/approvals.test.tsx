@@ -13,7 +13,7 @@ const DRAFT = { ...PO, status: "draft", cycle: "ordered", created_by: 1, approve
 
 const signedInAs = (me: object) => {
   mockApi({ "POST /auth/refresh": { access_token: "t", token_type: "bearer", expires_in: 900 }, "GET /me": me, "GET /purchase-orders/7": DRAFT, "GET /purchase-orders": [DRAFT],
-            "GET /purchase-orders/7/bills": [], "GET /supplier-bills": [], "GET /items": ITEMS,
+            "GET /purchase-orders/7/bills": [], "GET /purchase-orders/7/returns": [], "GET /supplier-bills": [], "GET /items": ITEMS,
             "GET /partners": [{ id: 1, kind: "vendor", name: "SteelCo", gstin: null }] });
 };
 // Like the app shell: screens render once /me has loaded.

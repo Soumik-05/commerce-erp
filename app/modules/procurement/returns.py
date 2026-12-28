@@ -67,6 +67,12 @@ def returned(db: Session, tenant_id: int, receipt_line_ids) -> dict[int, Decimal
     return {i: Decimal(q) for i, q in rows}
 
 
+def receipts(db: Session, tenant_id: int, po_id: int) -> tuple[list, dict[int, Decimal]]:
+    """The PO's goods receipts (oldest first), and {receipt line id: quantity sent back} of their lines."""
+    found = procurement.receipts(db, tenant_id, po_id)
+    return found, returned(db, tenant_id, [ln.id for g in found for ln in g.lines])
+
+
 def _debited(db: Session, tenant_id: int, bill_line_ids) -> dict[int, dict[str, Decimal]]:
     """{bill line id: {value, cgst, sgst, igst}} its debit notes took off it so far."""
     ids = list(bill_line_ids)

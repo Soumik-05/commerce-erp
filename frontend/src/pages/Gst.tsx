@@ -9,7 +9,8 @@ import { ErrorBox, Money, Page, useLoad } from "../ui";
 const SUPPLY = { intra: "Within the state", inter: "Between states" };
 
 /** GST summary (roadmap 1.4): output tax of the invoices and input tax of the supplier bills posted in a date range,
- *  per rate and type, the net per type, and whether each total matches its account. From the first of the company's
+ *  per rate and type, less what credit notes (1.7) and debit notes (1.9) took back, the net per type, and whether each
+ *  total matches its account. From the first of the company's
  *  current month to its today, unless other dates are chosen. */
 export default function GstSummary() {
   const periods = useLoad(api.periods, []);
@@ -39,6 +40,17 @@ export default function GstSummary() {
         )}
         {r.output.flat.tax !== "0.00" &&
           <p className="muted">Orders from before GST per item: {inr(r.output.flat.taxable)} at the former flat rate, GST {inr(r.output.flat.tax)} (not split).</p>}
+        {r.credit_notes.rows.length > 0 && <>
+          <h3>Less credit notes to customers</h3>
+          <div className="table-wrap"><table aria-label="Credit notes">
+            <thead><tr><th className="num">Rate</th><th>Supply</th><th>Customers</th><Heads /></tr></thead>
+            <tbody>{r.credit_notes.rows.map((x, i) => (
+              <tr key={i}><td className="num">{rate(x.rate)}</td><td>{SUPPLY[x.supply]}</td><td>{x.kind === "B2B" ? "Businesses (B2B)" : "Consumers (B2C)"}</td><Cells a={x} /></tr>
+            ))}</tbody>
+            <tfoot><tr><th colSpan={3}>Total</th><Cells a={r.credit_notes.totals} head /></tr>
+              <tr><th colSpan={3}>Output tax less credit notes</th><Cells a={r.output_net} head /></tr></tfoot>
+          </table></div>
+        </>}
         <h2>Input tax (supplier bills)</h2>
         {r.input.rows.length === 0 ? <p className="muted">No supplier bills with GST in these dates.</p> : (
           <div className="table-wrap"><table aria-label="Input tax">
@@ -49,6 +61,18 @@ export default function GstSummary() {
             <tfoot><tr><th colSpan={2}>Total</th><Cells a={r.input.totals} head /></tr></tfoot>
           </table></div>
         )}
+        {r.debit_notes.rows.length > 0 && <>
+          <h3>Less debit notes to suppliers</h3>
+          <div className="table-wrap"><table aria-label="Debit notes">
+            <thead><tr><th className="num">Rate</th><th>Supply</th><Heads /></tr></thead>
+            <tbody>{r.debit_notes.rows.map((x, i) => (
+              <tr key={i}><td className="num">{rate(x.rate)}</td><td>{SUPPLY[x.supply]}</td><Cells a={x} /></tr>
+            ))}</tbody>
+            <tfoot><tr><th colSpan={2}>Total</th><Cells a={r.debit_notes.totals} head /></tr>
+              <tr><th colSpan={2}>Input tax less debit notes</th><Cells a={r.input_net} head /></tr></tfoot>
+          </table></div>
+          <p className="muted">Value-only debit notes (after the bill's last day for a GST credit note) reverse no input tax and are not listed here.</p>
+        </>}
         <h2>Net (output less input)</h2>
         <div className="table-wrap"><table aria-label="Net GST">
           <thead><tr><th className="num">CGST</th><th className="num">SGST/UTGST</th><th className="num">IGST</th></tr></thead>

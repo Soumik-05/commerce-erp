@@ -596,7 +596,8 @@ stock and reduces what is owed to the supplier. Its valuation, postings and acce
   1500 Supplier Advances; every difference between cost and price to 5100; after 30 November following the bill's
   financial year value-only (no GST reversed); debit notes stand (their return and bills are not reversed); returns
   against receipts from before bills refused; the supplier's credit note number recorded once (R31).
-- Status: done (2026-12-29). Commit "Returns to vendor and supplier debit notes (1.9)" (attacks 55 to 57).
+- Status: done (2026-12-29). Commits "Returns to vendor and supplier debit notes (1.9)" (attacks 55 to 57) and
+  "Returns to vendor and debit notes on the screens (1.9)".
 
 **1.10 Supplier payment allocation.** Decided 2026-12-14 (with 0.2.8): a supplier payment is recorded per PO today, so
 the payables list applies it to the PO's oldest-due documents first. A payment document allocated to one or more

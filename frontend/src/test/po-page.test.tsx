@@ -7,7 +7,7 @@ import { ITEMS, ME, mockApi, partners, PO, renderAt, session } from "./helpers";
 
 const lines = (received: string, billed: string) => [{ id: 11, item_id: 5, qty: "10.0000", unit_price: "10.00", received_qty: received, billed_qty: billed }];
 const at = (po: object, me = ME.accountant) => {
-  mockApi({ ...session(me), "GET /purchase-orders/7": { ...PO, ...po }, "GET /purchase-orders/7/bills": [], "GET /items": ITEMS, "GET /partners": partners });
+  mockApi({ ...session(me), "GET /purchase-orders/7": { ...PO, ...po }, "GET /purchase-orders/7/bills": [], "GET /purchase-orders/7/returns": [], "GET /items": ITEMS, "GET /partners": partners });
   renderAt("/purchase/7", { "/purchase/:id": <PODetail /> });
 };
 const follows = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;

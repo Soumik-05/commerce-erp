@@ -141,6 +141,10 @@ describe("the GST summary", () => {
               totals: { taxable: "200.00", cgst: "9.00", sgst: "9.00", igst: "5.00" }, flat: { taxable: "100.00", tax: "18.00" } },
     input: { rows: [{ rate: "40.00", supply: "intra", taxable: "100.00", cgst: "20.00", sgst: "20.00", igst: "0.00" }],
              totals: { taxable: "100.00", cgst: "20.00", sgst: "20.00", igst: "0.00" } },
+    credit_notes: { rows: [], totals: { taxable: "0.00", cgst: "0.00", sgst: "0.00", igst: "0.00" }, flat: { taxable: "0.00", tax: "0.00" } },
+    output_net: { taxable: "200.00", cgst: "9.00", sgst: "9.00", igst: "5.00" },
+    debit_notes: { rows: [], totals: { taxable: "0.00", cgst: "0.00", sgst: "0.00", igst: "0.00" } },
+    input_net: { taxable: "100.00", cgst: "20.00", sgst: "20.00", igst: "0.00" },
     net: { cgst: "-11.00", sgst: "-11.00", igst: "5.00" }, accounts: {}, matches: true,
   };
   const PERIODS = { timezone: "Asia/Kolkata", today: "2026-12-13", closed_through: null };
@@ -158,6 +162,26 @@ describe("the GST summary", () => {
     expect(net.map((c) => c.textContent)).toEqual(["(₹ 11.00)", "(₹ 11.00)", "₹ 5.00"]);
     expect(screen.getByRole("status")).toHaveTextContent("Every total matches its GST account.");
     expect(calls.some((c) => c.url === "/reports/gst?from=2026-12-01&to=2026-12-13")).toBe(true);
+  });
+
+  it("takes credit notes off output tax and debit notes off input tax (roadmaps 1.7, 1.9)", async () => {
+    const amounts = (taxable: string, cgst: string) => ({ taxable, cgst, sgst: cgst, igst: "0.00" });
+    mockApi({ ...session(ME.accountant), "GET /periods": PERIODS, "GET /reports/gst": { ...SUMMARY,
+      credit_notes: { rows: [{ rate: "18.00", supply: "intra", kind: "B2B", ...amounts("50.00", "4.50") }], totals: amounts("50.00", "4.50"),
+                      flat: { taxable: "0.00", tax: "0.00" } },
+      output_net: { ...amounts("150.00", "4.50"), igst: "5.00" },
+      debit_notes: { rows: [{ rate: "40.00", supply: "intra", ...amounts("25.00", "5.00") }], totals: amounts("25.00", "5.00") },
+      input_net: amounts("75.00", "15.00"), net: { cgst: "-10.50", sgst: "-10.50", igst: "5.00" } } });
+    renderAt("/reports/gst", { "/reports/gst": <GstSummary /> });
+    const credits = await screen.findByRole("table", { name: "Credit notes" });
+    expect(cells(within(credits).getAllByRole("row")[1])).toEqual(["18%", "Within the state", "Businesses (B2B)", "₹ 50.00", "₹ 4.50", "₹ 4.50", "₹ 0.00"]);
+    expect(cells(within(credits).getAllByRole("row")[3])).toEqual(["Output tax less credit notes", "₹ 150.00", "₹ 4.50", "₹ 4.50", "₹ 5.00"]);
+    const debits = screen.getByRole("table", { name: "Debit notes" });
+    expect(cells(within(debits).getAllByRole("row")[1])).toEqual(["40%", "Within the state", "₹ 25.00", "₹ 5.00", "₹ 5.00", "₹ 0.00"]);
+    expect(cells(within(debits).getAllByRole("row")[3])).toEqual(["Input tax less debit notes", "₹ 75.00", "₹ 15.00", "₹ 15.00", "₹ 0.00"]);
+    expect(screen.getByText(/Value-only debit notes/)).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Net GST" })).getAllByRole("cell").map((c) => c.textContent))
+      .toEqual(["(₹ 10.50)", "(₹ 10.50)", "₹ 5.00"]);
   });
 
   it("warns when a total is off its account", async () => {

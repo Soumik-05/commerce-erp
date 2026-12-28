@@ -92,10 +92,12 @@ def po_dict(po, cycle: str | None = None):
                  "debited_qty": _qty(l.debited_qty)} for l in po.lines]}
 
 
-def receipt_dict(g):
+def receipt_dict(g, returned: dict | None = None):
+    """A goods receipt; with returned ({receipt line id: qty}, roadmap 1.9) each line also says what went back since."""
     return {"id": g.id, "number": g.number, "warehouse_id": g.warehouse_id, "posting_date": g.entry_date,
             "value": g.value, "status": g.status, "created_by": g.created_by, "payable_at_receipt": g.payable_at_receipt,
-            "lines": [{"id": l.id, "po_line_id": l.po_line_id, "item_id": l.item_id, "qty": l.qty, "value": l.value}
+            "lines": [{"id": l.id, "po_line_id": l.po_line_id, "item_id": l.item_id, "qty": l.qty, "value": l.value,
+                       **({"returned_qty": _qty(returned.get(l.id, 0))} if returned is not None else {})}
                       for l in g.lines]}
 
 

@@ -231,6 +231,26 @@ live("UI client against the live backend", () => {
     const csv = await file.text();                                                                     // decoding drops it
     expect(csv.startsWith("kind,customer,invoice,order")).toBe(true);
     expect(csv.trim().split("\r\n").at(-1)?.split(",").slice(-2)).toEqual([aging.totals.total, aging.totals.advances]);
+
+    // roadmap 1.9: 2 of the steel go back to SteelCo; billed and paid in full, so the debit note's 20.00 is owed back
+    // (no GST: SteelCo has no GSTIN), and the receipt line, the PO and the supplier advances say so
+    const [receipt] = await api.poReceipts(po.id);
+    const sent = await api.createVendorReturn(po.id, { lines: [{ receipt_line_id: receipt.lines[0].id, qty: "2" }], reason: "rusted rods",
+                                                     warehouse_id: wh.id }, k());
+    expect([sent.number.length, sent.value, sent.debit_note?.total, sent.debit_note?.ap_amount, sent.debit_note?.advance_amount,
+            sent.po.lines[0].returned_qty, sent.po.debited, sent.po.advanced])
+      .toEqual([15, "20.00", "20.00", "0.00", "20.00", "2.0000", "0.00", "20.00"]);
+    expect((await api.poReceipts(po.id))[0].lines[0].returned_qty).toBe("2.0000");
+    expect((await api.poVendorReturns(po.id)).map((r) => r.debit_note?.number)).toEqual([sent.debit_note?.number]);
+    const dn = await api.getDebitNote(sent.debit_note!.id);
+    expect([dn.return_number, dn.supplier?.name, dn.lines[0].bill_number, dn.gst_reversed]).toEqual([sent.number, "SteelCo", bill.number, true]);
+    expect((await api.listDebitNotes()).map((n) => n.id)).toEqual([dn.id]);
+    expect((await api.recordSupplierCredit(dn.id, "SC-CN-1", k())).supplier_credit_ref).toBe("SC-CN-1");
+    expect(await api.supplierAdvances()).toMatchObject({ total: "20.00", account_balance: "20.00", matches: true });
+    expect((await api.getVendorReturn(sent.id)).reason).toBe("rusted rods");
+    const books = await api.trialBalance();
+    expect(sameMoney(books.total_debit, books.total_credit)).toBe(true);
+    expect(books.accounts.find((a) => a.code === "1500")?.balance).toBe("20.00");
   });
 
   it("invites a user, changes the role, and shows the admin's own two-factor", async () => {

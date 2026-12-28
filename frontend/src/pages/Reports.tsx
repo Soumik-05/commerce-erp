@@ -16,6 +16,7 @@ const REPORTS = [
   { to: "/reports/ar-aging", name: "AR aging", note: "Open invoices by days past due, as of any day", perm: "reports.read" },
   { to: "/reports/customer-advances", name: "Customer advances", note: "What customers paid that no invoice has taken yet", perm: "reports.read" },
   { to: "/reports/payables", name: "Payables", note: "What we owe suppliers, most overdue first", perm: "reports.read" },
+  { to: "/reports/supplier-advances", name: "Supplier advances", note: "What suppliers owe back after debit notes", perm: "reports.read" },
   { to: "/reports/grni", name: "Goods received, not billed", note: "Received from suppliers, their bill awaited", perm: "reports.read" },
   { to: "/reports/gst", name: "GST summary", note: "Output and input GST by rate, and the net", perm: "reports.read" },
 ];

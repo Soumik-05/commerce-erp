@@ -2,27 +2,33 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
-import { compare, isPositive, isZero, minus } from "../decimal";
+import { compare, isPositive, isZero, minus, remaining } from "../decimal";
 import { day } from "../dates";
 import { inr, qty } from "../format";
 import { toId } from "../ids";
 import { CycleBadge, ErrorBox, Page, useAction, useLoad } from "../ui";
 import { BillBadge, BillDecision, HeldReasons } from "./Bills";
+import { POReturns } from "./VendorReturns";
 
 export default function PODetail() {
   const id = toId(useParams().id);
   const { me, can } = useAuth();
   const po = useLoad(() => api.getPO(id), [id]), bills = useLoad(() => api.poBills(id), [id]);
-  const items = useLoad(api.items, []), vendors = useLoad(api.vendors, []);
+  const returns = useLoad(() => api.poVendorReturns(id), [id]);
+  const items = useLoad(api.items, []), vendors = useLoad(api.vendors, []), wh = useLoad(api.warehouses, []);
   const act = useAction();
   const [reason, setReason] = useState(""), [mode, setMode] = useState<"reject" | "cancel" | null>(null), [amount, setAmount] = useState("");
   const p = po.data;
   const itemName = (i: number) => items.data?.find((x) => x.id === i)?.name ?? `Item #${i}`;
-  const refresh = () => { setMode(null); setReason(""); setAmount(""); po.reload(); bills.reload(); };
+  const refresh = () => { setMode(null); setReason(""); setAmount(""); po.reload(); bills.reload(); returns.reload(); };
   const isOwn = p?.created_by === me?.id, admin = can("*");
   const nothingReceived = p?.lines.every((l) => isZero(l.received_qty));
-  const toBill = p?.lines.some((l) => compare(l.received_qty, l.billed_qty) === 1);
-  const due = p ? minus(p.billed, p.paid) ?? "0.00" : "0.00", owing = compare(due, "0", 2) === 1;
+  // what is kept (received less sent back) beyond what is billed (less what debit notes took back): to bill (roadmap 1.9)
+  const kept = (l: { received_qty: string; returned_qty: string }) => remaining(l.received_qty, l.returned_qty ?? "0");
+  const toBill = p?.lines.some((l) => compare(kept(l), remaining(l.billed_qty, l.debited_qty ?? "0")) === 1);
+  const mayReturn = p?.lines.some((l) => isPositive(kept(l), 4));
+  const due = p ? minus(minus(p.billed, p.debited ?? "0.00") ?? "0.00", p.paid) ?? "0.00" : "0.00", owing = compare(due, "0", 2) === 1;
+  const debited = p && !isZero(p.debited ?? "0", 2), owedBack = p && !isZero(p.advanced ?? "0", 2);
   const receiving = p?.status === "partially_received" || p?.status === "received";
 
   if (!p) return <Page title="Purchase order"><ErrorBox error={po.error} />{po.loading && <p>Loading…</p>}</Page>;
@@ -30,12 +36,14 @@ export default function PODetail() {
     <Page title={p.number}>
       <p><CycleBadge cycle={p.cycle} /> {vendors.data?.find((v) => v.id === p.vendor_id)?.name}</p>
       <div className="table-wrap"><table>
-        <thead><tr><th>Item</th><th className="num">Ordered</th><th className="num">Received</th><th className="num">Billed</th><th className="num">Price</th></tr></thead>
+        <thead><tr><th>Item</th><th className="num">Ordered</th><th className="num">Received</th><th className="num">Billed</th><th className="num">Sent back</th><th className="num">Price</th></tr></thead>
         <tbody>{p.lines.map((l) => <tr key={l.id}><td>{itemName(l.item_id)}</td><td className="num">{qty(l.qty)}</td><td className="num">{qty(l.received_qty)}</td>
-          <td className="num">{qty(l.billed_qty)}</td><td className="num">{inr(l.unit_price)}</td></tr>)}</tbody>
+          <td className="num">{qty(l.billed_qty)}</td><td className="num">{qty(l.returned_qty ?? "0")}</td><td className="num">{inr(l.unit_price)}</td></tr>)}</tbody>
       </table></div>
-      <p className="total">Total <b>{inr(p.total)}</b> · Billed <b>{inr(p.billed)}</b> · Paid <b>{inr(p.paid)}</b>
-        {owing && <> · Due <b>{inr(due)}</b></>}</p>
+      <p className="total">Total <b>{inr(p.total)}</b> · Billed <b>{inr(p.billed)}</b>{debited && <> · Debit notes <b>{inr(p.debited)}</b></>}
+        {" "}· Paid <b>{inr(p.paid)}</b>{owing && <> · Due <b>{inr(due)}</b></>}</p>
+      {owedBack && <p className="muted">Debit notes took {inr(p.advanced)} more than this order owed: the supplier owes it back
+        (<Link to="/reports/supplier-advances">supplier advances</Link>).</p>}
       <ErrorBox error={act.error} />
 
       {p.status === "draft" && can("purchase.approve") && (
@@ -68,6 +76,7 @@ export default function PODetail() {
       )}
 
       {can("finance.write") && toBill && <p><Link className="button" to={`/purchase/${p.id}/bill`}>Enter supplier bill</Link></p>}
+      {can("purchase.write") && mayReturn && <p><Link className="button" to={`/purchase/${p.id}/return`}>Return goods to the supplier</Link></p>}
 
       {receiving && (owing ? (can("finance.write") ? (
         <form className="inline" aria-label="Pay the supplier" onSubmit={async (e) => {
@@ -82,6 +91,8 @@ export default function PODetail() {
         : p.cycle === "paid" ? <p className="success" role="status">Fully paid</p>
         : isZero(p.billed, 2) ? <p className="muted">Nothing to pay yet: no supplier bill has been entered.</p>
         : <p className="muted">Everything billed so far is paid.</p>)}
+      <ErrorBox error={returns.error} />
+      {returns.data && <POReturns poId={p.id} returns={returns.data} warehouses={wh.data ?? []} itemName={itemName} onChange={refresh} />}
       <ErrorBox error={bills.error} />
       {bills.data && bills.data.length > 0 && <>
         <h2>Supplier bills</h2>
