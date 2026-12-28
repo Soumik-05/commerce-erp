@@ -600,29 +600,30 @@ def assert_receipts_reconcile():
     allocations and credited that of its credit notes (1.7); a posted receipt's allocations add up to what it applies
     (amount - unallocated - refunded, refunded the sum of its refunds), a reversed one's to 0; every order's paid is
     what is allocated to its invoices and its credited the sum of its credit notes; and per company 1100 Receivables is
-    what the invoices leave open and 2300 Customer Advances what the receipts leave unallocated."""
+    what the invoices leave open and 2300 Customer Advances what the receipts leave unallocated. Amounts are compared
+    rounded to 2 dp: exact numeric on PostgreSQL either way, but SQLite (the fast path) sums Numeric as floats."""
     from app.core.db import engine
     q = lambda c, sql: c.execute(sa.text(sql)).all()
     with engine.connect() as c:
         assert q(c, """SELECT i.id FROM invoices i LEFT JOIN invoice_balances b ON b.invoice_id = i.id
-                       WHERE b.id IS NULL OR b.total <> i.total OR b.allocated <> coalesce((SELECT sum(a.amount)
-                             FROM receipt_allocations a WHERE a.invoice_id = i.id), 0)
-                          OR b.credited <> coalesce((SELECT sum(n.total) FROM credit_notes n WHERE n.invoice_id = i.id), 0)""") == []
-        assert q(c, """SELECT r.id FROM customer_receipts r WHERE coalesce((SELECT sum(a.amount) FROM receipt_allocations a
-                       WHERE a.receipt_id = r.id), 0) <> CASE WHEN r.status = 'posted' THEN r.amount - r.unallocated
-                       - r.refunded ELSE 0 END
-                       OR r.refunded <> coalesce((SELECT sum(f.amount) FROM customer_refunds f WHERE f.receipt_id = r.id), 0)""") == []
-        assert q(c, """SELECT so.id FROM sales_orders so WHERE so.paid <> coalesce((SELECT sum(a.amount)
-                       FROM receipt_allocations a JOIN invoices i ON i.id = a.invoice_id WHERE i.so_id = so.id), 0)
-                       OR so.credited <> coalesce((SELECT sum(n.total) FROM credit_notes n WHERE n.so_id = so.id), 0)""") == []
+                       WHERE b.id IS NULL OR b.total <> i.total OR round(b.allocated, 2) <> round(coalesce((SELECT sum(a.amount)
+                             FROM receipt_allocations a WHERE a.invoice_id = i.id), 0), 2)
+                          OR round(b.credited, 2) <> round(coalesce((SELECT sum(n.total) FROM credit_notes n WHERE n.invoice_id = i.id), 0), 2)""") == []
+        assert q(c, """SELECT r.id FROM customer_receipts r WHERE round(coalesce((SELECT sum(a.amount) FROM receipt_allocations a
+                       WHERE a.receipt_id = r.id), 0), 2) <> round(CASE WHEN r.status = 'posted' THEN r.amount - r.unallocated
+                       - r.refunded ELSE 0 END, 2)
+                       OR round(r.refunded, 2) <> round(coalesce((SELECT sum(f.amount) FROM customer_refunds f WHERE f.receipt_id = r.id), 0), 2)""") == []
+        assert q(c, """SELECT so.id FROM sales_orders so WHERE round(so.paid, 2) <> round(coalesce((SELECT sum(a.amount)
+                       FROM receipt_allocations a JOIN invoices i ON i.id = a.invoice_id WHERE i.so_id = so.id), 0), 2)
+                       OR round(so.credited, 2) <> round(coalesce((SELECT sum(n.total) FROM credit_notes n WHERE n.so_id = so.id), 0), 2)""") == []
         assert q(c, """SELECT t.id FROM tenants t
-                       WHERE coalesce((SELECT sum(l.debit - l.credit) FROM journal_lines l JOIN accounts a ON a.id = l.account_id
-                                       WHERE a.tenant_id = t.id AND a.code = '1100'), 0)
-                          <> coalesce((SELECT sum(b.total - b.allocated - b.credited) FROM invoice_balances b
-                                       WHERE b.tenant_id = t.id), 0)
-                          OR coalesce((SELECT sum(l.credit - l.debit) FROM journal_lines l JOIN accounts a ON a.id = l.account_id
-                                       WHERE a.tenant_id = t.id AND a.code = '2300'), 0)
-                          <> coalesce((SELECT sum(r.unallocated) FROM customer_receipts r WHERE r.tenant_id = t.id), 0)""") == []
+                       WHERE round(coalesce((SELECT sum(l.debit - l.credit) FROM journal_lines l JOIN accounts a ON a.id = l.account_id
+                                       WHERE a.tenant_id = t.id AND a.code = '1100'), 0), 2)
+                          <> round(coalesce((SELECT sum(b.total - b.allocated - b.credited) FROM invoice_balances b
+                                       WHERE b.tenant_id = t.id), 0), 2)
+                          OR round(coalesce((SELECT sum(l.credit - l.debit) FROM journal_lines l JOIN accounts a ON a.id = l.account_id
+                                       WHERE a.tenant_id = t.id AND a.code = '2300'), 0), 2)
+                          <> round(coalesce((SELECT sum(r.unallocated) FROM customer_receipts r WHERE r.tenant_id = t.id), 0), 2)""") == []
 
 
 def po(client, w, price="10", qty="2", h=None):

@@ -101,7 +101,10 @@ def one_of(table: str, column: str, values: tuple[str, ...]) -> CheckConstraint:
 
 def pg_check(sql: str, name: str) -> CheckConstraint:
     """A CHECK that only PostgreSQL builds: a regular expression (`~`), which SQLite (dev only, create_all) cannot
-    parse. The models still list it, so tests/db/test_schema_constraints.py compares it with the database."""
+    parse, or arithmetic on Numeric columns (`total = net_total + tax_total`, `paid + credited <= invoiced`): exact on
+    PostgreSQL's numeric, but SQLite keeps Numeric as binary floating point, where 33.33 + 1.66 is not 34.99, so it
+    would refuse correct rows. The models still list it, so tests/db/test_schema_constraints.py compares it with the
+    database."""
     return CheckConstraint(sql, name=name).ddl_if(dialect="postgresql")
 
 

@@ -21,8 +21,8 @@ class SalesOrder(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("sales_orders"),
                       one_of("sales_orders", "status", SO_STATUSES), one_of("sales_orders", "tax_mode", TAX_MODES),
                       one_of("sales_orders", "price_basis", PRICE_BASES), one_of("sales_orders", "supply", SUPPLIES),
-                      CheckConstraint("paid >= 0 AND credited >= 0 AND paid + credited <= invoiced",
-                                      name="ck_sales_orders_paid"),
+                      pg_check("paid >= 0 AND credited >= 0 AND paid + credited <= invoiced",
+                               name="ck_sales_orders_paid"),
                       gst_state_check("sales_orders", "place_of_supply"),
                       pg_check(f"customer_gstin ~ '{GSTIN_PATTERN}'", "ck_sales_orders_customer_gstin"),
                       CheckConstraint("(tax_mode = 'flat') = (place_of_supply IS NULL) AND "
@@ -62,8 +62,8 @@ class SOLine(Base):
     never more than invoiced (only invoiced shipments are returned). Returned goods are not shipped again on the order."""
     __tablename__ = "so_lines"
     __table_args__ = (CheckConstraint("qty > 0", name="ck_so_qty"), tfk("so_lines", "so_id", "sales_orders"),
-                      CheckConstraint("shipped_qty >= 0 AND cancelled_qty >= 0 AND shipped_qty + cancelled_qty <= qty AND "
-                                      "invoiced_qty >= 0 AND invoiced_qty <= shipped_qty", name="ck_so_lines_shipped"),
+                      pg_check("shipped_qty >= 0 AND cancelled_qty >= 0 AND shipped_qty + cancelled_qty <= qty AND "
+                               "invoiced_qty >= 0 AND invoiced_qty <= shipped_qty", name="ck_so_lines_shipped"),
                       tfk("so_lines", "item_id", "items"), Index("ix_so_lines_so", "so_id"), tenant_unique("so_lines"),
                       CheckConstraint("(gst_rate IS NULL) = (taxable_value IS NULL) AND (gst_rate IS NULL) = (cgst IS NULL) "
                                       "AND (gst_rate IS NULL) = (sgst IS NULL) AND (gst_rate IS NULL) = (igst IS NULL)",
@@ -158,10 +158,10 @@ class Invoice(Base):
                       one_of("invoices", "tax_mode", INVOICE_MODES), one_of("invoices", "supply", SUPPLIES),
                       gst_state_check("invoices", "place_of_supply"),
                       CheckConstraint("due_date >= invoice_date", name="ck_invoices_due_date"),
-                      CheckConstraint("total = net_total + tax_total AND cgst_total = sgst_total AND net_total >= 0 AND "
-                                      "tax_total >= 0 AND cgst_total >= 0 AND igst_total >= 0 AND ("
-                                      "(tax_mode = 'line' AND tax_total = cgst_total + sgst_total + igst_total) OR "
-                                      "(tax_mode = 'flat' AND cgst_total = 0 AND igst_total = 0))", name="ck_invoices_amounts"),
+                      pg_check("total = net_total + tax_total AND cgst_total = sgst_total AND net_total >= 0 AND "
+                               "tax_total >= 0 AND cgst_total >= 0 AND igst_total >= 0 AND ("
+                               "(tax_mode = 'line' AND tax_total = cgst_total + sgst_total + igst_total) OR "
+                               "(tax_mode = 'flat' AND cgst_total = 0 AND igst_total = 0))", name="ck_invoices_amounts"),
                       CheckConstraint("(tax_mode = 'flat') = (place_of_supply IS NULL) AND "
                                       "(place_of_supply IS NULL) = (supply IS NULL)", name="ck_invoices_gst"),
                       Index("ix_invoices_so", "tenant_id", "so_id"), Index("ix_invoices_date", "tenant_id", "invoice_date"),
@@ -207,10 +207,10 @@ class InvoiceLine(Base):
                       tfk("invoice_lines", "item_id", "items"),
                       CheckConstraint("qty > 0", name="ck_invoice_lines_qty"),
                       CheckConstraint("taxable_value >= 0 AND tax >= 0", name="ck_invoice_lines_amounts"),
-                      CheckConstraint("(gst_rate IS NULL) = (cgst IS NULL) AND (gst_rate IS NULL) = (sgst IS NULL) AND "
-                                      "(gst_rate IS NULL) = (igst IS NULL) AND (gst_rate IS NULL OR "
-                                      "(tax = cgst + sgst + igst AND cgst = sgst AND (cgst = 0 OR igst = 0)))",
-                                      name="ck_invoice_lines_gst"),
+                      pg_check("(gst_rate IS NULL) = (cgst IS NULL) AND (gst_rate IS NULL) = (sgst IS NULL) AND "
+                               "(gst_rate IS NULL) = (igst IS NULL) AND (gst_rate IS NULL OR "
+                               "(tax = cgst + sgst + igst AND cgst = sgst AND (cgst = 0 OR igst = 0)))",
+                               name="ck_invoice_lines_gst"),
                       CheckConstraint("gst_rate >= 0 AND gst_rate <= 40", name="ck_invoice_lines_gst_rate"),
                       pg_check(f"hsn_code ~ '{HSN_PATTERN}'", "ck_invoice_lines_hsn_code"),
                       Index("ix_invoice_lines_invoice", "tenant_id", "invoice_id"),
@@ -258,9 +258,9 @@ class CustomerReceipt(Base):
                       UniqueConstraint("entry_id", name="uq_customer_receipts_entry_id"),
                       one_of("customer_receipts", "method", RECEIPT_METHODS),
                       one_of("customer_receipts", "status", RECEIPT_STATUSES),
-                      CheckConstraint("amount > 0 AND unallocated >= 0 AND refunded >= 0 AND unallocated + refunded <= amount "
-                                      "AND (status = 'posted' OR (unallocated = 0 AND refunded = 0))",
-                                      name="ck_customer_receipts_amounts"),
+                      pg_check("amount > 0 AND unallocated >= 0 AND refunded >= 0 AND unallocated + refunded <= amount "
+                               "AND (status = 'posted' OR (unallocated = 0 AND refunded = 0))",
+                               name="ck_customer_receipts_amounts"),
                       tfk("customer_receipts", "customer_id", "partners"),
                       tfk("customer_receipts", "entry_id", "journal_entries"),
                       tfk("customer_receipts", "created_by", "users"),
@@ -322,8 +322,8 @@ class InvoiceBalance(Base):
     __tablename__ = "invoice_balances"
     __table_args__ = (UniqueConstraint("tenant_id", "invoice_id", name="uq_invoice_balances_invoice"),
                       tfk("invoice_balances", "invoice_id", "invoices"),
-                      CheckConstraint("allocated >= 0 AND credited >= 0 AND allocated + credited <= total",
-                                      name="ck_invoice_balances_allocated"))
+                      pg_check("allocated >= 0 AND credited >= 0 AND allocated + credited <= total",
+                               name="ck_invoice_balances_allocated"))
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
     invoice_id: Mapped[int] = mapped_column(Integer)
@@ -410,11 +410,11 @@ class CreditNote(Base):
                       tfk("credit_notes", "entry_id", "journal_entries"), tfk("credit_notes", "created_by", "users"),
                       one_of("credit_notes", "tax_mode", INVOICE_MODES), one_of("credit_notes", "supply", SUPPLIES),
                       gst_state_check("credit_notes", "place_of_supply"),
-                      CheckConstraint("total = net_total + tax_total AND cgst_total = sgst_total AND net_total >= 0 AND "
-                                      "tax_total >= 0 AND cgst_total >= 0 AND igst_total >= 0 AND ("
-                                      "(tax_mode = 'line' AND tax_total = cgst_total + sgst_total + igst_total) OR "
-                                      "(tax_mode = 'flat' AND cgst_total = 0 AND igst_total = 0))",
-                                      name="ck_credit_notes_amounts"),
+                      pg_check("total = net_total + tax_total AND cgst_total = sgst_total AND net_total >= 0 AND "
+                               "tax_total >= 0 AND cgst_total >= 0 AND igst_total >= 0 AND ("
+                               "(tax_mode = 'line' AND tax_total = cgst_total + sgst_total + igst_total) OR "
+                               "(tax_mode = 'flat' AND cgst_total = 0 AND igst_total = 0))",
+                               name="ck_credit_notes_amounts"),
                       CheckConstraint("(tax_mode = 'flat') = (place_of_supply IS NULL) AND "
                                       "(place_of_supply IS NULL) = (supply IS NULL)", name="ck_credit_notes_gst"),
                       Index("ix_credit_notes_so", "tenant_id", "so_id"), Index("ix_credit_notes_invoice", "tenant_id", "invoice_id"),
@@ -464,10 +464,10 @@ class CreditNoteLine(Base):
                       tfk("credit_note_lines", "item_id", "items"),
                       CheckConstraint("qty > 0", name="ck_credit_note_lines_qty"),
                       CheckConstraint("taxable_value >= 0 AND tax >= 0", name="ck_credit_note_lines_amounts"),
-                      CheckConstraint("(gst_rate IS NULL) = (cgst IS NULL) AND (gst_rate IS NULL) = (sgst IS NULL) AND "
-                                      "(gst_rate IS NULL) = (igst IS NULL) AND (gst_rate IS NULL OR "
-                                      "(tax = cgst + sgst + igst AND cgst = sgst AND (cgst = 0 OR igst = 0)))",
-                                      name="ck_credit_note_lines_gst"),
+                      pg_check("(gst_rate IS NULL) = (cgst IS NULL) AND (gst_rate IS NULL) = (sgst IS NULL) AND "
+                               "(gst_rate IS NULL) = (igst IS NULL) AND (gst_rate IS NULL OR "
+                               "(tax = cgst + sgst + igst AND cgst = sgst AND (cgst = 0 OR igst = 0)))",
+                               name="ck_credit_note_lines_gst"),
                       CheckConstraint("gst_rate >= 0 AND gst_rate <= 40", name="ck_credit_note_lines_gst_rate"),
                       pg_check(f"hsn_code ~ '{HSN_PATTERN}'", "ck_credit_note_lines_hsn_code"),
                       Index("ix_credit_note_lines_note", "tenant_id", "credit_note_id"),

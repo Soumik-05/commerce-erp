@@ -122,7 +122,7 @@ class SupplierBill(Base):
                       CheckConstraint("(entry_id IS NULL) = (status IN ('held', 'rejected'))",
                                       name="ck_supplier_bills_entry"),
                       one_of("supplier_bills", "supply", ("intra", "inter")),
-                      CheckConstraint("value = net_total + tax_total AND tax_total >= 0", name="ck_supplier_bills_gross"),
+                      pg_check("value = net_total + tax_total AND tax_total >= 0", name="ck_supplier_bills_gross"),
                       Index("ix_supplier_bills_po", "tenant_id", "po_id"),
                       Index("ux_supplier_bills_vendor_ref", "tenant_id", "vendor_id", "vendor_ref_key", unique=True,
                             postgresql_where=text(LIVE_BILL), sqlite_where=text(LIVE_BILL)))
