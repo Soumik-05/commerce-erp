@@ -179,7 +179,7 @@ live("UI client against the live backend", () => {
     expect(inventory.balance).toBe("140.00");                                  // 10 steel at 10 + 2 widgets at 20
     expect((await api.profitAndLoss()).net_profit).toBe("1440.00");           // 1500 net sales - 60 cost of goods
     const kinds = (await api.journals({ limit: 50, offset: 0 })).map((e) => e.ref_type);
-    expect(kinds).toEqual(expect.arrayContaining(["PO_RECEIPT", "SUPPLIER_BILL", "SUPPLIER_PAYMENT", "SO_SHIP", "INVOICE", "PAYMENT"]));
+    expect(kinds).toEqual(expect.arrayContaining(["PO_RECEIPT", "SUPPLIER_BILL", "SUPPLIER_PAYMENT", "SO_SHIP", "INVOICE", "RECEIPT"]));   // a payment is a receipt (1.6)
 
     // Cancel the unshipped rest (roadmap 1.5): 2 ordered, 1 shipped and invoiced, the other cancelled.
     const rest = await api.createSO(customer.id, wh.id, [{ item_id: widget.id, qty: "2", unit_price: "500" }], k());

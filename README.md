@@ -91,7 +91,7 @@ partially shipped one (see "Sales invoices"); a shipped order is not cancelled (
   due (an order at price 0 at once: R25). The order gives `ordered_total` (net plus GST), `invoiced_total` (its
   invoices), `total` (what is invoiced once it has invoices, the ordered total before), `due` (total less paid) and
   `payable` (what a payment can take now: what its invoices leave due, 0 before any); each line `cancelled_qty` and
-  `invoiced_qty`. Payments (until receipts, roadmap 1.6) are taken once an order has
+  `invoiced_qty`. Payments (receipts since roadmap 1.6, below) are taken once an order has
   invoices, up to what they leave due (409 "Payment must be positive and not exceed the amount due"); the database
   holds `paid <= invoiced` and, per line, invoiced <= shipped and shipped + cancelled <= ordered.
 - Cancel the rest: `POST /sales-orders/{id}/cancel` on a partially shipped order cancels what is left to ship of each
@@ -106,6 +106,46 @@ partially shipped one (see "Sales invoices"); a shipped order is not cancelled (
   (`sales.read`): everything a printed invoice needs. No route changes or deletes an invoice.
 - Existing data: every order invoiced before 1.5 got one invoice for its invoice entry, a line per shipment line by
   the rule above, numbered in date order; invoiced orders with nothing due became paid.
+
+## Customer receipts (roadmap 1.6)
+- A receipt is money from a customer: numbered `RC-26-27-000001` per company and Indian financial year, dated, with a
+  method (`cash`, `bank`, `upi`, `cheque`, `card`, `other`) and an optional reference (UTR, cheque number), applied to
+  the customer's invoices by allocations. What no invoice takes is the customer's advance, a liability in `2300
+  Customer Advances`. It posts its own entry (`RECEIPT`, ref the receipt): `Dr 1000` its amount, `Cr 1100` what it
+  allocates, `Cr 2300` the rest. So `1100` is always what the invoices leave open and `2300` what the receipts leave
+  unallocated.
+- `POST /receipts` (`finance.write`, `Idempotency-Key`): `{customer_id, amount, method, reference?, receipt_date?,
+  allocations?: [{invoice_id, amount}]}`, 201 with the receipt. Without `allocations` it pays the customer's open
+  invoices oldest first (due date, then invoice date), only those dated on or before it; `[]` keeps it all as an
+  advance. An allocation never takes more than its invoice leaves open (409 "Allocation exceeds the invoice's
+  balance", `detail.balance`), the allocations never more than the amount (422), an invoice once per receipt (422),
+  and only the customer's own invoices (404 "Invoice not found"; another company's customer 404 "Customer not found").
+  A receipt is never dated before an invoice it pays (409 "This receipt is dated before an invoice it pays"), in the
+  future or in a closed month, nor before the last posting of an order it pays (409 "This document already has a later
+  posting": an order's shipments, invoices and receipts stay in date order, as its payments did).
+- What is paid on each invoice is its `invoice_balances` row (invoices never change), locked by whatever allocates to
+  it, and the database refuses more than its total; an order's `paid` is what is allocated to its invoices, so its
+  status follows (paid = invoiced with nothing due). Receipts of one customer wait for each other (the customer row is
+  locked first), so two at once never take the same balance.
+- `GET /receipts` (`reports.read`; `customer_id`, `from`, `to`, `status`, paging), `GET /receipts/{id}`: each with
+  `allocated`, `unallocated` and its allocations (invoice, order, amount, `kind`, date, `standing`).
+- `POST /receipts/{id}/reverse` (`posting.reverse`, a reason, optional `posting_date`): the whole receipt (a bounced
+  cheque). Each of its entries is reversed, each standing allocation undone (`receipt_reversal`, the exact opposite),
+  so its invoices owe again and its advance is gone; never one's own unless admin, never dated before its last
+  posting; 409 "Already reversed".
+- The order page's payment, `POST /sales-orders/{id}/payments`, is a receipt of the order's customer (method `other`)
+  applied to that order's open invoices oldest first, with the same answers as before. `GET /sales-orders/{id}/payments`
+  lists the receipts applied to the order (`id`: the receipt's journal entry, as before; `amount`: what it applied to
+  this order; `receipt_id`, `number`), and `POST /sales-orders/{id}/payments/{payment_id}/reverse` reverses one that
+  pays only this order (409 "This receipt pays other invoices too: reverse it as a receipt").
+- The database: `receipt_allocations` is append-only (an undoing is a new row, once, the exact opposite of an
+  allocation, of the same receipt and invoice), an allocation applies a receipt to its own customer's invoice dated on
+  or before it, a receipt changes only its status (posted to reversed) and what is left unallocated, and a receipt is
+  never committed without its journal entry.
+- Existing data: every customer payment became a receipt dated and posted by its own `PAYMENT` entry (kept as it is),
+  method `other`, numbered in date order, applied to its order's invoices oldest first; a reversed payment is a
+  reversed receipt. Out of scope (R28): refunding an advance, TDS and TCS deducted by customers and marketplaces, and
+  writing off small differences.
 
 ## Business dates
 Every journal entry and stock movement has a business date, `entry_date`: the company's own date when it was posted,
@@ -192,6 +232,7 @@ books end where they were before it.
   and a paid order is invoiced again. `GET /sales-orders/{id}/payments` and `GET /purchase-orders/{id}/payments` list
   them (id, posting_date, amount, reversed); any other id is 404 "Payment not found", a reversed one 409 "Already
   reversed". A journal entry records who posted it since 0.2.6; a payment from before that only an admin reverses.
+  A customer payment is a receipt since 1.6: reversing it reverses the receipt (`POST /receipts/{id}/reverse`).
 
 Body `{"reason": ..., "posting_date"?: ...}`; the reason is kept in the audit log with the value and the date. A
 reversal is dated like a posting: never in the future (422), never in a closed period (409; a posting in a closed month
@@ -719,9 +760,8 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   with Redis stopped sign-in answers 503 while `/health` stays up.
 
 ## Known gaps (still not a finished product)
-- Supplier bills carry no GST (input tax credit: roadmap 1.4). Payments are recorded per order, applied to its
-  oldest-due bills or invoices (allocation to chosen ones: roadmap 1.6, 1.10). Reversals have no buttons in the screens
-  (1.11).
+- Supplier payments are recorded per PO, applied to its oldest-due bills (allocation to chosen ones: roadmap 1.10);
+  customer receipts are allocated to invoices since 1.6. Reversals have no buttons in the screens (1.11).
 - Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version. Base images are pinned
   by exact version and digest, and Dependabot proposes updates weekly (`.github/dependabot.yml`; minor and patch
   grouped per ecosystem). It proposes no major upgrade, nor a minor one of Python (a new language release) or of the

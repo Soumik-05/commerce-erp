@@ -11,8 +11,9 @@ from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
 from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
+from . import receipts
 from . import service as sales
-from .schemas import ShipmentIn, SOCancelIn, SOIn, invoice_dict, shipment_dict, so_dict
+from .schemas import ReceiptIn, ShipmentIn, SOCancelIn, SOIn, invoice_dict, receipt_dict, shipment_dict, so_dict
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
@@ -145,7 +146,8 @@ def reverse_shipment(so_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posti
 
 @router.get("/sales-orders/{so_id}/payments")
 def so_payments(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
-    """The order's customer payments: id (to reverse one), posting_date, amount, reversed."""
+    """The order's customer payments: id (to reverse one), posting_date, amount (what it applied to this order),
+    reversed, and the receipt it is (receipt_id, number; roadmap 1.6)."""
     return out(sales.payments(db, ctx.tenant_id, so_id))
 
 
@@ -154,6 +156,51 @@ def reverse_so_payment(so_id: int, payment_id: int, b: ReverseIn, ctx: Ctx = Dep
                        db: Session = Depends(get_db), key: str | None = Idem):
     return _run(db, ctx, key, f"so.pay.reverse.{so_id}.{payment_id}",
                 lambda: sales.reverse_payment(db, ctx, so_id, payment_id, b.reason, b.posting_date), so_dict,
+                b.model_dump_json(exclude_none=True))
+
+
+def _receipt(db: Session, ctx: Ctx):
+    return lambda r: receipt_dict(r, receipts.invoice_numbers(db, ctx.tenant_id, [r]))
+
+
+@router.post("/receipts", status_code=201)
+def create_receipt(b: ReceiptIn, ctx: Ctx = Depends(require("finance.write")), db: Session = Depends(get_db),
+                   key: str | None = Idem):
+    """Money received from a customer (roadmap 1.6), applied to the invoices listed or, without a list, to their open
+    invoices oldest first; the rest is their advance (2300). 201 the receipt. 409 "Allocation exceeds the invoice's
+    balance" or "This receipt is dated before an invoice it pays"; 404 another customer's or company's invoice; 422 an
+    invoice listed twice or allocations over the amount."""
+    return _run(db, ctx, key, "receipt.create", lambda: receipts.create_receipt(
+        db, ctx, b.customer_id, b.amount, b.method, b.reference, b.receipt_date,
+        None if b.allocations is None else [a.model_dump() for a in b.allocations]), _receipt(db, ctx),
+        b.model_dump_json(exclude_none=True))
+
+
+@router.get("/receipts")
+def list_receipts(customer_id: int | None = None, start: Annotated[date | None, Query(alias="from")] = None,
+                  to: date | None = None, status: str | None = None, limit: int = Page["limit"],
+                  offset: int = Page["offset"], ctx: Ctx = Depends(require("reports.read")),
+                  db: Session = Depends(get_db)):
+    """The company's customer receipts, newest first: of one customer, dated from..to (both included), posted or
+    reversed, paged."""
+    found = receipts.list_receipts(db, ctx.tenant_id, customer_id, start, to, status, limit, offset)
+    numbers = receipts.invoice_numbers(db, ctx.tenant_id, found)
+    return out([receipt_dict(r, numbers) for r in found])
+
+
+@router.get("/receipts/{receipt_id}")
+def get_receipt(receipt_id: int, ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
+    """One customer receipt with its allocations."""
+    return out(_receipt(db, ctx)(receipts.get_receipt(db, ctx.tenant_id, receipt_id)))
+
+
+@router.post("/receipts/{receipt_id}/reverse")
+def reverse_receipt(receipt_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posting.reverse")),
+                    db: Session = Depends(get_db), key: str | None = Idem):
+    """Reverses a whole receipt (a bounced cheque): its invoices owe again what it paid, its advance is gone. The
+    receipt as it now stands."""
+    return _run(db, ctx, key, f"receipt.reverse.{receipt_id}",
+                lambda: receipts.reverse_receipt(db, ctx, receipt_id, b.reason, b.posting_date)[0], _receipt(db, ctx),
                 b.model_dump_json(exclude_none=True))
 
 

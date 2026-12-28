@@ -224,3 +224,89 @@ class InvoiceLine(Base):
     sgst: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
     igst: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
     tax: Mapped[Decimal] = mapped_column(Money)
+
+
+RECEIPT_METHODS = ("cash", "bank", "upi", "cheque", "card", "other")      # other: payments migrated from before 1.6
+RECEIPT_STATUSES = ("posted", "reversed")
+# allocation: money applied to an invoice; unallocation: taken off it again, back to the receipt's advance; receipt_reversal:
+# taken off it when the whole receipt is reversed (a bounced cheque). Only an allocation is ever undone, once.
+ALLOCATION_KINDS = ("allocation", "unallocation", "receipt_reversal")
+
+
+class CustomerReceipt(Base):
+    """Money received from a customer (roadmap 1.6): numbered RC-26-27-000001 per company and financial year, dated, by
+    a method (and a reference: UTR, cheque number), applied to the customer's invoices by its allocations; what no
+    invoice holds (unallocated) is the customer's advance, a liability (2300 Customer Advances). Posted by its own
+    journal entry (RECEIPT, ref the receipt): Dr 1000 / Cr 1100 what it allocates / Cr 2300 the rest; a payment from
+    before 1.6 became a receipt pointing at its PAYMENT entry (ref the order). Reversed whole, once (status reversed,
+    unallocated 0). entry_id is set in the transaction that makes it (a deferred trigger refuses a commit without)."""
+    __tablename__ = "customer_receipts"
+    __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("customer_receipts"),
+                      UniqueConstraint("entry_id", name="uq_customer_receipts_entry_id"),
+                      one_of("customer_receipts", "method", RECEIPT_METHODS),
+                      one_of("customer_receipts", "status", RECEIPT_STATUSES),
+                      CheckConstraint("amount > 0 AND unallocated >= 0 AND unallocated <= amount AND "
+                                      "(status = 'posted' OR unallocated = 0)", name="ck_customer_receipts_amounts"),
+                      tfk("customer_receipts", "customer_id", "partners"),
+                      tfk("customer_receipts", "entry_id", "journal_entries"),
+                      tfk("customer_receipts", "created_by", "users"),
+                      Index("ix_customer_receipts_customer", "tenant_id", "customer_id"),
+                      Index("ix_customer_receipts_date", "tenant_id", "receipt_date"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    number: Mapped[str] = mapped_column(String(16))
+    customer_id: Mapped[int] = mapped_column(Integer)
+    receipt_date: Mapped[date] = mapped_column(Date)              # its business date (its entry's)
+    amount: Mapped[Decimal] = mapped_column(Money)
+    unallocated: Mapped[Decimal] = mapped_column(Money)           # the advance: on no invoice
+    method: Mapped[str] = mapped_column(String(10))
+    reference: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    status: Mapped[str] = mapped_column(String(10), default="posted")
+    entry_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)   # NULL: a payment posted before 0.2.6
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    allocations: Mapped[list["ReceiptAllocation"]] = relationship(order_by="ReceiptAllocation.id")
+
+
+class ReceiptAllocation(Base):
+    """What a receipt applies to one invoice (roadmap 1.6), append-only: an allocation (amount > 0), or the undoing of
+    one (amount < 0, reverses_id: once, the exact opposite, of the same receipt and invoice: a database trigger checks
+    it, and that the invoice is the receipt's customer's and dated on or before it). entry_id: the entry that moved it
+    between 2300 and 1100; NULL when the receipt's own entry or its reversal holds it."""
+    __tablename__ = "receipt_allocations"
+    __table_args__ = (tenant_unique("receipt_allocations"), one_of("receipt_allocations", "kind", ALLOCATION_KINDS),
+                      UniqueConstraint("reverses_id", name="uq_receipt_allocations_reverses_id"),
+                      CheckConstraint("amount <> 0 AND (kind = 'allocation') = (amount > 0) AND "
+                                      "(kind = 'allocation') = (reverses_id IS NULL)", name="ck_receipt_allocations_amount"),
+                      tfk("receipt_allocations", "receipt_id", "customer_receipts"),
+                      tfk("receipt_allocations", "invoice_id", "invoices"),
+                      tfk("receipt_allocations", "reverses_id", "receipt_allocations"),
+                      tfk("receipt_allocations", "entry_id", "journal_entries"),
+                      tfk("receipt_allocations", "created_by", "users"),
+                      Index("ix_receipt_allocations_receipt", "tenant_id", "receipt_id"),
+                      Index("ix_receipt_allocations_invoice", "tenant_id", "invoice_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(Integer)
+    receipt_id: Mapped[int] = mapped_column(Integer)
+    invoice_id: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(16))
+    amount: Mapped[Decimal] = mapped_column(Money)
+    allocation_date: Mapped[date] = mapped_column(Date)
+    reverses_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    entry_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InvoiceBalance(Base):
+    """What has been paid on one invoice (roadmap 1.6; invoices themselves never change): its total (a trigger keeps it
+    the invoice's) and the sum of its allocations, never more (CHECK). Locked FOR UPDATE by whatever allocates to it."""
+    __tablename__ = "invoice_balances"
+    __table_args__ = (UniqueConstraint("tenant_id", "invoice_id", name="uq_invoice_balances_invoice"),
+                      tfk("invoice_balances", "invoice_id", "invoices"),
+                      CheckConstraint("allocated >= 0 AND allocated <= total", name="ck_invoice_balances_allocated"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    invoice_id: Mapped[int] = mapped_column(Integer)
+    total: Mapped[Decimal] = mapped_column(Money)
+    allocated: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")

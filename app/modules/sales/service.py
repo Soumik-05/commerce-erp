@@ -17,7 +17,8 @@ from app.modules.identity import service as identity
 from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
 
-from .models import Invoice, InvoiceLine, SalesOrder, Shipment, ShipmentLine, SOLine
+from . import receipts
+from .models import Invoice, InvoiceBalance, InvoiceLine, SalesOrder, Shipment, ShipmentLine, SOLine
 
 CENT, Q4 = Decimal("0.01"), Decimal("0.0001")
 log = logging.getLogger("erp.sales")
@@ -103,9 +104,12 @@ def find_so(db: Session, tenant_id: int, so_id: int) -> SalesOrder:
     return so
 
 
-def _postings(so_id: int) -> list[tuple[str, int]]:
-    """The journal entries of a sales order: its postings, kept in date order."""
-    return [("SO_SHIP", so_id), ("INVOICE", so_id), ("PAYMENT", so_id)]
+def _postings(db: Session, tenant_id: int, so_id: int) -> list[tuple[str, int]]:
+    """The journal entries of a sales order, kept in date order: its shipments, invoices and payments from before
+    receipts (PAYMENT), and since roadmap 1.6 those of every receipt applied to its invoices (RECEIPT), as payments
+    were before."""
+    return [("SO_SHIP", so_id), ("INVOICE", so_id), ("PAYMENT", so_id),
+            *(("RECEIPT", r) for r in receipts.receipt_ids_for_orders(db, tenant_id, [so_id]))]
 
 
 def _move(so: SalesOrder, frm: str, to: str):
@@ -265,7 +269,7 @@ def _ship(db: Session, ctx: Ctx, so: SalesOrder, wh_id: int, lines: list[tuple[S
             raise DomainError(409, "Shipment exceeds the quantity left to ship", {
                 "line_id": ln.id, "ordered": str(ln.qty.quantize(Q4)), "shipped": str(ln.shipped_qty.quantize(Q4)),
                 "to_ship": str((final_qty(ln) - ln.shipped_qty).quantize(Q4))})
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(db, ctx.tenant_id, so.id))
     inventory.lock_balances(db, ctx.tenant_id, issues=[(ln.item_id, wh_id) for ln, _ in lines])
     held = inventory.reserved_for(db, ctx.tenant_id, "SO", so.id)
     missing = [ln.id for ln in so.lines if held.get(ln.id, 0) != final_qty(ln) - ln.shipped_qty]
@@ -312,7 +316,7 @@ def invoice(db: Session, ctx: Ctx, so_id: int, posting_date: date | None = None)
     so = get_so(db, ctx, so_id)
     if so.status != "shipped":
         raise DomainError(409, f"Order is {so.status}, expected shipped")
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(db, ctx.tenant_id, so.id))
     made = [_invoice_shipment(db, ctx, so, s, day) for s in _uninvoiced_shipments(db, ctx.tenant_id, so.id)]
     _settle(so)
     audit(db, ctx, "sales_order", so.id, "invoice", {"invoices": [i.number for i in made],
@@ -342,7 +346,7 @@ def invoice_shipment(db: Session, ctx: Ctx, so_id: int, shipment_id: int,
     done = shipment_invoices(db, ctx.tenant_id, [shipment.id]).get(shipment.id)
     if done:
         raise DomainError(409, "This shipment is already invoiced", {"invoice_id": done[0], "number": done[1]})
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(db, ctx.tenant_id, so.id))
     inv = _invoice_shipment(db, ctx, so, shipment, day)
     _settle(so)
     audit(db, ctx, "sales_order", so.id, "invoice", {"invoices": [inv.number], "shipment_id": shipment.id,
@@ -455,6 +459,8 @@ def _invoice_shipment(db: Session, ctx: Ctx, so: SalesOrder, shipment: Shipment,
                   buyer_gstin=so.customer_gstin if so.tax_mode == "line" else customer.gstin,
                   buyer_state=customer.state_code, created_by=ctx.user_id, lines=lines)
     db.add(inv)
+    db.flush()
+    db.add(InvoiceBalance(tenant_id=ctx.tenant_id, invoice_id=inv.id, total=inv.total, allocated=ZERO))  # 1.6
     by_id = {ln.id: ln for ln in so.lines}
     for il in lines:
         by_id[il.so_line_id].invoiced_qty += il.qty
@@ -515,22 +521,10 @@ def takes_payment(so: SalesOrder) -> bool:
 
 
 def receive_payment(db: Session, ctx: Ctx, so_id: int, amount: Decimal, posting_date: date | None = None):
-    """A customer payment of the order (until receipts, roadmap 1.6): once it has invoices, up to what they leave due
-    (invoiced - paid), also while other shipments wait (1.5); the order is paid once invoiced with nothing due."""
-    so = get_so(db, ctx, so_id)
-    if not takes_payment(so):
-        raise DomainError(409, "Only invoiced orders can be paid")
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
-    due = so.invoiced - so.paid
-    if amount <= 0 or amount > due:
-        raise DomainError(409, "Payment must be positive and not exceed the amount due",
-                          {"due": str(due)})
-    finance.post_journal(db, ctx.tenant_id, "PAYMENT", so.id, f"Payment {so.number}",
-                         [("1000", amount, 0), ("1100", 0, amount)], entry_date=day, user_id=ctx.user_id)
-    so.paid += amount
-    _settle(so)
-    audit(db, ctx, "sales_order", so.id, "payment", {"amount": str(amount), "posting_date": day.isoformat()})
-    return so
+    """A customer payment of the order: once it has invoices, up to what they leave due (invoiced - paid), also while
+    other shipments wait (1.5). Since 1.6 a customer receipt applied to the order's invoices oldest first
+    (receipts.pay_order); the order is paid once invoiced with nothing due."""
+    return receipts.pay_order(db, ctx, so_id, amount, posting_date)
 
 
 def shipments(db: Session, tenant_id: int, so_id: int) -> list[Shipment]:
@@ -597,7 +591,7 @@ def _reverse(db: Session, ctx: Ctx, so: SalesOrder, shipment_id: int, reason: st
     if shipment_invoices(db, ctx.tenant_id, [shipment.id]):
         raise DomainError(409, "This shipment is invoiced: it needs a credit note (roadmap 1.7)")
     identity.ensure_may_reverse(ctx, {shipment.created_by})
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(db, ctx.tenant_id, so.id))
     value = inventory.reverse(db, ctx, [ln.ledger_id for ln in shipment.lines], entry_date=day)
     inventory.reserve(db, ctx, "SO", so.id, [inventory.ReservationLine(ln.so_line_id, ln.item_id,
                                                                        shipment.warehouse_id, ln.qty)
@@ -615,28 +609,26 @@ def _reverse(db: Session, ctx: Ctx, so: SalesOrder, shipment_id: int, reason: st
 
 
 def payments(db: Session, tenant_id: int, so_id: int) -> list[dict]:
-    """The order's customer payments, oldest first: id (its journal entry), posting_date, amount and reversed."""
+    """The order's customer payments, oldest first: the receipts applied to its invoices (roadmap 1.6), each as id (the
+    receipt's journal entry, as before receipts), posting_date, amount (what it applied to this order), reversed, and
+    the receipt (receipt_id, number)."""
     so = find_so(db, tenant_id, so_id)
-    return [{k: p[k] for k in ("id", "posting_date", "amount", "reversed")}
-            for p in finance.postings(db, tenant_id, "PAYMENT", so.id)]
+    return [{"id": r.entry_id, "posting_date": r.receipt_date, "amount": amount, "reversed": r.status == "reversed",
+             "receipt_id": r.id, "number": r.number} for r, amount in receipts.order_receipts(db, tenant_id, so.id)]
 
 
 def reverse_payment(db: Session, ctx: Ctx, so_id: int, payment_id: int, reason: str, posting_date: date | None = None):
-    """Undoes one customer payment (a bounced cheque, a payment keyed against the wrong order): Dr Receivables /
-    Cr Cash, the amount owed again; a paid order is invoiced again."""
-    so = get_so(db, ctx, so_id)
-    payment = next((p for p in finance.postings(db, ctx.tenant_id, "PAYMENT", so.id) if p["id"] == payment_id), None)
-    if payment is None:
+    """Undoes one customer payment of the order (a bounced cheque, a payment keyed against the wrong order): its
+    receipt is reversed (receipts.reverse_receipt), so the order owes it again; a paid order is invoiced again. 404 a
+    payment that is not one of this order's; 409 a receipt that pays other invoices too (reverse it as a receipt)."""
+    so = find_so(db, ctx.tenant_id, so_id)
+    found = next(((r, a) for r, a in receipts.order_receipts(db, ctx.tenant_id, so.id) if r.entry_id == payment_id), None)
+    if found is None:
         raise DomainError(404, "Payment not found")
-    if payment["reversed"]:
-        raise DomainError(409, "Already reversed")
-    identity.ensure_may_reverse(ctx, {payment["user_id"]})
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(so.id))
-    finance.reverse_entry(db, ctx, payment_id, f"Reversal of payment {so.number}", entry_date=day)
-    so.paid -= payment["amount"]
-    _settle(so)
+    _, day = receipts.reverse_receipt(db, ctx, found[0].id, reason, posting_date, only_order=so.id)
+    so = get_so(db, ctx, so_id)
     audit(db, ctx, "sales_order", so.id, "reverse_payment", {"payment_id": payment_id, "reason": reason,
-          "amount": str(payment["amount"]), "posting_date": day.isoformat()})
+          "amount": str(found[1]), "posting_date": day.isoformat()})
     return so
 
 

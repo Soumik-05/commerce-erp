@@ -555,6 +555,31 @@ def assert_shipments_match_postings():
                          WHERE sl.so_line_id = l.id AND s.status = 'posted'), 0)""") == []
 
 
+def assert_receipts_reconcile():
+    """Roadmap 1.6, in the test's database: every invoice has its balance row at its total, allocated the sum of its
+    allocations; a posted receipt's allocations add up to what it applies (amount - unallocated), a reversed one's to 0;
+    every order's paid is what is allocated to its invoices; and per company 1100 Receivables is what the invoices leave
+    open and 2300 Customer Advances what the receipts leave unallocated."""
+    from app.core.db import engine
+    q = lambda c, sql: c.execute(sa.text(sql)).all()
+    with engine.connect() as c:
+        assert q(c, """SELECT i.id FROM invoices i LEFT JOIN invoice_balances b ON b.invoice_id = i.id
+                       WHERE b.id IS NULL OR b.total <> i.total OR b.allocated <> coalesce((SELECT sum(a.amount)
+                             FROM receipt_allocations a WHERE a.invoice_id = i.id), 0)""") == []
+        assert q(c, """SELECT r.id FROM customer_receipts r WHERE coalesce((SELECT sum(a.amount) FROM receipt_allocations a
+                       WHERE a.receipt_id = r.id), 0) <> CASE WHEN r.status = 'posted' THEN r.amount - r.unallocated
+                       ELSE 0 END""") == []
+        assert q(c, """SELECT so.id FROM sales_orders so WHERE so.paid <> coalesce((SELECT sum(a.amount)
+                       FROM receipt_allocations a JOIN invoices i ON i.id = a.invoice_id WHERE i.so_id = so.id), 0)""") == []
+        assert q(c, """SELECT t.id FROM tenants t
+                       WHERE coalesce((SELECT sum(l.debit - l.credit) FROM journal_lines l JOIN accounts a ON a.id = l.account_id
+                                       WHERE a.tenant_id = t.id AND a.code = '1100'), 0)
+                          <> coalesce((SELECT sum(b.total - b.allocated) FROM invoice_balances b WHERE b.tenant_id = t.id), 0)
+                          OR coalesce((SELECT sum(l.credit - l.debit) FROM journal_lines l JOIN accounts a ON a.id = l.account_id
+                                       WHERE a.tenant_id = t.id AND a.code = '2300'), 0)
+                          <> coalesce((SELECT sum(r.unallocated) FROM customer_receipts r WHERE r.tenant_id = t.id), 0)""") == []
+
+
 def po(client, w, price="10", qty="2", h=None):
     r = client.post("/purchase-orders", headers=h or w["h"], json={"vendor_id": w["vendor"], "lines": [
         {"item_id": w["steel"], "qty": qty, "unit_price": price}]})

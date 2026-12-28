@@ -1,11 +1,12 @@
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.schemas import Line
-from app.core.types import Qty, StateCode
+from app.core.types import Amount, Qty, StateCode
 
 from .service import takes_payment
 
@@ -32,6 +33,23 @@ class ShipmentIn(BaseModel):
     warehouse_id: int | None = None
     lines: list[ShipmentLineIn] = Field(min_length=1, max_length=settings.max_lines)
     posting_date: date | None = None   # business date; default the company's today, never later
+
+
+class AllocationIn(BaseModel):
+    invoice_id: int
+    amount: Amount
+
+
+class ReceiptIn(BaseModel):
+    """Money received from a customer (roadmap 1.6). allocations: what it pays of which of their invoices; left out, it
+    pays their open invoices oldest first; [] keeps it all as an advance. receipt_date: its business date, default the
+    company's today, never later."""
+    customer_id: int
+    amount: Amount
+    method: Literal["cash", "bank", "upi", "cheque", "card", "other"]
+    reference: str | None = Field(default=None, min_length=1, max_length=50)    # UTR, cheque number
+    receipt_date: date | None = None
+    allocations: list[AllocationIn] | None = Field(default=None, max_length=settings.max_lines)
 
 
 CENT, Q4 = Decimal("0.01"), Decimal("0.0001")
@@ -102,3 +120,20 @@ def invoice_dict(i, so_number: str | None = None) -> dict:
                        "qty": l.qty.quantize(Q4), "unit_price": money(l.unit_price), "taxable_value": money(l.taxable_value),
                        "cgst": money(l.cgst), "sgst": money(l.sgst), "igst": money(l.igst), "tax": money(l.tax),
                        "total": money(l.taxable_value + l.tax)} for l in i.lines]}
+
+
+def receipt_dict(r, invoices: dict[int, tuple[str, int]]) -> dict:
+    """A customer receipt (roadmap 1.6): number, customer, date, amount, what it applies to invoices (allocated) and
+    what it keeps as the customer's advance (unallocated), method, reference, status, who posted it, and its
+    allocations oldest first: each invoice (id, number, order), amount (negative: one undone, reverses_id naming it),
+    kind (allocation, unallocation, receipt_reversal), date, and whether it still stands."""
+    undone = {a.reverses_id for a in r.allocations if a.reverses_id is not None}
+    return {"id": r.id, "number": r.number, "customer_id": r.customer_id, "receipt_date": r.receipt_date,
+            "amount": r.amount.quantize(CENT), "allocated": (r.amount - r.unallocated).quantize(CENT)
+            if r.status == "posted" else Decimal("0.00"), "unallocated": r.unallocated.quantize(CENT),
+            "method": r.method, "reference": r.reference, "status": r.status, "created_by": r.created_by,
+            "allocations": [{"id": a.id, "invoice_id": a.invoice_id, "invoice_number": invoices.get(a.invoice_id, (None,))[0],
+                             "so_id": invoices.get(a.invoice_id, (None, None))[1], "amount": a.amount.quantize(CENT),
+                             "kind": a.kind, "allocation_date": a.allocation_date, "reverses_id": a.reverses_id,
+                             "standing": a.kind == "allocation" and a.id not in undone}
+                            for a in sorted(r.allocations, key=lambda a: a.id)]}

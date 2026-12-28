@@ -75,7 +75,7 @@ def test_every_posting_can_be_dated_and_records_its_date(client, w):
     bill_received(client, w, po, "2026-11-24")
     ok(call(client, w, f"/purchase-orders/{po}/payments", {"amount": "100"}, "2026-11-25"))
     journals, stock = posting_dates()
-    assert journals == {("PO_RECEIPT", nov(10)), ("SO_SHIP", nov(15)), ("INVOICE", nov(16)), ("PAYMENT", nov(20)),
+    assert journals == {("PO_RECEIPT", nov(10)), ("SO_SHIP", nov(15)), ("INVOICE", nov(16)), ("RECEIPT", nov(20)),
                         ("SUPPLIER_BILL", nov(24)), ("SUPPLIER_PAYMENT", nov(25))}
     assert stock == {("PO_RECEIPT", nov(10)), ("MO_CONSUME", nov(12)), ("MO_OUTPUT", nov(12)), ("SO_SHIP", nov(15))}
     audit = client.get("/reports/audit", headers=w["h"]).json()

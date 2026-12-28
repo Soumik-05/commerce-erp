@@ -305,7 +305,7 @@ def test_a_payment_is_reversed_once_and_only_from_its_own_order(client, shop):
     assert reverse(p["id"]).status_code == 200
     counts = posting_counts()
     refused(reverse(p["id"]), 409, "Already reversed")
-    reversal = max(e.id for e in rows("PAYMENT", so)[1])
+    reversal = max(e.id for e in rows("RECEIPT", p["receipt_id"])[1])     # a payment is a receipt (roadmap 1.6)
     refused(reverse(reversal), 404, "Payment not found")   # a reversal is not reversed: pay again instead
     assert posting_counts() == counts
     outsider = signup(client, "Other Co", "boss@other.com")
@@ -344,6 +344,16 @@ def test_a_payment_posted_before_reversals_only_an_admin_reverses(client, shop):
                               ":dr, :cr FROM accounts WHERE tenant_id = :t AND code = :code"),
                       {"t": t, "e": entry, "dr": debit, "cr": credit, "code": code})
         c.execute(sa.text("UPDATE sales_orders SET paid = paid + 10 WHERE id = :so"), {"so": so})
+        # and the receipt the 1.6 migration made of it: no user either, applied to the order's invoice
+        receipt = c.execute(sa.text(
+            "INSERT INTO customer_receipts (tenant_id, number, customer_id, receipt_date, amount, unallocated, method, "
+            "status, entry_id, created_at) SELECT :t, 'RC-26-27-000099', customer_id, :d, 10, 0, 'other', 'posted', :e, "
+            "CURRENT_TIMESTAMP FROM sales_orders WHERE id = :so RETURNING id"), {"t": t, "d": day, "e": entry, "so": so}).scalar()
+        invoice = c.execute(sa.text("SELECT id FROM invoices WHERE so_id = :so"), {"so": so}).scalar()
+        c.execute(sa.text("INSERT INTO receipt_allocations (tenant_id, receipt_id, invoice_id, kind, amount, allocation_date, "
+                          "created_at) VALUES (:t, :r, :i, 'allocation', 10, :d, CURRENT_TIMESTAMP)"),
+                  {"t": t, "r": receipt, "i": invoice, "d": day})
+        c.execute(sa.text("UPDATE invoice_balances SET allocated = allocated + 10 WHERE invoice_id = :i"), {"i": invoice})
     refused(client.post(f"/sales-orders/{so}/payments/{entry}/reverse", headers=w["acct"], json=REASON), 403,
             "Only an admin can reverse a posting whose author is not recorded")
     r = client.post(f"/sales-orders/{so}/payments/{entry}/reverse", headers=w["h"], json=REASON)

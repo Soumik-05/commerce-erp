@@ -11,7 +11,8 @@ import { ErrorBox, Money, Page, useLoad } from "../ui";
 
 const KINDS: Record<string, string> = {
   PO_RECEIPT: "Goods received", SUPPLIER_BILL: "Supplier bill", SUPPLIER_PAYMENT: "Supplier payment",
-  SO_SHIP: "Shipment (cost of goods)", INVOICE: "Sales invoice", PAYMENT: "Customer payment", OPENING: "Opening stock",
+  SO_SHIP: "Shipment (cost of goods)", INVOICE: "Sales invoice", PAYMENT: "Customer payment", RECEIPT: "Customer receipt",
+  OPENING: "Opening stock",
 };
 const PAGE = 50;
 

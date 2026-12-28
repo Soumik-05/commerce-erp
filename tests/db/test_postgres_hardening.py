@@ -907,6 +907,123 @@ def test_order_invoiced_amounts_downgrade_refuses_a_cancelled_rest(scratch):
 BEFORE_CHECKS = "9baa26e9dbe6"   # the head before R11's three migrations
 
 
+BEFORE_RECEIPTS = "e1b64841bcd6"    # the last revision before customer receipts (roadmap 1.6)
+
+
+def seed_payments(c, payments):
+    """At BEFORE_RECEIPTS, on the invoiced order 7 (104.99, invoiced 2026-12-05): customer payments as the code before
+    1.6 posted them, PAYMENT entries (ref the order) Dr 1000 / Cr 1100, and when reversed their exact opposite; the
+    order's paid is what stands. payments: [(entry id, day, amount, reversed on (a day) or None, user)]."""
+    c.execute(sa.text("INSERT INTO accounts(id,tenant_id,code,name,type) VALUES (44,1,'1000','cash','asset')"))
+    paid = Decimal("0")
+    for entry, day, amount, reversed_on, by in payments:
+        for e, d, rev, cash, ar in ((entry, day, None, amount, 0), (entry + 1, reversed_on, entry, 0, amount)):
+            if d is None:
+                continue
+            c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id,"
+                              "reverses_id) VALUES (:e,1,'PAYMENT',7,'Payment SO-7',now(),:d,:u,:r)"),
+                      {"e": e, "d": d, "u": by, "r": rev})
+            for account, dr, cr in ((44, cash, ar), (40, ar, cash)):
+                c.execute(sa.text("INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) "
+                                  "VALUES (1,:e,:a,:d,:c)"), {"e": e, "a": account, "d": dr, "c": cr})
+        if reversed_on is None:
+            paid += Decimal(amount)
+    c.execute(sa.text("UPDATE sales_orders SET paid = :p, status = CASE WHEN :p = invoiced THEN 'paid' ELSE status END "
+                      "WHERE id = 7"), {"p": paid})
+
+
+def at_receipts(scratch, payments):
+    assert alembic(scratch, "upgrade", BEFORE_INVOICES).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_customers(c)
+        seed_invoiced_line_order(c)
+        c.commit()
+    assert alembic(scratch, "upgrade", BEFORE_RECEIPTS).returncode == 0
+    with conn(scratch) as c:
+        seed_payments(c, payments)
+        c.commit()
+
+
+def test_customer_payments_become_receipts_applied_to_their_invoices(scratch):
+    """Roadmap 1.6: each payment from before receipts becomes one, numbered in date order, dated and posted by its own
+    PAYMENT entry (kept as it is), method other, applied to its order's invoice; the reversed one is a reversed receipt
+    whose allocation was undone on the reversal's date. The invoice's balance holds what stands, the order's paid is
+    unchanged, 2300 is every company's and starts at 0, and the counter continues."""
+    at_receipts(scratch, [(800, "2026-12-06", "50.00", None, 1), (802, "2026-12-07", "20.00", "2026-12-08", 1),
+                          (804, "2026-12-09", "30.00", None, None)])
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode == 0, r.stderr[-3000:]
+    with conn(scratch) as c:
+        receipts = c.execute(sa.text("SELECT number, customer_id, receipt_date::text, amount, unallocated, method, status, "
+                                     "entry_id, created_by FROM customer_receipts ORDER BY id")).all()
+        assert receipts == [("RC-26-27-000001", 6, "2026-12-06", Decimal("50.00"), 0, "other", "posted", 800, 1),
+                            ("RC-26-27-000002", 6, "2026-12-07", Decimal("20.00"), 0, "other", "reversed", 802, 1),
+                            ("RC-26-27-000003", 6, "2026-12-09", Decimal("30.00"), 0, "other", "posted", 804, None)]
+        rows = c.execute(sa.text("SELECT r.number, a.kind, a.amount, a.allocation_date::text, a.reverses_id IS NOT NULL "
+                                 "FROM receipt_allocations a JOIN customer_receipts r ON r.id = a.receipt_id ORDER BY a.id")).all()
+        assert rows == [("RC-26-27-000001", "allocation", Decimal("50.00"), "2026-12-06", False),
+                        ("RC-26-27-000002", "allocation", Decimal("20.00"), "2026-12-07", False),
+                        ("RC-26-27-000003", "allocation", Decimal("30.00"), "2026-12-09", False),
+                        ("RC-26-27-000002", "receipt_reversal", Decimal("-20.00"), "2026-12-08", True)]
+        assert c.execute(sa.text("SELECT total, allocated FROM invoice_balances")).all() == [(Decimal("104.99"), Decimal("80.00"))]
+        assert c.execute(sa.text("SELECT paid, status FROM sales_orders WHERE id = 7")).one() == (Decimal("80.00"), "invoiced")
+        assert c.execute(sa.text("SELECT tenant_id FROM accounts WHERE code = '2300' AND type = 'liability' "
+                                 "ORDER BY tenant_id")).scalars().all() == [1, 2]
+        assert c.execute(sa.text("SELECT last FROM doc_counters WHERE prefix = 'RC-26-27' AND tenant_id = 1")).scalar() == 3
+        assert c.execute(sa.text("SELECT count(*) FROM journal_entries WHERE ref_type = 'PAYMENT'")).scalar() == 4
+        with pytest.raises(sa.exc.DBAPIError, match="append-only"):
+            c.execute(sa.text("UPDATE receipt_allocations SET amount = 1"))
+        c.rollback()
+        with pytest.raises(sa.exc.IntegrityError, match="ck_invoice_balances_allocated"):
+            c.execute(sa.text("UPDATE invoice_balances SET allocated = 105"))
+        c.rollback()
+    assert alembic(scratch, "downgrade", BEFORE_RECEIPTS).returncode == 0      # no receipt posted since: it goes back
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT to_regclass('customer_receipts')")).scalar() is None
+        assert c.execute(sa.text("SELECT paid FROM sales_orders WHERE id = 7")).scalar() == Decimal("80.00")
+        assert c.execute(sa.text("SELECT count(*) FROM accounts WHERE code = '2300'")).scalar() == 0
+
+
+@pytest.mark.parametrize("change, refusal", [
+    ("UPDATE sales_orders SET paid = 60 WHERE id = 7", "SO-7 of company 1: paid 60.00, its standing payments 50.00"),
+    ("UPDATE journal_lines SET credit = 49, debit = 0 WHERE entry_id = 800 AND account_id = 40",
+     "payment entry 800 of company 1 (SO-7) is not Dr 1000 / Cr 1100 of one positive amount"),
+    ("UPDATE journal_entries SET entry_date = '2026-12-04' WHERE id = 800",
+     "payment entry 800 of SO-7 of company 1: its order's invoices dated on or before 2026-12-04 leave 50.00 of it with no invoice"),
+], ids=["paid is not the payments", "not cash against receivables", "before any invoice"])
+def test_receipts_migration_refuses_payments_it_cannot_record_and_changes_nothing(scratch, change, refusal):
+    at_receipts(scratch, [(800, "2026-12-06", "50.00", None, 1)])
+    with conn(scratch) as c:
+        c.execute(sa.text("ALTER TABLE journal_lines DISABLE TRIGGER USER"))   # by hand, as data that went wrong
+        c.execute(sa.text("ALTER TABLE journal_entries DISABLE TRIGGER USER"))
+        c.execute(sa.text(change))
+        c.execute(sa.text("ALTER TABLE journal_lines ENABLE TRIGGER USER"))
+        c.execute(sa.text("ALTER TABLE journal_entries ENABLE TRIGGER USER"))
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode != 0 and refusal in r.stderr and "Nothing was changed" in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == BEFORE_RECEIPTS
+        assert c.execute(sa.text("SELECT to_regclass('customer_receipts')")).scalar() is None
+        assert c.execute(sa.text("SELECT count(*) FROM accounts WHERE code = '2300'")).scalar() == 0
+
+
+def test_receipts_downgrade_refuses_receipts_posted_since(scratch):
+    at_receipts(scratch, [])
+    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+    with conn(scratch) as c:                                   # a receipt as 1.6 posts it: a RECEIPT entry
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id) "
+                          "VALUES (900,1,'RECEIPT',1,'Receipt',now(),'2026-12-10',1)"))
+        c.commit()
+    r = alembic(scratch, "downgrade", BEFORE_RECEIPTS)
+    assert r.returncode != 0 and "receipt entries posted since 1.6, which the earlier schema cannot read: 1 of company 1" \
+        in r.stderr, r.stderr[-2000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() != BEFORE_RECEIPTS
+        assert c.execute(sa.text("SELECT to_regclass('customer_receipts')")).scalar() is not None
+
+
 @pytest.mark.parametrize("bad, refusal", [
     (["INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id) VALUES "
       "(1,1,'OPENING',1,'',now(),'2026-12-01',1)",
