@@ -44,7 +44,7 @@ def test_every_posting_is_dated_with_the_company_date_in_india(client, world, bo
     nov30, dec1 = date(2026, 11, 30), date(2026, 12, 1)
     journals, stock = posting_dates()
     assert journals == {("PO_RECEIPT", nov30), ("SO_SHIP", dec1), ("INVOICE", dec1), ("RECEIPT", dec1),
-                        ("SUPPLIER_BILL", dec1), ("SUPPLIER_PAYMENT", dec1), ("OPENING", dec1)}
+                        ("SUPPLIER_BILL", dec1), ("VENDOR_PAYMENT", dec1), ("OPENING", dec1)}
     assert stock == {("PO_RECEIPT", nov30), ("MO_CONSUME", dec1), ("MO_OUTPUT", dec1), ("SO_SHIP", dec1),
                      ("OPENING", dec1)}
 

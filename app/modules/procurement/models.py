@@ -14,9 +14,10 @@ PO_STATUSES = ("draft", "approved", "partially_received", "received", "rejected"
 
 class PurchaseOrder(Base):
     """billed: what the supplier may be paid, from posted bills (0.2.7) and from receipts posted before bills existed
-    (they credited AP; the migration counted them as billed). debited: what debit notes (roadmap 1.9) took off what is
-    owed; advanced: what they came to beyond it once the bills were paid, money the supplier owes back (1500 Supplier
-    Advances). paid + debited never exceeds billed."""
+    (they credited AP; the migration counted them as billed). paid: what supplier payments apply to its documents
+    (roadmap 1.10: their allocations, less what was taken off again). debited: what debit notes (roadmap 1.9) took off
+    its bills, in full; advanced: the part of that they took back from payments already applied to those bills (to the
+    payments' advance, 1500 Supplier Advances). paid + debited never exceeds billed."""
     __tablename__ = "purchase_orders"
     __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("purchase_orders"),
                       one_of("purchase_orders", "status", PO_STATUSES), tfk("purchase_orders", "created_by", "users"),
@@ -355,6 +356,119 @@ class SupplierDebitNoteLine(Base):
     sgst: Mapped[Decimal] = mapped_column(Money)
     igst: Mapped[Decimal] = mapped_column(Money)
     gst_reversed: Mapped[bool] = mapped_column(Boolean)
+
+
+PAYMENT_METHODS = ("cash", "bank", "upi", "cheque", "card", "other")      # other: payments migrated from before 1.10
+PAYMENT_STATUSES = ("posted", "reversed")
+# allocation: money applied to a document; unallocation: taken off it again, back to the payment's advance;
+# payment_reversal: taken off it when the whole payment is reversed; debit_note: taken off it by a debit note (roadmap
+# 1.9) on a bill that was paid, back to the payment's advance. Only an allocation is ever undone, once.
+PAYMENT_ALLOCATION_KINDS = ("allocation", "unallocation", "payment_reversal", "debit_note")
+BALANCE_KINDS = ("bill", "received_before_bills")
+
+
+class SupplierPayment(Base):
+    """Money paid to a supplier (roadmap 1.10): numbered PV-26-27-000001 per company and financial year, dated, by a
+    method (and a reference: UTR, cheque number), applied to the supplier's documents by its allocations; what none
+    holds (unallocated) is a supplier advance, an asset (1500 Supplier Advances). Posted by its own journal entry
+    (VENDOR_PAYMENT, ref the payment): Dr 2000 what it allocates / Dr 1500 the rest / Cr 1000; a payment from before
+    1.10 became a payment pointing at its SUPPLIER_PAYMENT entry (ref the PO). Reversed whole, once (status reversed,
+    unallocated 0). Only status and unallocated ever change (a trigger); entry_id is set in the transaction that makes
+    it (a deferred trigger refuses a commit without)."""
+    __tablename__ = "supplier_payments"
+    __table_args__ = (UniqueConstraint("tenant_id", "number"), tenant_unique("supplier_payments"),
+                      UniqueConstraint("entry_id", name="uq_supplier_payments_entry_id"),
+                      one_of("supplier_payments", "method", PAYMENT_METHODS),
+                      one_of("supplier_payments", "status", PAYMENT_STATUSES),
+                      pg_check("amount > 0 AND unallocated >= 0 AND unallocated <= amount "
+                               "AND (status = 'posted' OR unallocated = 0)", name="ck_supplier_payments_amounts"),
+                      tfk("supplier_payments", "vendor_id", "partners"),
+                      tfk("supplier_payments", "entry_id", "journal_entries"),
+                      tfk("supplier_payments", "created_by", "users"),
+                      Index("ix_supplier_payments_vendor", "tenant_id", "vendor_id"),
+                      Index("ix_supplier_payments_date", "tenant_id", "payment_date"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    number: Mapped[str] = mapped_column(String(16))
+    vendor_id: Mapped[int] = mapped_column(Integer)
+    payment_date: Mapped[date] = mapped_column(Date)              # its business date (its entry's)
+    amount: Mapped[Decimal] = mapped_column(Money)
+    unallocated: Mapped[Decimal] = mapped_column(Money)           # the advance: on no document
+    method: Mapped[str] = mapped_column(String(10))
+    reference: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    status: Mapped[str] = mapped_column(String(10), default="posted")
+    entry_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)   # NULL: a payment posted before 0.2.6
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    allocations: Mapped[list["SupplierPaymentAllocation"]] = relationship(order_by="SupplierPaymentAllocation.id")
+
+
+class BillBalance(Base):
+    """What is paid and debited on one payable document (roadmap 1.10; bills themselves never change): a posted bill
+    (kind bill), or what a PO's receipts from before bills (0.2.7) left payable (kind received_before_bills, one per
+    PO). Its total (a trigger keeps a bill's equal to the bill's value), the sum of its allocations and of its debit
+    notes; together never more than the total (CHECK): open = total - allocated - debited. doc_date: the bill's posting
+    date (or the PO's first receipt's), the earliest a payment may pay it; due_date as the payables list shows it.
+    Locked FOR UPDATE by whatever allocates to it or debits it."""
+    __tablename__ = "bill_balances"
+    __table_args__ = (tenant_unique("bill_balances"),
+                      UniqueConstraint("tenant_id", "bill_id", name="uq_bill_balances_bill"),
+                      Index("ux_bill_balances_before_bills", "tenant_id", "po_id", unique=True,
+                            postgresql_where=text("kind = 'received_before_bills'"),
+                            sqlite_where=text("kind = 'received_before_bills'")),
+                      one_of("bill_balances", "kind", BALANCE_KINDS),
+                      CheckConstraint("(kind = 'bill') = (bill_id IS NOT NULL)", name="ck_bill_balances_bill"),
+                      tfk("bill_balances", "bill_id", "supplier_bills"),
+                      tfk("bill_balances", "po_id", "purchase_orders"),
+                      tfk("bill_balances", "vendor_id", "partners"),
+                      pg_check("allocated >= 0 AND debited >= 0 AND allocated + debited <= total",
+                               name="ck_bill_balances_allocated"),
+                      Index("ix_bill_balances_vendor", "tenant_id", "vendor_id"),
+                      Index("ix_bill_balances_po", "tenant_id", "po_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    kind: Mapped[str] = mapped_column(String(24))
+    bill_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    po_id: Mapped[int] = mapped_column(Integer)
+    vendor_id: Mapped[int] = mapped_column(Integer)
+    doc_date: Mapped[date] = mapped_column(Date)
+    due_date: Mapped[date] = mapped_column(Date)
+    total: Mapped[Decimal] = mapped_column(Money)
+    allocated: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")
+    debited: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"), server_default="0")
+
+
+class SupplierPaymentAllocation(Base):
+    """What a supplier payment applies to one document (roadmap 1.10), append-only: an allocation (amount > 0), or the
+    undoing of one (amount < 0, reverses_id: once, the exact opposite, of the same payment and document: a database
+    trigger checks it, and that the document is the payment's supplier's and dated on or before it). entry_id: the
+    entry that moved it between 1500 and 2000 (a later allocation, an unallocation, a debit note's); NULL when the
+    payment's own entry or its reversal holds it."""
+    __tablename__ = "supplier_payment_allocations"
+    __table_args__ = (tenant_unique("supplier_payment_allocations"),
+                      one_of("supplier_payment_allocations", "kind", PAYMENT_ALLOCATION_KINDS),
+                      UniqueConstraint("reverses_id", name="uq_supplier_payment_allocations_reverses_id"),
+                      CheckConstraint("amount <> 0 AND (kind = 'allocation') = (amount > 0) AND "
+                                      "(kind = 'allocation') = (reverses_id IS NULL)",
+                                      name="ck_supplier_payment_allocations_amount"),
+                      tfk("supplier_payment_allocations", "payment_id", "supplier_payments"),
+                      tfk("supplier_payment_allocations", "balance_id", "bill_balances"),
+                      tfk("supplier_payment_allocations", "reverses_id", "supplier_payment_allocations"),
+                      tfk("supplier_payment_allocations", "entry_id", "journal_entries"),
+                      tfk("supplier_payment_allocations", "created_by", "users"),
+                      Index("ix_supplier_payment_allocations_payment", "tenant_id", "payment_id"),
+                      Index("ix_supplier_payment_allocations_balance", "tenant_id", "balance_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(Integer)
+    payment_id: Mapped[int] = mapped_column(Integer)
+    balance_id: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(16))
+    amount: Mapped[Decimal] = mapped_column(Money)
+    allocation_date: Mapped[date] = mapped_column(Date)
+    reverses_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    entry_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 # A PO's buy-to-pay cycle (roadmap 0.2.8b), derived and never stored: the one definition behind the `cycle` field of PO

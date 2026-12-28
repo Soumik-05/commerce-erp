@@ -1,6 +1,6 @@
 import { ApiError, friendlyMessage } from "./errors";
 import type { Aging, CreditNote, CustomerAdvances, Receipt, ReceiptIn, ReceivablesLedger, SalesReturn } from "./types";
-import type { DebitNote, GoodsReceipt, SupplierAdvances, VendorReturn, VendorReturnIn } from "./types";
+import type { DebitNote, GoodsReceipt, OpenDocument, SupplierAdvances, SupplierPayment, SupplierPaymentIn, VendorReturn, VendorReturnIn } from "./types";
 import type { Bill, BillIn, BillLineIn, BillPreview, GstSummary, CloseCheck, CompanySettings, GrniRow, ImportReport, Invoice, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss, Shipment, GstState,
   SO, StockRow, TrialBalance, Warehouse } from "./types";
 
@@ -212,6 +212,13 @@ export const api = {
   recordSupplierCredit: (id: number, ref: string, key: string) =>
     request<DebitNote>("POST", `/debit-notes/${id}/supplier-credit-note`, { ref }, key),
   supplierAdvances: () => request<SupplierAdvances>("GET", "/reports/supplier-advances"),
+  // supplier payments (roadmap 1.10)
+  supplierPayments: (status?: string) => request<SupplierPayment[]>("GET", `/supplier-payments?${query({ status, limit: 200 })}`),
+  getSupplierPayment: (id: number) => request<SupplierPayment>("GET", `/supplier-payments/${id}`),
+  createSupplierPayment: (body: SupplierPaymentIn, key: string) => request<SupplierPayment>("POST", "/supplier-payments", body, key),
+  allocateSupplierPayment: (id: number, key: string) =>
+    request<SupplierPayment>("POST", `/supplier-payments/${id}/allocations`, undefined, key),
+  openBills: (vendor: number) => request<OpenDocument[]>("GET", `/vendors/${vendor}/open-bills`),
   poBills: (id: number) => request<Bill[]>("GET", `/purchase-orders/${id}/bills`),
   heldBills: () => request<Bill[]>("GET", `/supplier-bills?${query({ status: "held", limit: 200 })}`),
   /** Supplier bills of every PO, newest first (the latest 200), of one status or all. */

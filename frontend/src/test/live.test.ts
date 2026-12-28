@@ -186,7 +186,7 @@ live("UI client against the live backend", () => {
     expect(inventory.balance).toBe("140.00");                                  // 10 steel at 10 + 2 widgets at 20
     expect((await api.profitAndLoss()).net_profit).toBe("1440.00");           // 1500 net sales - 60 cost of goods
     const kinds = (await api.journals({ limit: 50, offset: 0 })).map((e) => e.ref_type);
-    expect(kinds).toEqual(expect.arrayContaining(["PO_RECEIPT", "SUPPLIER_BILL", "SUPPLIER_PAYMENT", "SO_SHIP", "INVOICE", "RECEIPT"]));   // a payment is a receipt (1.6)
+    expect(kinds).toEqual(expect.arrayContaining(["PO_RECEIPT", "SUPPLIER_BILL", "VENDOR_PAYMENT", "SO_SHIP", "INVOICE", "RECEIPT"]));   // a payment is a receipt (1.6), a supplier payment a document (1.10)
 
     // Cancel the unshipped rest (roadmap 1.5): 2 ordered, 1 shipped and invoiced, the other cancelled.
     const rest = await api.createSO(customer.id, wh.id, [{ item_id: widget.id, qty: "2", unit_price: "500" }], k());
@@ -239,7 +239,7 @@ live("UI client against the live backend", () => {
                                                      warehouse_id: wh.id }, k());
     expect([sent.number.length, sent.value, sent.debit_note?.total, sent.debit_note?.ap_amount, sent.debit_note?.advance_amount,
             sent.po.lines[0].returned_qty, sent.po.debited, sent.po.advanced])
-      .toEqual([15, "20.00", "20.00", "0.00", "20.00", "2.0000", "0.00", "20.00"]);
+      .toEqual([15, "20.00", "20.00", "0.00", "20.00", "2.0000", "20.00", "20.00"]);     // debited: the note's total (1.10)
     expect((await api.poReceipts(po.id))[0].lines[0].returned_qty).toBe("2.0000");
     expect((await api.poVendorReturns(po.id)).map((r) => r.debit_note?.number)).toEqual([sent.debit_note?.number]);
     const dn = await api.getDebitNote(sent.debit_note!.id);
@@ -251,6 +251,18 @@ live("UI client against the live backend", () => {
     const books = await api.trialBalance();
     expect(sameMoney(books.total_debit, books.total_credit)).toBe(true);
     expect(books.accounts.find((a) => a.code === "1500")?.balance).toBe("20.00");
+
+    // roadmap 1.10: the PO page's payment is a payment document; the debit note took 20.00 of it back off the bill to
+    // the payment's advance, which the supplier advances report lists; the bill shows its own balance
+    const pv = (await api.supplierPayments()).find((p) => p.allocations.some((a) => a.po_id === po.id))!;
+    expect([pv.number.slice(0, 3), pv.method, pv.amount, pv.allocated, pv.unallocated]).toEqual(["PV-", "other", "200.00", "180.00", "20.00"]);
+    expect((await api.getSupplierPayment(pv.id)).allocations.map((a) => a.kind)).toEqual(["allocation", "debit_note", "allocation"]);
+    expect((await api.supplierAdvances()).vendors.flatMap((v) => v.payments.map((p) => p.id))).toContain(pv.id);
+    const [billNow] = await api.poBills(po.id);
+    expect([billNow.paid, billNow.debited, billNow.balance, billNow.payment_status]).toEqual(["180.00", "20.00", "0.00", "paid"]);
+    expect((await api.openBills(pv.vendor_id)).some((d) => d.po_id === po.id)).toBe(false);
+    const pay = await api.payables();
+    expect(pay.lines.find((l) => l.po_id === po.id)).toBeUndefined();
   });
 
   it("invites a user, changes the role, and shows the admin's own two-factor", async () => {

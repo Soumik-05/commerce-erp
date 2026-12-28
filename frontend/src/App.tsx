@@ -19,7 +19,8 @@ import NewSO from "./pages/NewSO";
 import SODetail from "./pages/SODetail";
 import { InvoiceList, InvoicePrint } from "./pages/Invoices";
 import { CreditNoteList, CreditNotePrint, ReturnForm } from "./pages/Returns";
-import { DebitNoteList, DebitNotePrint, SupplierAdvancesReport, VendorReturnForm } from "./pages/VendorReturns";
+import { DebitNoteList, DebitNotePrint, VendorReturnForm } from "./pages/VendorReturns";
+import { NewSupplierPayment, SupplierAdvancesReport, SupplierPaymentDetail, SupplierPaymentList } from "./pages/SupplierPayments";
 import { CustomerAdvances, NewReceipt, ReceiptDetail, ReceiptList } from "./pages/Receipts";
 import SOList from "./pages/SOList";
 import { ShipForm, ShipList } from "./pages/Ship";
@@ -113,6 +114,9 @@ function Shell() {
           <Route path="/invoices/:id" element={<InvoicePrint />} />
           <Route path="/credit-notes" element={<CreditNoteList />} />
           <Route path="/credit-notes/:id" element={<CreditNotePrint />} />
+          <Route path="/supplier-payments" element={<SupplierPaymentList />} />
+          <Route path="/supplier-payments/new" element={<NewSupplierPayment />} />
+          <Route path="/supplier-payments/:id" element={<SupplierPaymentDetail />} />
           <Route path="/receipts" element={<ReceiptList />} />
           <Route path="/receipts/new" element={<NewReceipt />} />
           <Route path="/receipts/:id" element={<ReceiptDetail />} />

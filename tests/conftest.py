@@ -643,8 +643,8 @@ def assert_vendor_returns_reconcile():
     entry exactly one debit note's; a return is reversed exactly when its entry and movements are, never with a debit
     note; a return's value and GRNI value are its lines', a note's totals its lines' and its cost what its return's lines
     sent back billed; every PO line's returned_qty and debited_qty and every bill line's debited_qty are what posted
-    returns and debit notes hold; every PO's debited and advanced are its notes'; and per company 1500 Supplier Advances
-    is what the notes advanced and 2000 Accounts Payable what the POs owe (billed - paid - debited). Amounts are compared
+    returns and debit notes hold; every PO's debited is its notes' totals and its advanced what they took back from
+    payments (1.10); and the supplier payments reconcile (assert_supplier_payments_reconcile). Amounts are compared
     rounded to 2 dp (SQLite sums Numeric as floats)."""
     from app.core.db import engine
     q = lambda c, sql: c.execute(sa.text(sql)).all()
@@ -683,17 +683,53 @@ def assert_vendor_returns_reconcile():
         assert q(c, """SELECT b.id FROM supplier_bill_lines b WHERE b.debited_qty != coalesce((SELECT sum(nl.qty)
                        FROM supplier_debit_note_lines nl WHERE nl.bill_line_id = b.id), 0)""") == []
         assert q(c, """SELECT p.id FROM purchase_orders p
-                       WHERE round(p.debited, 2) <> round(coalesce((SELECT sum(n.ap_amount) FROM supplier_debit_notes n
+                       WHERE round(p.debited, 2) <> round(coalesce((SELECT sum(n.total) FROM supplier_debit_notes n
                                                                     WHERE n.po_id = p.id), 0), 2)
                           OR round(p.advanced, 2) <> round(coalesce((SELECT sum(n.advance_amount) FROM supplier_debit_notes n
                                                                      WHERE n.po_id = p.id), 0), 2)""") == []
+    assert_supplier_payments_reconcile()
+
+
+def assert_supplier_payments_reconcile():
+    """Roadmap 1.10, in the test's database: every posted bill has its balance row at its value and a reversed one at
+    0, a PO's receipts from before bills one at what they left billed; each balance's allocated is the sum of its
+    allocations and its debited what debit note lines put on its bill; a posted payment's allocations add up to amount -
+    unallocated, a reversed one's to 0; every VENDOR_PAYMENT entry that is not a reversal is a payment's, one of its
+    allocations' or the correcting entry of a reversed one (same company); every PO's paid is what is allocated to its documents and its billed their totals; and
+    per company 2000 Accounts Payable is what the documents leave open and 1500 Supplier Advances what the payments leave
+    unallocated. Amounts are compared rounded to 2 dp (SQLite sums Numeric as floats)."""
+    from app.core.db import engine
+    q = lambda c, sql: c.execute(sa.text(sql)).all()
+    with engine.connect() as c:
+        assert q(c, """SELECT b.id FROM supplier_bills b LEFT JOIN bill_balances x ON x.bill_id = b.id
+                       WHERE (b.status IN ('posted', 'reversed')) != (x.id IS NOT NULL)
+                          OR round(x.total, 2) <> round(CASE WHEN b.status = 'posted' THEN b.value ELSE 0 END, 2)""") == []
+        assert q(c, """SELECT x.id FROM bill_balances x
+                       WHERE round(x.allocated, 2) <> round(coalesce((SELECT sum(a.amount) FROM supplier_payment_allocations a
+                                                                     WHERE a.balance_id = x.id), 0), 2)
+                          OR round(x.debited, 2) <> round(coalesce((SELECT sum(l.value + l.cgst + l.sgst + l.igst)
+                                FROM supplier_debit_note_lines l WHERE l.bill_id = x.bill_id), 0), 2)
+                          OR x.allocated + x.debited > x.total + 0.001""") == []
+        assert q(c, """SELECT p.id FROM supplier_payments p
+                       WHERE round(coalesce((SELECT sum(a.amount) FROM supplier_payment_allocations a WHERE a.payment_id = p.id), 0), 2)
+                             <> round(CASE WHEN p.status = 'posted' THEN p.amount - p.unallocated ELSE 0 END, 2)""") == []
+        assert q(c, """SELECT e.id FROM journal_entries e WHERE e.ref_type = 'VENDOR_PAYMENT' AND e.reverses_id IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM supplier_payments p WHERE p.id = e.ref_id AND p.tenant_id = e.tenant_id
+                                       AND (p.entry_id = e.id OR p.status = 'reversed'
+                                            OR EXISTS (SELECT 1 FROM supplier_payment_allocations a
+                                                       WHERE a.payment_id = p.id AND a.entry_id = e.id)))""") == []
+        assert q(c, """SELECT po.id FROM purchase_orders po
+                       WHERE round(po.paid, 2) <> round(coalesce((SELECT sum(x.allocated) FROM bill_balances x
+                                                                 WHERE x.po_id = po.id), 0), 2)
+                          OR round(po.billed, 2) <> round(coalesce((SELECT sum(x.total) FROM bill_balances x
+                                                                   WHERE x.po_id = po.id), 0), 2)""") == []
         balance = """round(coalesce((SELECT sum(l.debit - l.credit) FROM journal_lines l JOIN accounts a ON a.id = l.account_id
                      WHERE a.tenant_id = t.id AND a.code = '{code}'), 0), 2)"""
         assert q(c, f"""SELECT t.id FROM tenants t
-                        WHERE {balance.format(code='1500')} <> round(coalesce((SELECT sum(n.advance_amount)
-                              FROM supplier_debit_notes n WHERE n.tenant_id = t.id), 0), 2)
-                           OR -{balance.format(code='2000')} <> round(coalesce((SELECT sum(p.billed - p.paid - p.debited)
-                              FROM purchase_orders p WHERE p.tenant_id = t.id), 0), 2)""") == []
+                        WHERE {balance.format(code='1500')} <> round(coalesce((SELECT sum(p.unallocated)
+                              FROM supplier_payments p WHERE p.tenant_id = t.id), 0), 2)
+                           OR -{balance.format(code='2000')} <> round(coalesce((SELECT sum(x.total - x.allocated - x.debited)
+                              FROM bill_balances x WHERE x.tenant_id = t.id), 0), 2)""") == []
 
 
 def po(client, w, price="10", qty="2", h=None):

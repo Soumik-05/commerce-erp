@@ -8,6 +8,7 @@ import { inr, qty } from "../format";
 import { toId } from "../ids";
 import { CycleBadge, ErrorBox, Page, useAction, useLoad } from "../ui";
 import { BillBadge, BillDecision, HeldReasons } from "./Bills";
+import { SupplierPaymentBadge } from "./Ledgers";
 import { POReturns } from "./VendorReturns";
 
 export default function PODetail() {
@@ -86,6 +87,8 @@ export default function PODetail() {
           <label>Pay supplier (₹)<input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
           <button className="primary" disabled={act.busy || !isPositive(amount, 2)}>Record payment</button>
           <p className="muted">{inr(due)} is billed and not paid yet: you can pay up to that.</p>
+          <p className="muted">It is recorded as a supplier payment applied to this order's oldest-due bills. To pay bills
+            of several orders at once, record <Link to={`/supplier-payments/new?vendor=${p.vendor_id}`}>a supplier payment</Link>.</p>
         </form>
       ) : <p className="muted">{inr(due)} is billed and not paid yet. Accounts records the payment.</p>)
         : p.cycle === "paid" ? <p className="success" role="status">Fully paid</p>
@@ -97,10 +100,13 @@ export default function PODetail() {
       {bills.data && bills.data.length > 0 && <>
         <h2>Supplier bills</h2>
         <div className="table-wrap"><table aria-label="Supplier bills">
-          <thead><tr><th>Bill</th><th>Supplier's invoice</th><th>Dated</th><th>Due</th><th className="num">Amount</th><th>Status</th></tr></thead>
+          <thead><tr><th>Bill</th><th>Supplier's invoice</th><th>Dated</th><th>Due</th><th className="num">Amount</th>
+            <th className="num">Paid</th><th className="num">Open</th><th>Status</th><th>Payment</th></tr></thead>
           <tbody>{bills.data.map((b) => (
             <tr key={b.id}><td>{b.number}</td><td>{b.vendor_ref}</td><td>{day(b.bill_date)}</td><td>{day(b.due_date)}</td><td className="num">{inr(b.value)}</td>
-              <td><BillBadge status={b.status} /></td></tr>
+              <td className="num">{b.paid != null ? inr(b.paid) : ""}</td><td className="num">{b.balance != null ? inr(b.balance) : ""}</td>
+              <td><BillBadge status={b.status} /></td>
+              <td>{b.payment_status && b.status === "posted" ? <SupplierPaymentBadge status={b.payment_status} /> : ""}</td></tr>
           ))}</tbody>
         </table></div>
         {bills.data.filter((b) => b.status === "held").map((b) => (

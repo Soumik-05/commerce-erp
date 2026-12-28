@@ -11,7 +11,6 @@ import { rate } from "../gst";
 import { toId } from "../ids";
 import type { DebitNote, GstState, NoteParty, VendorReturn } from "../types";
 import { ErrorBox, Page, StatusBadge, useAction, useLoad } from "../ui";
-import { AccountCheck } from "./Ledgers";
 
 export const VendorReturnBadge = ({ status }: { status: VendorReturn["status"] }) =>
   status === "posted" ? <StatusBadge label="Posted" tone="done" /> : <StatusBadge label="Reversed" tone="refused" />;
@@ -289,30 +288,6 @@ export function DebitNotePrint() {
           <ErrorBox error={act.error} />
         </form>
       ) : <p className="muted no-print">The supplier's own credit note is awaited. Accounts records its number.</p>)}
-    </Page>
-  );
-}
-
-/** What suppliers owe back (roadmap 1.9): debit notes that took off more than their order still owed. Their total
- *  equals the Supplier Advances account (1500). */
-export function SupplierAdvancesReport() {
-  const r = useLoad(api.supplierAdvances, []);
-  return (
-    <Page title="Supplier advances">
-      <ErrorBox error={r.error} />
-      {r.loading && <p>Loading…</p>}
-      {r.data && <>
-        {r.data.lines.length === 0 && <p className="muted">No supplier owes anything back.</p>}
-        <div className="table-wrap"><table aria-label="Supplier advances">
-          <thead><tr><th>Supplier</th><th>Order</th><th>Debit note</th><th>Date</th><th className="num">Owed back</th></tr></thead>
-          <tbody>{r.data.lines.map((l) => (
-            <tr key={l.debit_note_id}><td>{l.vendor}</td><td><Link to={`/purchase/${l.po_id}`}>{l.po_number}</Link></td>
-              <td><Link to={`/debit-notes/${l.debit_note_id}`}>{l.number}</Link></td><td>{day(l.date)}</td>
-              <td className="num">{inr(l.amount)}</td></tr>
-          ))}</tbody>
-        </table></div>
-        <AccountCheck ledger={r.data} account="supplier advances account (1500)" />
-      </>}
     </Page>
   );
 }

@@ -1,6 +1,7 @@
-from typing import Literal
+from datetime import date
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.context import Ctx
@@ -10,10 +11,11 @@ from app.core.http import Idem, Page, out
 from app.core.idempotency import _run
 from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
-from . import returns
+from . import payments, returns
 from . import service as procurement
-from .schemas import (BillIn, BillPreviewIn, Cycle, POIn, ReasonIn, ReceiveIn, SupplierCreditIn, VendorReturnIn, bill_dict,
-                      note_dict, po_dict, preview_dict, receipt_dict, vendor_return_dict)
+from .schemas import (BillIn, BillPreviewIn, Cycle, PayAllocateIn, POIn, ReasonIn, ReceiveIn, SupplierCreditIn,
+                      SupplierPaymentIn, VendorReturnIn, bill_dict, document_dict, note_dict, payment_dict, po_dict,
+                      preview_dict, receipt_dict, vendor_return_dict)
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
@@ -115,7 +117,8 @@ def reverse_bill(po_id: int, bill_id: int, b: ReverseIn, ctx: Ctx = Depends(requ
 
 @router.get("/purchase-orders/{po_id}/payments")
 def po_payments(po_id: int, ctx: Ctx = Depends(require("purchase.read")), db: Session = Depends(get_db)):
-    """The PO's supplier payments: id (to reverse one), posting_date, amount, reversed."""
+    """The PO's supplier payments: id (to reverse one: the payment's journal entry), posting_date, amount (what it
+    applied to this PO), reversed, and the payment document (payment_id, number), roadmap 1.10."""
     return out(procurement.payments(db, ctx.tenant_id, po_id))
 
 
@@ -170,8 +173,8 @@ def grni_report(ctx: Ctx = Depends(require("reports.read")), db: Session = Depen
 
 @reports.get("/payables")
 def payables(ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
-    """What is owed to suppliers per bill (and receipts from before bills), payments applied oldest due first, with
-    due dates and days overdue; total equals the 2000 balance."""
+    """What is owed to suppliers per bill (and receipts from before bills), each with its own balance and payment status
+    (roadmap 1.10), due dates and days overdue; total equals the 2000 balance."""
     return out(procurement.payables(db, ctx.tenant_id))
 
 
@@ -236,6 +239,83 @@ def record_supplier_credit(note_id: int, b: SupplierCreditIn, ctx: Ctx = Depends
 
 @reports.get("/supplier-advances")
 def supplier_advances(ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
-    """What suppliers owe back: per debit note, what it took off beyond what its PO still owed; the total equals 1500
-    Supplier Advances (matches)."""
-    return out(returns.supplier_advances(db, ctx.tenant_id))
+    """What supplier payments keep unallocated (roadmap 1.10; debit notes on paid bills add to it, 1.9), per supplier
+    with their payments; the total equals 1500 Supplier Advances (matches)."""
+    return out(payments.advances(db, ctx.tenant_id))
+
+
+# ---- supplier payments (roadmap 1.10)
+def _payment(db: Session, ctx: Ctx):
+    return lambda p: payment_dict(p, payments.documents(db, ctx.tenant_id, [p]))
+
+
+@router.post("/supplier-payments", status_code=201)
+def create_supplier_payment(b: SupplierPaymentIn, ctx: Ctx = Depends(require("finance.write")),
+                            db: Session = Depends(get_db), key: str | None = Idem):
+    """Money paid to a supplier (roadmap 1.10), applied to the bills listed or, without a list, to their open documents
+    oldest due first; the rest is their advance (1500). 201 the payment. 409 "Allocation exceeds the bill's balance",
+    "This payment is dated before a bill it pays", a bill not posted; 404 another supplier's or company's bill; 422 a
+    bill listed twice or allocations over the amount."""
+    return _run(db, ctx, key, "supplier_payment.create", lambda: payments.create_payment(
+        db, ctx, b.vendor_id, b.amount, b.method, b.reference, b.payment_date,
+        None if b.allocations is None else [a.model_dump() for a in b.allocations]), _payment(db, ctx),
+        b.model_dump_json(exclude_none=True))
+
+
+@router.get("/supplier-payments")
+def list_supplier_payments(vendor_id: int | None = None, start: Annotated[date | None, Query(alias="from")] = None,
+                           to: date | None = None, status: Literal["posted", "reversed"] | None = None,
+                           limit: int = Page["limit"], offset: int = Page["offset"],
+                           ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
+    """The company's supplier payments, newest first: of one supplier, dated from..to (both included), posted or
+    reversed, paged."""
+    found = payments.list_payments(db, ctx.tenant_id, vendor_id, start, to, status, limit, offset)
+    docs = payments.documents(db, ctx.tenant_id, found)
+    return out([payment_dict(p, docs) for p in found])
+
+
+@router.get("/supplier-payments/{payment_id}")
+def get_supplier_payment(payment_id: int, ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
+    """One supplier payment with its allocations."""
+    return out(_payment(db, ctx)(payments.get_payment(db, ctx.tenant_id, payment_id)))
+
+
+@router.post("/supplier-payments/{payment_id}/allocations")
+def allocate_supplier_payment(payment_id: int, b: PayAllocateIn | None = None,
+                              ctx: Ctx = Depends(require("finance.write")), db: Session = Depends(get_db),
+                              key: str | None = Idem):
+    """Applies what the payment keeps as an advance to the supplier's bills (those listed, or oldest due first): the
+    payment as it now stands. 409 "This payment has nothing left to allocate", "The allocations come to more than the
+    payment has left", "Allocation exceeds the bill's balance"."""
+    b = b or PayAllocateIn()
+    return _run(db, ctx, key, f"supplier_payment.allocate.{payment_id}", lambda: payments.allocate(
+        db, ctx, payment_id, None if b.allocations is None else [a.model_dump() for a in b.allocations], b.posting_date),
+        _payment(db, ctx), b.model_dump_json(exclude_none=True))
+
+
+@router.post("/supplier-payments/{payment_id}/allocations/{allocation_id}/reverse")
+def unallocate_supplier_payment(payment_id: int, allocation_id: int, b: ReverseIn,
+                                ctx: Ctx = Depends(require("posting.reverse")), db: Session = Depends(get_db),
+                                key: str | None = Idem):
+    """Takes one allocation off its bill, back to the payment's advance (one keyed against the wrong bill): the payment
+    as it now stands."""
+    return _run(db, ctx, key, f"supplier_payment.unallocate.{payment_id}.{allocation_id}",
+                lambda: payments.unallocate(db, ctx, payment_id, allocation_id, b.reason, b.posting_date),
+                _payment(db, ctx), b.model_dump_json(exclude_none=True))
+
+
+@router.post("/supplier-payments/{payment_id}/reverse")
+def reverse_supplier_payment(payment_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posting.reverse")),
+                             db: Session = Depends(get_db), key: str | None = Idem):
+    """Reverses a whole supplier payment (a cheque that bounced): its bills owe again what it paid, its advance is
+    gone. The payment as it now stands."""
+    return _run(db, ctx, key, f"supplier_payment.reverse.{payment_id}",
+                lambda: payments.reverse_payment(db, ctx, payment_id, b.reason, b.posting_date)[0], _payment(db, ctx),
+                b.model_dump_json(exclude_none=True))
+
+
+@router.get("/vendors/{vendor_id}/open-bills")
+def vendor_open_bills(vendor_id: int, ctx: Ctx = Depends(require("finance.write")), db: Session = Depends(get_db)):
+    """The supplier's documents with something still open, oldest due first, each with its balance (the New payment
+    screen)."""
+    return out([document_dict(b, bill, number) for b, bill, number in payments.vendor_open_documents(db, ctx, vendor_id)])

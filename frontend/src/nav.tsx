@@ -16,6 +16,7 @@ export const NAV: NavGroup[] = [
     { label: "Supplier bills", to: "/bills", show: has("purchase.read") },
     { label: "Bills to approve", to: "/bills/held", show: has("purchase.approve") },
     { label: "Debit notes", to: "/debit-notes", show: has("purchase.read") },
+    { label: "Supplier payments", to: "/supplier-payments", show: has("reports.read") },
     { label: "Goods to bill", to: "/reports/grni", show: has("reports.read") },
     { label: "Suppliers", to: "/partners?kind=vendor", show: has("purchase.read") },
   ] },

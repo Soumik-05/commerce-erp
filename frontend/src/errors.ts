@@ -115,6 +115,20 @@ const KNOWN: Record<string, string> = {
     "These goods were received at different warehouses. Choose the warehouse they leave from.",
   "This return has a debit note: it stands":
     "This return has a debit note, so it stands. The supplier's credit note settles it; it can't be reversed.",
+  // supplier payments (roadmap 1.10)
+  "Allocation exceeds the bill's balance": "That is more than the bill still has open. Reload the page to see what is left.",
+  "This payment is dated before a bill it pays": "The payment is dated before a bill it pays was posted. Change the date or the bills.",
+  "The allocations come to more than the payment": "The amounts applied come to more than the payment.",
+  "A bill is listed twice": "A bill is listed twice. Apply each bill once.",
+  "This payment has nothing left to allocate": "This payment has no advance left to apply. Reload the page.",
+  "The allocations come to more than the payment has left": "That is more than this payment still keeps as an advance.",
+  "No open bill of this supplier is dated on or before this day":
+    "This supplier has no open bill posted on or before that day, so nothing can be applied yet.",
+  "This payment is reversed": "That payment was reversed, so nothing more can be done with it. Reload the page.",
+  "This payment pays other documents too: reverse it as a payment":
+    "This payment also pays other bills or keeps an advance. Reverse it from its own page under Supplier payments.",
+  "Reverse the supplier payments first":
+    "Payments are applied to this. Reverse those supplier payments (or take their allocations off) first.",
   "This receipt has returns to vendor":
     "Goods from this receipt have been sent back to the supplier, so it can't be reversed. Reverse those returns first.",
   "This bill has debit notes: it stands": "Debit notes have been raised against this bill, so it stands and can't be reversed.",

@@ -585,4 +585,47 @@ rec("57 a sales user returns goods, an author reverses their own return, or a re
     "id" not in own_ret or any(x < 300 for x in codes) or "reversed" in statuses or adv.get("matches") is not True,
     f"sales user returns, the purchaser reverses their own, B reverses H's, the accountant reverses one with a debit "
     f"note, its bill, a receipt with returns -> {codes}; returns {statuses}; supplier advances match {adv.get('matches')}")
+# 58-60 supplier payments (roadmap 1.10): over-allocation, another company's bills, self-reversal
+ratelimit.current().reset()
+def billed_po(w, h, qty, ref):
+    p_, _ = buy(w, w["steel"], qty)
+    b_ = c.post(f"/purchase-orders/{p_['id']}/bills", headers=h, json={"vendor_ref": ref, "bill_date": TODAY,
+                "lines": [{"line_id": p_["lines"][0]["id"], "qty": qty, "unit_price": "10"}]}).json()
+    return p_, b_
+pay_po, pay_bill = billed_po(H, hH, "3", "PV-PROBE-1")                    # 30.00 owed
+_, b_bill = billed_po(B, hB, "2", "PV-PROBE-B")                           # B's bill: 20.00
+pv = lambda h, **body: c.post("/supplier-payments", headers=h, json={"method": "bank", **body})
+codes = [pv(hH, vendor_id=H["vendor"], amount="40", allocations=[{"bill_id": pay_bill.get("id", 0), "amount": "30.01"}]).status_code,
+         pv(hH, vendor_id=H["vendor"], amount="10", allocations=[{"bill_id": pay_bill.get("id", 0), "amount": "20"}]).status_code,
+         pv(hH, vendor_id=H["vendor"], amount="40", allocations=[{"bill_id": pay_bill.get("id", 0), "amount": "20"},
+                                                                 {"bill_id": pay_bill.get("id", 0), "amount": "20"}]).status_code]
+open_after = next((b_["balance"] for b_ in c.get(f"/purchase-orders/{pay_po['id']}/bills", headers=hH).json()), None)
+rec("58 a supplier payment applies more than a bill leaves open, more than itself, or a bill twice",
+    any(x < 300 for x in codes) or open_after != "30.00",
+    f"30.01 on a 30.00 bill, 20 of a 10 payment, the same bill twice -> {codes}; the bill still open {open_after}")
+codes = [pv(hH, vendor_id=H["vendor"], amount="5", allocations=[{"bill_id": b_bill.get("id", 0), "amount": "5"}]).status_code,
+         pv(hH, vendor_id=B["vendor"], amount="5").status_code,
+         c.get(f"/vendors/{B['vendor']}/open-bills", headers=hH).status_code]
+mine = pv(hH, vendor_id=H["vendor"], amount="5", allocations=[]).json()
+codes += [c.get(f"/supplier-payments/{mine.get('id', 0)}", headers=hB).status_code,
+          c.post(f"/supplier-payments/{mine.get('id', 0)}/allocations", headers=hB).status_code,
+          c.post(f"/supplier-payments/{mine.get('id', 0)}/reverse", headers=hB, json={"reason": "probe"}).status_code]
+b_open = next((b_["balance"] for b_ in c.get(f"/purchase-orders/{b_bill.get('po_id', 0)}/bills", headers=hB).json()), None)
+rec("59 a supplier payment reaches another company's bill, supplier or payment",
+    any(x < 400 for x in codes) or b_open != "20.00",
+    f"H pays B's bill, B's supplier, reads B's open bills; B reads, allocates, reverses H's payment -> {codes}; "
+    f"B's bill still open {b_open}")
+own_pv = pv(h_acct, vendor_id=H["vendor"], amount="12").json()
+own_alloc = (own_pv.get("allocations") or [{"id": 0}])[0]
+codes = [c.post(f"/supplier-payments/{own_pv.get('id', 0)}/allocations/{own_alloc['id']}/reverse", headers=h_acct,
+                json={"reason": "probe"}).status_code,
+         c.post(f"/supplier-payments/{own_pv.get('id', 0)}/reverse", headers=h_acct, json={"reason": "probe"}).status_code,
+         c.post(f"/supplier-payments/{own_pv.get('id', 0)}/reverse", headers=h_sales, json={"reason": "probe"}).status_code,
+         pv(h_sales, vendor_id=H["vendor"], amount="1").status_code]
+still = c.get(f"/supplier-payments/{own_pv.get('id', 0)}", headers=hH).json().get("status")
+adv = c.get("/reports/supplier-advances", headers=hH).json()
+rec("60 an accountant reverses their own supplier payment or its allocation, or a sales user pays or reverses one",
+    "id" not in own_pv or any(x < 300 for x in codes) or still != "posted" or adv.get("matches") is not True,
+    f"own allocation off, own reversal, sales reverses, sales pays -> {codes}; the payment {still}; "
+    f"supplier advances match {adv.get('matches')}")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

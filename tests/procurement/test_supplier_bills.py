@@ -98,7 +98,8 @@ def test_a_receipt_owes_grni_and_a_matched_bill_moves_it_to_payables(client, w):
              "cgst": "0.00", "sgst": "0.00", "igst": "0.00"},
             {"po_line_id": lines[w["bolt"]], "item_id": w["bolt"], "qty": "400.0000", "unit_price": "1.00",
              "value": "400.00", "grni_value": "400.00", "held_for": [], "hsn_code": None, "debited_qty": "0.0000", "gst_rate": "0.00",
-             "cgst": "0.00", "sgst": "0.00", "igst": "0.00"}]}
+             "cgst": "0.00", "sgst": "0.00", "igst": "0.00"}],
+        "paid": "0.00", "debited": "0.00", "balance": "1400.00", "payment_status": "unpaid"}
     b = balances(client, w["h"])
     assert (b["1200"], b["2200"], b["2000"], b["5100"]) == (1400, 0, -1400, 0)
     now = fresh(client, w, po)
@@ -434,21 +435,21 @@ def test_only_a_posted_bill_is_reversed_and_after_its_payments(client, w):
     refused(reverse_bill(client, acct, po, waiting), 409, "Only a posted bill can be reversed (this one is rejected)")
     first = bill(client, w, po, ref="A", steel=("50", "10")).json()                 # 500.00
     second = bill(client, w, po, ref="B", steel=("50", "10")).json()                # 500.00
-    assert pay(client, w, po, "600").status_code == 200
+    assert pay(client, w, po, "600").status_code == 200                            # A in full, 100 of B (1.10)
     counts = posting_counts()
     assert refused(reverse_bill(client, acct, po, first), 409, "Reverse the supplier payments first") == \
-        {"paid": "600.00", "payable_after": "500.00"}
+        {"bill_id": first["id"], "paid": "500.00"}
     assert posting_counts() == counts
     [p] = client.get(f"/purchase-orders/{po['id']}/payments", headers=w["h"]).json()
     assert client.post(f"/purchase-orders/{po['id']}/payments/{p['id']}/reverse", headers=acct,
                        json={"reason": "paid in error"}).status_code == 200
-    assert pay(client, w, po, "500").status_code == 200
-    assert reverse_bill(client, acct, po, first).status_code == 200                 # 500 paid, 500 still billed
-    refused(reverse_bill(client, acct, po, second), 409, "Reverse the supplier payments first")
+    assert pay(client, w, po, "500").status_code == 200                            # bill A, the oldest
+    refused(reverse_bill(client, acct, po, first), 409, "Reverse the supplier payments first")   # per bill
+    assert reverse_bill(client, acct, po, second).status_code == 200                # nothing paid on it
     for wrong_po, wrong_bill in ((received(client, w), second), (po, {"id": 10 ** 9})):
         refused(reverse_bill(client, acct, wrong_po, wrong_bill), 404, "Bill not found")
     outsider = signup(client, "Other Co", "boss@other.com")
-    assert reverse_bill(client, outsider, po, second).status_code == 404
+    assert reverse_bill(client, outsider, po, first).status_code == 404
 
 
 def test_who_entered_or_approved_a_bill_does_not_reverse_it(client, w):
@@ -490,16 +491,22 @@ def test_a_bill_reversal_is_dated_like_a_posting_and_idempotent(client, w):
 
 
 # ---- receipts posted before bills existed (Dr Inventory / Cr AP)
-def cut_over():
-    """The migration's statements that count everything received so far as billed (run on the test's database)."""
-    path = next(Path(__file__).parents[2].glob("alembic/versions/*_supplier_bills_and_grni.py"))
-    spec = importlib.util.spec_from_file_location("grni_migration", path)
+def _migration(pattern: str):
+    path = next(Path(__file__).parents[2].glob(f"alembic/versions/{pattern}"))
+    spec = importlib.util.spec_from_file_location(path.stem, path)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
+    return migration
+
+
+def cut_over():
+    """The migration's statements that count everything received so far as billed (run on the test's database), then
+    the 1.10 migration's: what that left payable becomes the PO's "received before bills" document."""
     from app.core.db import engine
     with engine.begin() as c:
-        for statement in migration.CUT_OVER:
+        for statement in _migration("*_supplier_bills_and_grni.py").CUT_OVER:
             c.execute(sa.text(statement))
+        _migration("*_supplier_payments.py").before_bills_balances(c)
 
 
 @pytest.fixture
@@ -661,7 +668,7 @@ def test_payables_list_open_bills_oldest_due_paid_first_and_equal_the_account(cl
         "vendor_id": vendor, "vendor": name, "po_id": po["id"], "po_number": po["number"], "kind": kind,
         "bill_id": b_ and b_["id"], "number": b_ and b_["number"], "vendor_ref": b_ and b_["vendor_ref"],
         "date": date, "due_date": due, "days_overdue": late, "amount": amount, "debited": "0.00", "paid": paid,
-        "open": open_}
+        "open": open_, "payment_status": "unpaid" if paid == "0.00" else "partly_paid"}
     report = payables(client, acct)
     assert report["lines"] == [
         row(b, slow, "Slow Steel", "bill", b2, "2026-12-05", "2026-12-10", 3, "400.00", "0.00", "400.00"),

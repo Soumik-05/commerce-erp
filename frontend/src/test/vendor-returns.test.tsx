@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { Payables } from "../pages/Ledgers";
 import PODetail from "../pages/PODetail";
 import Reports from "../pages/Reports";
-import { DebitNoteList, DebitNotePrint, SupplierAdvancesReport, VendorReturnForm } from "../pages/VendorReturns";
+import { SupplierAdvancesReport } from "../pages/SupplierPayments";
+import { DebitNoteList, DebitNotePrint, VendorReturnForm } from "../pages/VendorReturns";
 import { ITEMS, ME, mockApi, partners, PO, renderAt, session, STATES } from "./helpers";
 
 /** A purchaser (purchase.write): records returns to suppliers (roadmap 1.9). */
@@ -202,23 +203,25 @@ describe("debit notes", () => {
 });
 
 describe("supplier advances and payables", () => {
-  it("list what suppliers owe back, equal to the account", async () => {
-    mockApi({ ...session(ME.accountant), "GET /reports/supplier-advances": { lines: [{ vendor_id: 1, vendor: "SteelCo", po_id: 7,
-      po_number: "PO-00007", debit_note_id: 90, number: "DN-26-27-000001", date: "2026-12-20", amount: "5.00" }],
+  it("list what suppliers owe back, per payment (roadmap 1.10), equal to the account", async () => {
+    mockApi({ ...session(ME.accountant), "GET /reports/supplier-advances": { vendors: [{ vendor_id: 1, vendor: "SteelCo",
+      unallocated: "5.00", payments: [{ id: 60, number: "PV-26-27-000001", payment_date: "2026-12-20", amount: "80.00",
+                                        unallocated: "5.00" }] }],
       total: "5.00", account_balance: "5.00", matches: true } });
     renderAt("/reports/supplier-advances", pages);
     const row = within(await screen.findByRole("table", { name: "Supplier advances" })).getAllByRole("row")[1];
-    expect(cells(row)).toEqual(["SteelCo", "PO-00007", "DN-26-27-000001", "20-12-2026", "₹ 5.00"]);
+    expect(cells(row)).toEqual(["SteelCo", "PV-26-27-000001", "20-12-2026", "₹ 80.00", "₹ 5.00"]);
+    expect(within(row).getByRole("link", { name: "PV-26-27-000001" })).toHaveAttribute("href", "/supplier-payments/60");
     expect(screen.getByRole("status")).toHaveTextContent("Equals the supplier advances account (1500).");
   });
 
   it("are on the reports page, and payables show what debit notes took off each bill", async () => {
     mockApi({ ...session(ME.accountant), "GET /reports/payables": { lines: [{ vendor_id: 1, vendor: "SteelCo", po_id: 7, po_number: "PO-00007",
       kind: "bill", bill_id: 3, number: "BILL-00003", vendor_ref: "SC/991", date: "2026-12-14", due_date: "2027-01-13", days_overdue: 0,
-      amount: "70.80", debited: "23.60", paid: "0.00", open: "47.20" }], total: "47.20", account_balance: "47.20" } });
+      amount: "70.80", debited: "23.60", paid: "0.00", open: "47.20", payment_status: "unpaid" }], total: "47.20", account_balance: "47.20" } });
     renderAt("/reports/payables", { "/reports/payables": <Payables /> });
     const row = within(await screen.findByRole("table", { name: "Payables" })).getAllByRole("row")[1];
-    expect(cells(row).slice(-4)).toEqual(["₹ 70.80", "₹ 23.60", "₹ 0.00", "₹ 47.20"]);
+    expect(cells(row).slice(-5)).toEqual(["₹ 70.80", "₹ 23.60", "₹ 0.00", "₹ 47.20", "Unpaid"]);
     mockApi({ ...session(ME.accountant) });
     renderAt("/reports", { "/reports": <Reports /> });
     expect(await screen.findByRole("link", { name: /Supplier advances/ })).toHaveAttribute("href", "/reports/supplier-advances");

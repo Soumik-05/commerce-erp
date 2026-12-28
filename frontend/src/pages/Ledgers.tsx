@@ -6,12 +6,24 @@ import { DateInput } from "../DateInput";
 import { day } from "../dates";
 import { isZero, sameMoney } from "../decimal";
 import { inr, qty } from "../format";
-import type { Ledger } from "../types";
-import { ErrorBox, Money, Page, useLoad } from "../ui";
+import type { SupplierPaymentStatus } from "../types";
+import { ErrorBox, Money, Page, StatusBadge, type Tone, useLoad } from "../ui";
 
+export const SUPPLIER_PAYMENT_STATUS_LABEL: Record<SupplierPaymentStatus, string> = {
+  unpaid: "Unpaid", partly_paid: "Partly paid", paid: "Paid", debited: "Debited",
+};
+const TONE: Record<SupplierPaymentStatus, Tone> = { unpaid: "due", partly_paid: "progress", paid: "done", debited: "done" };
+/** A supplier bill's own payment state (roadmap 1.10). */
+export const SupplierPaymentBadge = ({ status }: { status: SupplierPaymentStatus }) =>
+  <StatusBadge label={SUPPLIER_PAYMENT_STATUS_LABEL[status] ?? status} tone={TONE[status] ?? "waiting"} />;
+
+
+/** Every journal kind the API writes (finance JOURNAL_REF_TYPES; tests/core/test_journal_kind_labels.py checks). */
 const KINDS: Record<string, string> = {
-  PO_RECEIPT: "Goods received", SUPPLIER_BILL: "Supplier bill", SUPPLIER_PAYMENT: "Supplier payment",
-  SO_SHIP: "Shipment (cost of goods)", INVOICE: "Sales invoice", PAYMENT: "Customer payment", RECEIPT: "Customer receipt",
+  PO_RECEIPT: "Goods received", SUPPLIER_BILL: "Supplier bill", VENDOR_PAYMENT: "Supplier payment",
+  SUPPLIER_PAYMENT: "Supplier payment (per order, before payment documents)", VENDOR_RETURN: "Return to vendor",
+  DEBIT_NOTE: "Debit note", SO_SHIP: "Shipment (cost of goods)", INVOICE: "Sales invoice", PAYMENT: "Customer payment",
+  RECEIPT: "Customer receipt", SO_RETURN: "Sales return (goods back)", CREDIT_NOTE: "Credit note", REFUND: "Customer refund",
   OPENING: "Opening stock",
 };
 const PAGE = 50;
@@ -20,7 +32,7 @@ const Overdue = ({ days }: { days: number }) =>
   days > 0 ? <span className="overdue">{days === 1 ? "1 day overdue" : `${days} days overdue`}</span> : <span className="muted">Not overdue</span>;
 
 /** A list's total, and whether it equals its ledger account (the server checks both from the books). */
-export function AccountCheck({ ledger, account }: { ledger: Ledger<unknown>; account: string }) {
+export function AccountCheck({ ledger, account }: { ledger: { total: string; account_balance: string }; account: string }) {
   return <>
     <p className="total">Total <b><Money value={ledger.total} /></b></p>
     {sameMoney(ledger.total, ledger.account_balance)
@@ -107,16 +119,16 @@ export function Payables() {
       {r.data && <>
         {r.data.lines.length === 0 && <p className="muted">Nothing is owed to suppliers.</p>}
         <div className="table-wrap"><table aria-label="Payables">
-          <thead><tr><th>Supplier</th><th>Order</th><th>Document</th><th>Dated</th><th>Due</th><th /><th className="num">Amount</th><th className="num">Debit notes</th><th className="num">Paid</th><th className="num">Open</th></tr></thead>
+          <thead><tr><th>Supplier</th><th>Order</th><th>Document</th><th>Dated</th><th>Due</th><th /><th className="num">Amount</th><th className="num">Debit notes</th><th className="num">Paid</th><th className="num">Open</th><th>Payment</th></tr></thead>
           <tbody>{r.data.lines.map((l) => (
             <tr key={`${l.po_id}-${l.bill_id ?? "before"}`}><td>{l.vendor}</td><td><Link to={`/purchase/${l.po_id}`}>{l.po_number}</Link></td>
               <td>{l.kind === "bill" ? `${l.number} (${l.vendor_ref})` : "Received before supplier bills"}</td>
               <td>{day(l.date)}</td><td>{day(l.due_date)}</td><td><Overdue days={l.days_overdue} /></td>
               <td className="num">{inr(l.amount)}</td><td className="num">{inr(l.debited ?? "0.00")}</td><td className="num">{inr(l.paid)}</td>
-              <td className="num"><b>{inr(l.open)}</b></td></tr>
+              <td className="num"><b>{inr(l.open)}</b></td><td><SupplierPaymentBadge status={l.payment_status} /></td></tr>
           ))}</tbody>
         </table></div>
-        <p className="muted">A payment is recorded against its purchase order, so it counts against that order's oldest-due bills first.</p>
+        <p className="muted">Each document shows what supplier payments applied to it and what debit notes took off it.</p>
         <AccountCheck ledger={r.data} account="payables account (2000)" />
       </>}
     </Page>

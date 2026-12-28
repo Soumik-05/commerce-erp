@@ -605,6 +605,13 @@ supplier bills (and a bill's own open balance), as 1.6 does for customer receipt
 are a supplier advance until allocated.
 - Acceptance: allocations never exceed a bill's balance; the AP control account equals the open bills minus
   unallocated advances; the payables list shows each bill's own balance; idempotent.
+- Decided 2026-12-29 (design-1.10, within the rules the user set on 2026-12-28): supplier payments `PV-26-27-000001`
+  per company and financial year, gapless; `bill_balances` per bill and append-only allocations (allocation,
+  unallocation, payment reversal, debit note); without chosen bills a payment pays the oldest due open bills first and
+  the rest is an advance in 1500, allocated later; Dr 2000 / Dr 1500 / Cr 1000; methods cash, bank, upi, cheque, card,
+  other; old per-PO payments migrated into documents, oldest due first (the migration refuses bad data); the PO page
+  payment is a shortcut through them. TDS on supplier payments and cash refunds of advances: R32.
+- Status: done (2026-12-29). Commit "Supplier payments allocated to bills (1.10)" (attacks 58 to 60).
 
 **1.11 Reversals in the screens.** Decided 2026-12-14 (with 0.2.8): buttons to reverse a goods receipt, a supplier
 bill, a supplier or customer payment, a shipment and a production completion, with a reason and an optional date,

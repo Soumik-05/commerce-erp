@@ -23,12 +23,12 @@ const menuOf = (nav: HTMLElement) => within(nav).getAllByRole("group").map((g) =
 describe("the menu", () => {
   it.each([
     ["admin", ME.admin, [["home", ["Home"]],
-      ["purchasing", ["Purchase orders", "Receive goods", "Supplier bills", "Bills to approve", "Debit notes", "Goods to bill", "Suppliers"]],
+      ["purchasing", ["Purchase orders", "Receive goods", "Supplier bills", "Bills to approve", "Debit notes", "Supplier payments", "Goods to bill", "Suppliers"]],
       ["sales", ["Sales orders", "Ship orders", "Invoices", "Credit notes", "Customer receipts", "Customers"]], ["production", ["Production orders"]],
       ["inventory", ["Items", "Warehouses", "Stock"]], ["finance", ["Reports", "AR aging", "Periods"]],
       ["admin", ["Users", "Import from Excel", "Company settings"]]]],
     ["accountant", ME.accountant, [["home", ["Home"]],
-      ["purchasing", ["Purchase orders", "Supplier bills", "Debit notes", "Goods to bill", "Suppliers"]],
+      ["purchasing", ["Purchase orders", "Supplier bills", "Debit notes", "Supplier payments", "Goods to bill", "Suppliers"]],
       ["sales", ["Sales orders", "Invoices", "Credit notes", "Customer receipts", "Customers"]],
       ["production", ["Production orders"]], ["inventory", ["Items", "Warehouses", "Stock"]], ["finance", ["Reports", "AR aging", "Periods"]]]],
     ["approver", ME.approver, [["home", ["Home"]],

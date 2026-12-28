@@ -269,6 +269,34 @@ partially shipped one (see "Sales invoices"); a shipped order is not cancelled (
   printed: supplier, company, bills) and `POST /debit-notes/{id}/supplier-credit-note` `{ref}` (finance.write: the
   supplier's own credit note number, recorded once; R31).
 
+## Supplier payments (roadmap 1.10)
+- `POST /supplier-payments` (finance.write, Idempotency-Key): `{vendor_id, amount, method, reference?, payment_date?,
+  allocations?: [{bill_id, amount}]}`, money paid to a supplier, numbered `PV-26-27-000001` per company and financial
+  year. Methods: cash, bank, upi, cheque, card, other. With `allocations` it pays those posted bills of that supplier
+  (each up to what it leaves open, in all up to the amount; 409 "Allocation exceeds the bill's balance", a bill not
+  posted, or one dated after the payment; 404 another supplier's or company's bill; 422 a bill listed
+  twice or allocations over the amount); without, it pays the supplier's open documents oldest due first; `[]` keeps it
+  all as an advance. Posts Dr 2000 what it applies / Dr 1500 Supplier Advances the rest / Cr 1000 (`VENDOR_PAYMENT`).
+- Each posted bill has its own balance (`bill_balances`: total, paid by allocations, taken off by debit notes); what a
+  PO's receipts from before supplier bills (0.2.7) left payable is one more document of that PO. Bills answer `paid`,
+  `debited`, `balance` and `payment_status` (unpaid, partly_paid, paid, debited); `GET /reports/payables` lists each
+  document's own balance and status, and its total equals 2000.
+- `POST /supplier-payments/{id}/allocations` `{allocations?, posting_date?}` applies the advance later (Dr 2000 / Cr
+  1500); `POST /supplier-payments/{id}/allocations/{aid}/reverse` takes one allocation off again (Dr 1500 / Cr 2000);
+  `POST /supplier-payments/{id}/reverse` reverses a whole payment (a bounced cheque): its bills owe again, its advance
+  is gone. Both posting.reverse, never one's own posting unless admin. Allocations are append-only rows.
+- A debit note (1.9) takes its share off each bill it debits; where the bill was already paid, what it takes beyond
+  what is open goes back from the payments on that bill (newest allocation first) to their advances (1500). A payment
+  reversed after that also moves that part back (Dr 2000 / Cr 1500), so 1500 always equals the payments' advances.
+- `POST /purchase-orders/{id}/payments` still pays a PO from its page: it is now a payment document of the PO's
+  supplier applied to that PO's documents oldest due first; `GET /purchase-orders/{id}/payments` gives each payment's
+  `payment_id` and `number`; reversing it there is refused (409) when the payment also pays other documents.
+- `GET /supplier-payments` (`?vendor_id=&from=&to=&status=`), `GET /supplier-payments/{id}`,
+  `GET /vendors/{id}/open-bills` (finance.write: the New payment screen) and `GET /reports/supplier-advances` (per
+  supplier and payment, equal to 1500). TDS on supplier payments and cash refunds of advances: not yet (R32).
+- The migration turns every earlier per-PO payment into a payment document applied oldest due first (reversed ones
+  reversed on their date) and refuses, changing nothing, data it cannot place.
+
 ## Business dates
 Every journal entry and stock movement has a business date, `entry_date`: the company's own date when it was posted,
 in its time zone (`finance_settings.timezone`, `Asia/Kolkata` unless changed; no endpoint changes it yet), kept apart
@@ -884,8 +912,8 @@ Every posting action carries an idempotency key that is re-used on retry, so a d
   with Redis stopped sign-in answers 503 while `/health` stays up.
 
 ## Known gaps (still not a finished product)
-- Supplier payments are recorded per PO, applied to its oldest-due bills (allocation to chosen ones: roadmap 1.10);
-  customer receipts are allocated to invoices since 1.6. Reversals have no buttons in the screens (1.11).
+- Supplier payments: no TDS deducted at payment and no cash refund of a supplier advance (R32); customer receipts: no
+  TDS receivable or short-payment write-off (R28). Reversals have no buttons in the screens (1.11).
 - Dependency pins match what was tested (Python 3.13); the Dockerfile uses the same version. Base images are pinned
   by exact version and digest, and Dependabot proposes updates weekly (`.github/dependabot.yml`; minor and patch
   grouped per ecosystem). It proposes no major upgrade, nor a minor one of Python (a new language release) or of the

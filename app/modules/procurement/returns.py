@@ -8,18 +8,20 @@ quarantine included) at that warehouse's moving-average cost (inventory.issue: o
   its open quantity takes what is left of its value) / Cr 1200 at cost, the difference to 5100 (VENDOR_RETURN, ref the
   PO); what may still be billed drops by it;
 - billed: the return's debit note, DN-26-27-000001, raised in the same transaction, against the PO's posted bill
-  lines, newest bill first: Dr 2000 the bill price and the input GST in proportion (the note completing a bill line
-  takes what is left of it), and beyond what the PO still owes Dr 1500 Supplier Advances (money the supplier owes back,
-  roadmap 1.10 allocates it) / Cr 1200 at cost / Cr 1401-1403 the GST in the bill's own split, the difference to 5100
-  (DEBIT_NOTE, ref the PO). After 30 November following the bill's financial year (CGST Act section 34(2)) a line is
+  lines, newest bill first: the bill price and the input GST in proportion (the note completing a bill line takes what
+  is left of it) come off each bill's balance in full (roadmap 1.10); where a bill has less open than that, what its
+  payments paid is first taken back to their advances (newest allocation first), as a credit note does on a paid
+  invoice: Dr 2000 the part that was open, Dr 1500 Supplier Advances the part taken back / Cr 1200 at cost / Cr
+  1401-1403 the GST in the bill's own split, the difference to 5100 (DEBIT_NOTE, ref the PO). After 30 November following the bill's financial year (CGST Act section 34(2)) a line is
   value-only: it takes the net amount off and reverses no GST, and the note says so.
 
 A return without a debit note is reversed whole, once (posting.reverse, never one's own unless admin); a debit note
 stands, so neither its return nor its bills are reversed. Receipts posted before supplier bills (payable at receipt)
 are not returned against.
 
-Locks, one order for every path: the PO, its posted bills (by id), the finance settings (posting_date), the stock rows in
-one sorted pass, the number counters last."""
+Locks, one order for every path: the PO, its posted bills (by id), the balances of the bills the note takes from (by
+id), the payments allocated to them (by id), the finance settings (posting_date), the stock rows in one sorted pass,
+the number counters last."""
 from datetime import date
 from decimal import Decimal
 
@@ -36,6 +38,7 @@ from app.modules.identity import service as identity
 from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
 
+from . import payments as supplier_payments
 from . import service as procurement
 from .models import (GoodsReceipt, GoodsReceiptLine, PurchaseOrder, SupplierBill, SupplierBillLine, SupplierDebitNote,
                      SupplierDebitNoteLine, VendorReturn, VendorReturnLine)
@@ -164,8 +167,12 @@ def create_return(db: Session, ctx: Ctx, po_id: int, lines: list[dict], reason: 
         if need > 0:
             raise DomainError(409, ON_HELD_BILL, {"receipt_line_id": rl_id, "po_line_id": rl.po_line_id,
                                                   "on_held_bills": str(need.quantize(Q4))})
+    noted = sorted({b.id for pieces in takes.values() for b, _, _ in pieces})
+    bals = {x.bill_id: x for x in supplier_payments.lock_balances(db, ctx.tenant_id, [
+        x.id for x in supplier_payments.bill_balances(db, ctx.tenant_id, noted).values()]).values()}
+    paying = supplier_payments.payments_paying(db, ctx, [x.id for x in bals.values()])
 
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, procurement._postings(po.id))
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, procurement.postings_of(db, ctx.tenant_id, po.id))
     inventory.lock_balances(db, ctx.tenant_id, issues=[(found[i][0].item_id, wh_id) for i in ids])
     open_ = procurement.grni_open(db, ctx.tenant_id, sorted({found[i][0].po_line_id for i in ids}))
     debited_before = _debited(db, ctx.tenant_id, [bl.id for b in bills for bl in b.lines])
@@ -226,7 +233,7 @@ def create_return(db: Session, ctx: Ctx, po_id: int, lines: list[dict], reason: 
         po_lines[ln.po_line_id].returned_qty += ln.qty
         po_lines[ln.po_line_id].debited_qty += ln.qty - ln.unbilled_qty
     db.flush()
-    note = _raise_note(db, ctx, po, ret, note_lines, day) if note_lines else None
+    note = _raise_note(db, ctx, po, ret, note_lines, day, bals, paying) if note_lines else None
     audit(db, ctx, "purchase_order", po.id, "return_to_vendor", {
         "return_id": ret.id, "number": number, "warehouse_id": wh_id, "reason": reason, "value": str(value),
         "grni_value": str(grni_total), "posting_date": day.isoformat(),
@@ -237,17 +244,21 @@ def create_return(db: Session, ctx: Ctx, po_id: int, lines: list[dict], reason: 
 
 
 def _raise_note(db: Session, ctx: Ctx, po: PurchaseOrder, ret: VendorReturn, lines: list[SupplierDebitNoteLine],
-                day: date) -> SupplierDebitNote:
-    """The return's debit note for its billed part, posted: what it takes off goes off what the PO still owes first, the
-    rest to 1500 Supplier Advances."""
+                day: date, bals: dict, paying: list) -> SupplierDebitNote:
+    """The return's debit note for its billed part, posted: each bill's share (its lines' net and GST) comes off the
+    bill's balance; what the bill no longer had open is taken back from its payments to their advances (1500) first.
+    bals: {bill id: its balance row, locked}; paying: the payments allocated to them, locked."""
     for ln in lines:
         ln.return_line_id = ln.return_line.id
     totals = {p: sum((getattr(ln, p) for ln in lines), ZERO) for p in ("value", "cost", *PARTS)}
     tax = totals["cgst"] + totals["sgst"] + totals["igst"]
     total = totals["value"] + tax
-    owed = po.billed - po.debited - po.paid
-    ap = min(total, max(owed, ZERO))
-    advance = total - ap
+    share: dict[int, Decimal] = {}
+    for ln in lines:
+        share[ln.bill_id] = share.get(ln.bill_id, ZERO) + ln.value + ln.cgst + ln.sgst + ln.igst
+    back = {i: max(s - supplier_payments.open_of(bals[i]), ZERO) for i, s in share.items()}
+    advance = sum(back.values(), ZERO)
+    ap = total - advance
     variance = totals["cost"] - totals["value"]        # stock cost above the bill price: Dr 5100
     number = next_number(db, ctx.tenant_id, "DN", fy_short(day), width=6)
     journal = [(AP, ap, 0), (ADVANCES, advance, 0), (INVENTORY, 0, totals["cost"]),
@@ -261,7 +272,11 @@ def _raise_note(db: Session, ctx: Ctx, po: PurchaseOrder, ret: VendorReturn, lin
                              cost=totals["cost"], variance=variance, ap_amount=ap, advance_amount=advance,
                              entry_id=entry.id, created_by=ctx.user_id, lines=lines)
     db.add(note)
-    po.debited += ap
+    for i in sorted(share):
+        if back[i]:
+            supplier_payments.take_back(ctx, bals[i], back[i], day, {po.id: po}, paying, entry.id)
+        bals[i].debited += share[i]
+    po.debited += total
     po.advanced += advance
     db.flush()
     return note
@@ -296,7 +311,7 @@ def reverse_return(db: Session, ctx: Ctx, po_id: int, return_id: int, reason: st
     if note is not None:
         raise DomainError(409, "This return has a debit note: it stands", {"debit_note_id": note.id, "number": note.number})
     identity.ensure_may_reverse(ctx, {ret.created_by})
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, procurement._postings(po.id))
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, procurement.postings_of(db, ctx.tenant_id, po.id))
     inventory.reverse(db, ctx, [ln.ledger_id for ln in ret.lines], entry_date=day)
     finance.reverse_entry(db, ctx, ret.entry_id, f"Reversal of return to vendor {ret.number} of {po.number}",
                           entry_date=day)
@@ -381,20 +396,3 @@ def record_supplier_credit(db: Session, ctx: Ctx, note_id: int, ref: str) -> dic
     db.flush()
     audit(db, ctx, "purchase_order", note.po_id, "supplier_credit_note", {"debit_note": note.number, "ref": ref})
     return get_note(db, ctx.tenant_id, note.id)
-
-
-def supplier_advances(db: Session, tenant_id: int) -> dict:
-    """What suppliers owe back (roadmap 1.9): per debit note, what it took off beyond what its PO still owed. Their
-    total is the 1500 Supplier Advances balance (a debit), returned with it (account_balance) and compared (matches).
-    Roadmap 1.10 allocates them to later bills."""
-    rows = db.execute(select(SupplierDebitNote, PurchaseOrder.number).join(PurchaseOrder, and_(
-        PurchaseOrder.tenant_id == SupplierDebitNote.tenant_id, PurchaseOrder.id == SupplierDebitNote.po_id))
-        .where(SupplierDebitNote.tenant_id == tenant_id, SupplierDebitNote.advance_amount > 0)
-        .order_by(SupplierDebitNote.note_date, SupplierDebitNote.id)).all()
-    vendors = {p.id: p.name for p in partners.list_partners(db, tenant_id, "vendor")}
-    lines = [{"vendor_id": n.vendor_id, "vendor": vendors.get(n.vendor_id), "po_id": n.po_id, "po_number": number,
-              "debit_note_id": n.id, "number": n.number, "date": n.note_date, "amount": n.advance_amount}
-             for n, number in rows]
-    total = sum((ln["amount"] for ln in lines), ZERO)
-    balance = finance.account_balance(db, tenant_id, ADVANCES) + 0
-    return {"lines": lines, "total": total, "account_balance": balance, "matches": total == balance}

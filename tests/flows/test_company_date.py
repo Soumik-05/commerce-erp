@@ -53,8 +53,8 @@ def test_postings_and_supplier_bills_take_the_date_in_india(client, world, books
     assert refused(pay(posting_date=tomorrow), 422, "Posting date cannot be in the future") == {"today": today}
     assert pay().status_code == 200
     day = date.fromisoformat(today)
-    assert posting_dates() == ({("PO_RECEIPT", day), ("SUPPLIER_BILL", day), ("SUPPLIER_PAYMENT", day)},
-                               {("PO_RECEIPT", day)})
+    assert posting_dates() == ({("PO_RECEIPT", day), ("SUPPLIER_BILL", day), ("VENDOR_PAYMENT", day)},  # a payment
+                               {("PO_RECEIPT", day)})                                             # document (1.10)
 
 
 def test_the_date_order_rule_compares_dates_in_india(client, world, books_at):

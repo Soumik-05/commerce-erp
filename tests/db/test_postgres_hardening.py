@@ -147,6 +147,12 @@ def seed_received_po(c, paid):
             "INSERT INTO goods_receipt_lines(id,tenant_id,receipt_id,po_line_id,item_id,qty,value,ledger_id) VALUES "
             "(1,1,1,9,10,6,60,1)"):
         c.execute(sa.text(statement))
+    if paid:            # as the code before bills paid it: Dr 2000 / Cr 1000, ref the PO (supplier payments, 1.10)
+        c.execute(sa.text("INSERT INTO accounts(id,tenant_id,code,name,type) VALUES (12,1,'1000','cash','asset')"))
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id) "
+                          "VALUES (2,1,'SUPPLIER_PAYMENT',7,'Payment PO-1',now(),'2026-12-02',1)"))
+        c.execute(sa.text("INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES "
+                          "(1,2,11,:p,0),(1,2,12,0,:p)"), {"p": paid})
     c.commit()
 
 
@@ -1490,3 +1496,126 @@ def test_credit_notes_migration_gives_every_company_4100_and_goes_back_only_with
         assert c.execute(sa.text("SELECT to_regclass('customer_refunds')")).scalar() is None
         assert "refunded" not in columns(c, "customer_receipts") and "credited" not in columns(c, "sales_orders")
         assert c.execute(sa.text("SELECT count(*) FROM accounts WHERE code = '4100'")).scalar() == 0
+
+
+BEFORE_SUPPLIER_PAYMENTS = "199b0b9eb2a5"   # the last revision before supplier payment documents (roadmap 1.10)
+
+
+def at_supplier_payments(scratch, payments):
+    """PO 7 (seed_received_po: 60.00 received before bills on 2026-12-01, payable then), at BEFORE_SUPPLIER_PAYMENTS a
+    posted bill on it of 40.00 (2026-12-02, due 2026-12-20) and supplier payments as the code before 1.10 posted them,
+    SUPPLIER_PAYMENT entries (ref the PO) Dr 2000 / Cr 1000, reversed ones with their exact opposite; the PO's paid is
+    what stands. payments: [(entry id, day, amount, reversed on (a day) or None)]."""
+    assert alembic(scratch, "upgrade", BEFORE_BILLS).returncode == 0
+    with conn(scratch) as c:
+        seed_two_tenants(c)
+        seed_received_po(c, paid=0)
+    assert alembic(scratch, "upgrade", BEFORE_SUPPLIER_PAYMENTS).returncode == 0
+    with conn(scratch) as c:
+        acct = lambda code: f"(SELECT id FROM accounts WHERE tenant_id = 1 AND code = '{code}')"
+        c.execute(sa.text("INSERT INTO accounts(id,tenant_id,code,name,type) VALUES (12,1,'1000','cash','asset')"))
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id) "
+                          "VALUES (20,1,'SUPPLIER_BILL',7,'Bill PO-1',now(),'2026-12-02',1)"))
+        c.execute(sa.text(f"INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES "
+                          f"(1,20,{acct('2200')},40,0),(1,20,11,0,40)"))
+        c.execute(sa.text("INSERT INTO supplier_bills(id,tenant_id,number,po_id,vendor_id,vendor_ref,vendor_ref_key,bill_date,"
+                          "due_date,status,value,net_total,tax_total,variance,entry_id,entry_date,created_by,created_at) "
+                          "VALUES (1,1,'BILL-00001',7,5,'A','A','2026-12-02','2026-12-20','posted',40,40,0,0,20,"
+                          "'2026-12-02',1,now())"))
+        paid = Decimal("0")
+        for entry, day, amount, reversed_on in payments:
+            for e, d, rev, ap, cash in ((entry, day, None, amount, 0), (entry + 1, reversed_on, entry, 0, amount)):
+                if d is None:
+                    continue
+                c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,"
+                                  "user_id,reverses_id) VALUES (:e,1,'SUPPLIER_PAYMENT',7,'Payment PO-1',now(),:d,1,:r)"),
+                          {"e": e, "d": d, "r": rev})
+                c.execute(sa.text("INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES "
+                                  "(1,:e,11,:ap,:cash),(1,:e,12,:cash,:ap)"), {"e": e, "ap": ap, "cash": cash})
+            if reversed_on is None:
+                paid += Decimal(amount)
+        c.execute(sa.text("UPDATE purchase_orders SET billed = 100, paid = :p WHERE id = 7"), {"p": paid})
+        c.commit()
+
+
+def test_supplier_payments_become_payment_documents_applied_oldest_due_first(scratch):
+    """Roadmap 1.10: each payment from before becomes a payment document of the PO's supplier, numbered in date order,
+    dated and posted by its own entry (kept), method other, applied to the PO's documents oldest due first: the bill
+    (due 20 December) before what the receipts from before bills left payable (due 31 December, the supplier's 30
+    days); the reversed one is a reversed document whose allocation was undone on the reversal's date. Each document's
+    balance holds what stands, the PO's paid is unchanged, and the counter continues."""
+    at_supplier_payments(scratch, [(900, "2026-12-03", "50.00", None), (902, "2026-12-04", "30.00", "2026-12-05"),
+                                   (904, "2026-12-06", "40.00", None)])
+    r = alembic(scratch, "upgrade", HEAD)
+    assert r.returncode == 0, r.stderr[-3000:]
+    with conn(scratch) as c:
+        q = lambda sql: c.execute(sa.text(sql)).all()
+        assert q("SELECT number, vendor_id, payment_date::text, amount, unallocated, method, status, entry_id, created_by "
+                 "FROM supplier_payments ORDER BY id") == [
+            ("PV-26-27-000001", 5, "2026-12-03", Decimal("50.00"), 0, "other", "posted", 900, 1),
+            ("PV-26-27-000002", 5, "2026-12-04", Decimal("30.00"), 0, "other", "reversed", 902, 1),
+            ("PV-26-27-000003", 5, "2026-12-06", Decimal("40.00"), 0, "other", "posted", 904, 1)]
+        assert q("SELECT kind, bill_id, po_id, doc_date::text, due_date::text, total, allocated, debited FROM bill_balances "
+                 "ORDER BY id") == [("received_before_bills", None, 7, "2026-12-01", "2026-12-31", Decimal("60.00"),
+                                     Decimal("50.00"), 0),
+                                    ("bill", 1, 7, "2026-12-02", "2026-12-20", Decimal("40.00"), Decimal("40.00"), 0)]
+        assert q("SELECT p.number, x.kind, a.kind, a.amount, a.allocation_date::text, a.reverses_id IS NOT NULL "
+                 "FROM supplier_payment_allocations a JOIN supplier_payments p ON p.id = a.payment_id "
+                 "JOIN bill_balances x ON x.id = a.balance_id ORDER BY a.id") == [
+            ("PV-26-27-000001", "bill", "allocation", Decimal("40.00"), "2026-12-03", False),
+            ("PV-26-27-000001", "received_before_bills", "allocation", Decimal("10.00"), "2026-12-03", False),
+            ("PV-26-27-000002", "received_before_bills", "allocation", Decimal("30.00"), "2026-12-04", False),
+            ("PV-26-27-000002", "received_before_bills", "payment_reversal", Decimal("-30.00"), "2026-12-05", True),
+            ("PV-26-27-000003", "received_before_bills", "allocation", Decimal("40.00"), "2026-12-06", False)]
+        assert q("SELECT billed, paid, debited FROM purchase_orders WHERE id = 7") == [(100, 90, 0)]
+        assert c.execute(sa.text("SELECT last FROM doc_counters WHERE prefix = 'PV-26-27' AND tenant_id = 1")).scalar() == 3
+        assert c.execute(sa.text("SELECT count(*) FROM journal_entries WHERE ref_type = 'SUPPLIER_PAYMENT'")).scalar() == 4
+        with pytest.raises(sa.exc.DBAPIError, match="append-only"):
+            c.execute(sa.text("UPDATE supplier_payment_allocations SET amount = 1"))
+        c.rollback()
+        with pytest.raises(sa.exc.IntegrityError, match="ck_bill_balances_allocated"):
+            c.execute(sa.text("UPDATE bill_balances SET allocated = 41 WHERE bill_id = 1"))
+        c.rollback()
+    assert alembic(scratch, "downgrade", BEFORE_SUPPLIER_PAYMENTS).returncode == 0     # none posted since: it goes back
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT to_regclass('supplier_payments')")).scalar() is None
+        assert c.execute(sa.text("SELECT paid FROM purchase_orders WHERE id = 7")).scalar() == Decimal("90.00")
+
+
+def test_supplier_payments_migration_refuses_what_it_cannot_place_and_changes_nothing(scratch):
+    """A payment entry that is not Dr 2000 / Cr 1000 of one amount, and a PO whose paid differs from its payments: the
+    upgrade lists both and changes nothing; once fixed it goes through. A VENDOR_PAYMENT posted since stops the
+    downgrade."""
+    at_supplier_payments(scratch, [(900, "2026-12-03", "50.00", None)])
+    with conn(scratch) as c:
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id) "
+                          "VALUES (910,1,'SUPPLIER_PAYMENT',7,'odd',now(),'2026-12-07',1)"))
+        c.execute(sa.text("INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES "
+                          "(1,910,11,5,0),(1,910,10,0,5)"))                      # Cr 1200, not cash
+        c.execute(sa.text("UPDATE purchase_orders SET paid = 45 WHERE id = 7"))
+        c.commit()
+    r = alembic(scratch, "upgrade", HEAD)
+    for says in ("supplier payment entry 910 of company 1 (PO-1) is not Dr 2000 / Cr 1000 of one positive amount",
+                 "PO-1 of company 1: paid 45.00 less 0.00 taken back by debit notes, its payments' allocations 50.00",
+                 "Nothing was changed"):
+        assert r.returncode != 0 and says in r.stderr, r.stderr[-3000:]
+    with conn(scratch) as c:
+        assert c.execute(sa.text("SELECT to_regclass('supplier_payments')")).scalar() is None
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == BEFORE_SUPPLIER_PAYMENTS
+        for table in ("journal_lines", "journal_entries"):                         # by hand: a scratch database
+            c.execute(sa.text(f"ALTER TABLE {table} DISABLE TRIGGER USER"))
+        c.execute(sa.text("DELETE FROM journal_lines WHERE entry_id = 910"))
+        c.execute(sa.text("DELETE FROM journal_entries WHERE id = 910"))
+        for table in ("journal_lines", "journal_entries"):
+            c.execute(sa.text(f"ALTER TABLE {table} ENABLE TRIGGER USER"))
+        c.execute(sa.text("UPDATE purchase_orders SET paid = 50 WHERE id = 7"))
+        c.commit()
+    assert alembic(scratch, "upgrade", HEAD).returncode == 0
+    with conn(scratch) as c:
+        c.execute(sa.text("INSERT INTO journal_entries(id,tenant_id,ref_type,ref_id,memo,created_at,entry_date,user_id) "
+                          "VALUES (920,1,'VENDOR_PAYMENT',1,'Supplier payment',now(),'2026-12-08',1)"))
+        c.execute(sa.text("INSERT INTO journal_lines(tenant_id,entry_id,account_id,debit,credit) VALUES "
+                          "(1,920,11,1,0),(1,920,12,0,1)"))
+        c.commit()
+    r = alembic(scratch, "downgrade", BEFORE_SUPPLIER_PAYMENTS)
+    assert r.returncode != 0 and "1 of company 1" in r.stderr and "Nothing was changed" in r.stderr, r.stderr[-2000:]

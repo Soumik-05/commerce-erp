@@ -33,7 +33,10 @@ TRIGGERS = sorted([f"trg_{kind}_{t}" for t in APPEND_ONLY for kind in ("append_o
                      "trg_append_only_vendor_return_lines", "trg_no_truncate_vendor_return_lines",
                      "trg_no_truncate_vendor_returns", "trg_vendor_return_lines_check", "trg_vendor_returns_change",
                      "trg_append_only_supplier_debit_note_lines", "trg_no_truncate_supplier_debit_note_lines",
-                     "trg_no_truncate_supplier_debit_notes", "trg_debit_note_lines_check", "trg_debit_notes_change"])
+                     "trg_no_truncate_supplier_debit_notes", "trg_debit_note_lines_check", "trg_debit_notes_change",
+                     "trg_append_only_supplier_payment_allocations", "trg_no_truncate_supplier_payment_allocations",
+                     "trg_supplier_payment_allocations_check", "trg_supplier_payments_change",
+                     "trg_supplier_payments_posted", "trg_bill_balances_total"])
 
 
 def test_test_database_is_built_by_migrations(client):

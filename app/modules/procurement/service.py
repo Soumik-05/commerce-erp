@@ -17,8 +17,9 @@ from app.modules.identity import service as identity
 from app.modules.inventory import service as inventory
 from app.modules.partners import service as partners
 
-from .models import (PO_CYCLE, GoodsReceipt, GoodsReceiptLine, POLine, PurchaseOrder, SupplierBill, SupplierBillLine,
-                     SupplierDebitNote, VendorReturn, VendorReturnLine)
+from . import payments as supplier_payments
+from .models import (PO_CYCLE, BillBalance, GoodsReceipt, GoodsReceiptLine, POLine, PurchaseOrder, SupplierBill,
+                     SupplierBillLine, SupplierDebitNote, VendorReturn, VendorReturnLine)
 
 CENT, Q4 = Decimal("0.01"), Decimal("0.0001")
 GRNI, AP, PPV = "2200", "2000", "5100"   # Goods Received Not Invoiced, Accounts Payable, Purchase Price Variance
@@ -33,6 +34,12 @@ def _postings(po_id: int) -> list[tuple[str, int]]:
     """The journal entries of a PO: its postings, kept in date order."""
     return [("PO_RECEIPT", po_id), ("SUPPLIER_BILL", po_id), ("SUPPLIER_PAYMENT", po_id), ("VENDOR_RETURN", po_id),
             ("DEBIT_NOTE", po_id)]
+
+
+def postings_of(db: Session, tenant_id: int, po_id: int) -> list[tuple[str, int]]:
+    """A PO's postings and those of the supplier payments applied to its documents (roadmap 1.10): what a posting of
+    the PO keeps date order with."""
+    return _postings(po_id) + [("VENDOR_PAYMENT", i) for i in supplier_payments.payment_ids_for_pos(db, tenant_id, [po_id])]
 
 
 def invoice_key(ref: str) -> str:
@@ -126,7 +133,7 @@ def receive_po(db: Session, ctx: Ctx, po_id: int, warehouse_id: int,
     if po.status not in ("approved", "partially_received"):
         raise DomainError(409, f"Cannot receive against a PO in status {po.status}")
     inventory.ensure_warehouse(db, ctx.tenant_id, warehouse_id)
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, postings_of(db, ctx.tenant_id, po.id))
     by_id = {ln.id: ln for ln in po.lines}
     unknown = [r["line_id"] for r in receipts if r["line_id"] not in by_id]
     if unknown:
@@ -181,46 +188,25 @@ def cancel_po(db: Session, ctx: Ctx, po_id: int, reason: str) -> PurchaseOrder:
 
 
 def pay_vendor(db: Session, ctx: Ctx, po_id: int, amount: Decimal, posting_date: date | None = None) -> PurchaseOrder:
-    """Supplier payment: Dr Accounts Payable / Cr Cash, up to the billed, unpaid amount (posted bills, and receipts
-    posted before bills existed, less what debit notes took off them, roadmap 1.9)."""
-    po = get_po(db, ctx, po_id)
-    if po.status not in ("partially_received", "received"):
-        raise DomainError(409, f"Nothing to pay: PO is {po.status}")
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
-    due = po.billed - po.debited - po.paid
-    if amount <= 0 or amount > due:
-        raise DomainError(409, "Payment must be positive and not exceed the amount due", {"due": str(due.quantize(CENT))})
-    finance.post_journal(db, ctx.tenant_id, "SUPPLIER_PAYMENT", po.id, f"Supplier payment {po.number}",
-                         [(AP, amount, 0), ("1000", 0, amount)], entry_date=day, user_id=ctx.user_id)
-    po.paid += amount
-    audit(db, ctx, "purchase_order", po.id, "payment", {"amount": str(amount), "posting_date": day.isoformat()})
-    return po
+    """Supplier payment from the PO page: since roadmap 1.10 a payment document applied to the PO's open documents
+    oldest due first, up to the billed, unpaid amount (posted bills, and receipts posted before bills existed, less
+    what debit notes took off them, roadmap 1.9)."""
+    return supplier_payments.pay_po(db, ctx, po_id, amount, posting_date)
 
 
 def payments(db: Session, tenant_id: int, po_id: int) -> list[dict]:
-    """The PO's supplier payments, oldest first: id (its journal entry), posting_date, amount and reversed."""
+    """The PO's supplier payments, oldest first: id (the payment's journal entry, as before 1.10), posting_date, amount
+    (what it applied to this PO's documents) and reversed, with the payment (payment_id, number)."""
     po = find_po(db, tenant_id, po_id)
-    return [{k: p[k] for k in ("id", "posting_date", "amount", "reversed")}
-            for p in finance.postings(db, tenant_id, "SUPPLIER_PAYMENT", po.id)]
+    return [{"id": p.entry_id, "posting_date": p.payment_date, "amount": amount, "reversed": p.status == "reversed",
+             "payment_id": p.id, "number": p.number} for p, amount in supplier_payments.po_payments(db, tenant_id, po.id)]
 
 
 def reverse_payment(db: Session, ctx: Ctx, po_id: int, payment_id: int, reason: str,
                     posting_date: date | None = None) -> PurchaseOrder:
-    """Undoes one supplier payment: Dr Cash / Cr Payables, the amount owed to the supplier again."""
-    po = get_po(db, ctx, po_id)
-    payment = next((p for p in finance.postings(db, ctx.tenant_id, "SUPPLIER_PAYMENT", po.id) if p["id"] == payment_id),
-                   None)
-    if payment is None:
-        raise DomainError(404, "Payment not found")
-    if payment["reversed"]:
-        raise DomainError(409, "Already reversed")
-    identity.ensure_may_reverse(ctx, {payment["user_id"]})
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
-    finance.reverse_entry(db, ctx, payment_id, f"Reversal of supplier payment {po.number}", entry_date=day)
-    po.paid -= payment["amount"]
-    audit(db, ctx, "purchase_order", po.id, "reverse_payment", {"payment_id": payment_id, "reason": reason,
-          "amount": str(payment["amount"]), "posting_date": day.isoformat()})
-    return po
+    """Undoes one supplier payment of the PO: its payment document is reversed (Dr Cash / Cr Payables and, for its
+    advance, Cr 1500), the amount owed to the supplier again (roadmap 1.10)."""
+    return supplier_payments.reverse_po_payment(db, ctx, po_id, payment_id, reason, posting_date)
 
 
 def receipts(db: Session, tenant_id: int, po_id: int) -> list[GoodsReceipt]:
@@ -254,11 +240,16 @@ def reverse_receipt(db: Session, ctx: Ctx, po_id: int, receipt_id: int, reason: 
                VendorReturnLine.receipt_line_id.in_([ln.id for ln in receipt.lines])).limit(1))
     if sent_back:
         raise DomainError(409, "This receipt has returns to vendor", {"return": sent_back})
+    early = None
     if receipt.payable_at_receipt:                   # counted as billed: the PO owes less after it
-        payable_after = po.billed - receipt.value
-        if payable_after < po.paid + po.debited:
+        early = db.scalar(select(BillBalance).where(BillBalance.tenant_id == ctx.tenant_id, BillBalance.po_id == po.id,
+                                                    BillBalance.kind == "received_before_bills")
+                          .with_for_update().execution_options(populate_existing=True))
+        payable_after = early.total - receipt.value
+        if payable_after < early.allocated + early.debited:
             raise DomainError(409, "Reverse the supplier payments first",
-                              {"paid": str(po.paid.quantize(CENT)), "payable_after": str(payable_after.quantize(CENT))})
+                              {"paid": str(early.allocated.quantize(CENT)),
+                               "payable_after": str(payable_after.quantize(CENT))})
     else:
         for ln in receipt.lines:
             pl = by_id[ln.po_line_id]
@@ -266,7 +257,7 @@ def reverse_receipt(db: Session, ctx: Ctx, po_id: int, receipt_id: int, reason: 
                 raise DomainError(409, "Reverse the supplier bills first", {
                     "line_id": pl.id, "billed": str((pl.billed_qty - pl.debited_qty).quantize(Q4)),
                     "received_after": str((pl.received_qty - ln.qty - pl.returned_qty).quantize(Q4))})
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, postings_of(db, ctx.tenant_id, po.id))
     inventory.reverse(db, ctx, [ln.ledger_id for ln in receipt.lines], entry_date=day)
     finance.reverse_entry(db, ctx, receipt.entry_id, f"Reversal of receipt {receipt.number}", entry_date=day)
     for ln in receipt.lines:
@@ -275,6 +266,7 @@ def reverse_receipt(db: Session, ctx: Ctx, po_id: int, receipt_id: int, reason: 
             by_id[ln.po_line_id].billed_qty -= ln.qty
     if receipt.payable_at_receipt:
         po.billed -= receipt.value
+        early.total -= receipt.value
     po.status = "approved" if all(ln.received_qty == 0 for ln in po.lines) else "partially_received"
     receipt.status = "reversed"
     audit(db, ctx, "purchase_order", po.id, "reverse_receipt", {"receipt_id": receipt.id, "number": receipt.number,
@@ -340,6 +332,9 @@ def _post_bill(db: Session, ctx: Ctx, po: PurchaseOrder, bill: SupplierBill, day
                                  entry_date=day, user_id=ctx.user_id)
     bill.status, bill.entry_id, bill.entry_date, bill.variance = "posted", entry.id, day, variance
     po.billed += bill.value
+    db.flush()
+    db.add(BillBalance(tenant_id=ctx.tenant_id, kind="bill", bill_id=bill.id, po_id=po.id, vendor_id=po.vendor_id,
+                       doc_date=day, due_date=bill.due_date, total=bill.value))   # what payments pay (roadmap 1.10)
 
 
 def create_bill(db: Session, ctx: Ctx, po_id: int, vendor_ref: str, bill_date: date, due_date: date | None,
@@ -367,7 +362,7 @@ def create_bill(db: Session, ctx: Ctx, po_id: int, vendor_ref: str, bill_date: d
     priced = _priced(db, ctx, po, by_id, lines)
     bill_lines, total = priced["lines"], priced["total"]
     held = priced["held"]
-    day = None if held else finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
+    day = None if held else finance.posting_date(db, ctx.tenant_id, posting_date, postings_of(db, ctx.tenant_id, po.id))
     for r in lines:
         by_id[r["line_id"]].billed_qty += r["qty"]
     terms = partners.get_partner(db, po.vendor_id).payment_terms_days
@@ -492,7 +487,7 @@ def approve_bill(db: Session, ctx: Ctx, po_id: int, bill_id: int, posting_date: 
         raise DomainError(409, f"Only a held bill can be approved (this one is {bill.status})")
     if bill.created_by == ctx.user_id and not identity.allowed(ctx.role, "*"):
         raise DomainError(403, "You cannot approve your own bill")   # segregation of duties
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, postings_of(db, ctx.tenant_id, po.id))
     bill.approved_by = ctx.user_id
     _post_bill(db, ctx, po, bill, day)
     audit(db, ctx, "purchase_order", po.id, "approve_bill", {"bill_id": bill.id, "number": bill.number,
@@ -519,8 +514,8 @@ def reverse_bill(db: Session, ctx: Ctx, po_id: int, bill_id: int, reason: str,
                  posting_date: date | None = None) -> SupplierBill:
     """Undoes a posted bill with the exact opposite entry (Dr AP, Cr GRNI, the variance back): its quantities can be
     billed again and the supplier's invoice number is free. posting.reverse; neither who entered nor who approved it
-    reverses it, unless an admin. 409 if the PO would then be paid more than it owes (its payments go first), or once a
-    debit note took something off it (roadmap 1.9: debit notes stand)."""
+    reverses it, unless an admin. 409 while payments are allocated to it (they are taken off it or reversed first,
+    roadmap 1.10), or once a debit note took something off it (roadmap 1.9: debit notes stand)."""
     po = get_po(db, ctx, po_id)
     bill = _locked_bill(db, ctx, po, bill_id)
     if bill.status == "reversed":
@@ -530,11 +525,13 @@ def reverse_bill(db: Session, ctx: Ctx, po_id: int, bill_id: int, reason: str,
     identity.ensure_may_reverse(ctx, {bill.created_by} | ({bill.approved_by} if bill.approved_by else set()))
     if any(ln.debited_qty > 0 for ln in bill.lines):
         raise DomainError(409, "This bill has debit notes: it stands", {"bill_id": bill.id, "number": bill.number})
-    payable_after = po.billed - bill.value
-    if payable_after < po.paid + po.debited:
+    bal = supplier_payments.lock_balances(db, ctx.tenant_id, [b.id for b in supplier_payments.bill_balances(
+        db, ctx.tenant_id, [bill.id]).values()])
+    bal = next(iter(bal.values()))
+    if bal.allocated > 0:                            # payments allocated to it: they are taken off first (1.10)
         raise DomainError(409, "Reverse the supplier payments first",
-                          {"paid": str(po.paid.quantize(CENT)), "payable_after": str(payable_after.quantize(CENT))})
-    day = finance.posting_date(db, ctx.tenant_id, posting_date, _postings(po.id))
+                          {"bill_id": bill.id, "paid": str(bal.allocated.quantize(CENT))})
+    day = finance.posting_date(db, ctx.tenant_id, posting_date, postings_of(db, ctx.tenant_id, po.id))
     finance.reverse_entry(db, ctx, bill.entry_id, f"Reversal of supplier bill {bill.number} ({bill.vendor_ref})",
                           entry_date=day)
     by_id = {ln.id: ln for ln in po.lines}
@@ -542,6 +539,8 @@ def reverse_bill(db: Session, ctx: Ctx, po_id: int, bill_id: int, reason: str,
         by_id[ln.po_line_id].billed_qty -= ln.qty
     po.billed -= bill.value
     bill.status = "reversed"
+    db.flush()
+    bal.total = Decimal("0.00")                       # a reversed bill is owed nothing (its balance's trigger agrees)
     audit(db, ctx, "purchase_order", po.id, "reverse_bill", {"bill_id": bill.id, "number": bill.number, "reason": reason,
           "value": str(bill.value), "posting_date": day.isoformat()})
     return bill
@@ -575,61 +574,33 @@ def grni_report(db: Session, tenant_id: int) -> dict:
 
 
 def payables(db: Session, tenant_id: int) -> dict:
-    """What is owed to suppliers, per document: posted bills, and on a PO with receipts from before bills, what they
-    still owe ("received_before_bills", dated by its first receipt, due that plus the supplier's payment terms). A
-    PO's payments are recorded against the PO, so they are applied to its documents oldest due first (choosing the
-    bill: roadmap 1.10), after what its debit notes (1.9) took off what was owed, each on the bills it was raised
-    against (debited). Each open document with its date, due date, days overdue as of the company's today, amount,
-    debited, paid and open; most overdue first. Their total is the payables account's balance (credit less debit)."""
-    orders = db.scalars(select(PurchaseOrder).where(PurchaseOrder.tenant_id == tenant_id,
-                                                    PurchaseOrder.billed > PurchaseOrder.paid + PurchaseOrder.debited)
-                        .order_by(PurchaseOrder.id)).all()
-    debited: dict[int, Decimal] = {}
-    for note in db.scalars(select(SupplierDebitNote).where(SupplierDebitNote.tenant_id == tenant_id,
-                                                           SupplierDebitNote.po_id.in_([po.id for po in orders]))
-                           .options(selectinload(SupplierDebitNote.lines)).order_by(SupplierDebitNote.id)):
-        left = note.ap_amount                      # what it took off what was owed, on its lines' bills in turn
-        for ln in note.lines:
-            take = min(left, ln.value + ln.cgst + ln.sgst + ln.igst)
-            debited[ln.bill_id] = debited.get(ln.bill_id, Decimal("0")) + take
-            left -= take
-    by_po: dict[int, list[SupplierBill]] = {}
-    for b in db.scalars(select(SupplierBill).where(SupplierBill.tenant_id == tenant_id, SupplierBill.status == "posted",
-                                                   SupplierBill.po_id.in_([po.id for po in orders]))
-                        .order_by(SupplierBill.id)):
-        by_po.setdefault(b.po_id, []).append(b)
-    legacy = {po.id: po.billed - sum((b.value for b in by_po.get(po.id, [])), Decimal("0")) for po in orders}
-    received_on = finance.first_posting_dates(db, tenant_id, "PO_RECEIPT", [i for i, v in legacy.items() if v > 0])
+    """What is owed to suppliers, per document (roadmap 1.10: each its own balance): posted bills, and on a PO with
+    receipts from before bills, what they left payable ("received_before_bills", dated by its first receipt, due that
+    plus the supplier's payment terms). Each open document with its date, due date, days overdue as of the company's
+    today, amount, debited (what debit notes took off it, 1.9), paid (what payments are allocated to it), open and
+    payment_status; most overdue first. Their total is the payables account's balance (credit less debit)."""
+    bals = db.scalars(select(BillBalance).where(BillBalance.tenant_id == tenant_id,
+                                                BillBalance.allocated + BillBalance.debited < BillBalance.total)
+                      .order_by(BillBalance.id)).all()
+    bills = {b.id: b for b in db.scalars(select(SupplierBill).where(
+        SupplierBill.tenant_id == tenant_id, SupplierBill.id.in_([x.bill_id for x in bals if x.bill_id])))} if bals else {}
+    pos = {po.id: po for po in db.scalars(select(PurchaseOrder).where(
+        PurchaseOrder.tenant_id == tenant_id, PurchaseOrder.id.in_({x.po_id for x in bals})))} if bals else {}
     vendors = {p.id: p for p in partners.list_partners(db, tenant_id, "vendor")}
     today = finance.today(db, tenant_id)
     rows = []
-    for po in orders:
-        vendor = vendors.get(po.vendor_id)
-        docs = [{"kind": "bill", "bill_id": b.id, "number": b.number, "vendor_ref": b.vendor_ref, "date": b.bill_date,
-                 "due_date": b.due_date, "amount": b.value, "debited": debited.get(b.id, Decimal("0"))}
-                for b in by_po.get(po.id, [])]
-        if legacy[po.id] > 0:
-            day = received_on.get(po.id)
-            docs.append({"kind": "received_before_bills", "bill_id": None, "number": None, "vendor_ref": None,
-                         "date": day, "amount": legacy[po.id], "debited": Decimal("0"),
-                         "due_date": day + timedelta(days=vendor.payment_terms_days if vendor else 30) if day else None})
-        docs.sort(key=lambda d: (d["due_date"] or date.max, d["date"] or date.max, d["bill_id"] or 0))
-        left = po.paid
-        for d in docs:
-            owed = d["amount"] - d["debited"]
-            applied = min(left, owed)
-            left -= applied
-            if owed - applied > 0:
-                rows.append({"vendor_id": po.vendor_id, "vendor": vendor.name if vendor else None, "po_id": po.id,
-                             "po_number": po.number, **d,
-                             "days_overdue": max((today - d["due_date"]).days, 0) if d["due_date"] else 0,
-                             "amount": d["amount"].quantize(CENT), "debited": d["debited"].quantize(CENT),
-                             "paid": applied.quantize(CENT), "open": (owed - applied).quantize(CENT)})
-    rows.sort(key=lambda r: (r["due_date"] or date.max, r["po_number"], r["number"] or ""))
-    order = ["vendor_id", "vendor", "po_id", "po_number", "kind", "bill_id", "number", "vendor_ref", "date", "due_date",
-             "days_overdue", "amount", "debited", "paid", "open"]
-    return {"lines": [{k: r[k] for k in order} for r in rows],
-            "total": sum((r["open"] for r in rows), Decimal("0")).quantize(CENT),
+    for x in bals:
+        bill, vendor = bills.get(x.bill_id), vendors.get(x.vendor_id)
+        rows.append({"vendor_id": x.vendor_id, "vendor": vendor.name if vendor else None, "po_id": x.po_id,
+                     "po_number": pos[x.po_id].number, "kind": x.kind, "bill_id": x.bill_id,
+                     "number": bill.number if bill else None, "vendor_ref": bill.vendor_ref if bill else None,
+                     "date": bill.bill_date if bill else x.doc_date, "due_date": x.due_date,
+                     "days_overdue": max((today - x.due_date).days, 0), "amount": x.total.quantize(CENT),
+                     "debited": x.debited.quantize(CENT), "paid": x.allocated.quantize(CENT),
+                     "open": supplier_payments.open_of(x).quantize(CENT),
+                     "payment_status": supplier_payments.payment_status(x)})
+    rows.sort(key=lambda r: (r["due_date"], r["po_number"], r["number"] or ""))
+    return {"lines": rows, "total": sum((r["open"] for r in rows), Decimal("0")).quantize(CENT),
             "account_balance": -finance.account_balance(db, tenant_id, AP) + 0}
 
 

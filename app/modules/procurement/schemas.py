@@ -8,9 +8,9 @@ from sqlalchemy.orm import object_session
 
 from app.core.config import settings
 from app.core.schemas import Line
-from app.core.types import GstRate, Price, Qty
+from app.core.types import Amount, GstRate, Price, Qty
 
-from .models import CYCLES, PO_CYCLE, PurchaseOrder
+from .models import CYCLES, PAYMENT_METHODS, PO_CYCLE, BillBalance, PurchaseOrder
 
 CENT, Q4 = Decimal("0.01"), Decimal("0.0001")
 Cycle = Literal[CYCLES]   # the list filter's values: exactly the cycles the expression gives
@@ -125,12 +125,20 @@ def tax_split(lines) -> dict:
 
 
 def bill_dict(b):
-    """value: what is owed, net_total + tax_total (roadmap 1.4); variance compares net amounts only."""
+    """value: what is owed, net_total + tax_total (roadmap 1.4); variance compares net amounts only. paid, debited,
+    balance and payment_status (roadmap 1.10): its own balance, what payments and debit notes took off it; null on a
+    held or rejected bill (nothing is owed on it)."""
+    bal = object_session(b).scalar(select(BillBalance).where(BillBalance.tenant_id == b.tenant_id,
+                                                             BillBalance.bill_id == b.id))
+    from .payments import open_of, payment_status   # noqa: PLC0415 (payments imports the service, which needs these)
     return {"id": b.id, "number": b.number, "po_id": b.po_id, "vendor_id": b.vendor_id, "vendor_ref": b.vendor_ref,
             "bill_date": b.bill_date, "due_date": b.due_date, "status": b.status, "value": _money(b.value),
             "net_total": _money(b.net_total), "tax_total": _money(b.tax_total), "supply": b.supply, **tax_split(b.lines),
             "variance": _money(b.variance), "posting_date": b.entry_date, "created_by": b.created_by,
-            "approved_by": b.approved_by, "lines": [bill_line_dict(l) for l in b.lines]}
+            "approved_by": b.approved_by, "lines": [bill_line_dict(l) for l in b.lines],
+            "paid": _money(bal.allocated) if bal else None, "debited": _money(bal.debited) if bal else None,
+            "balance": _money(open_of(bal)) if bal else None,
+            "payment_status": (payment_status(bal) if b.status == "posted" else None) if bal else None}
 
 
 def preview_dict(p: dict) -> dict:
@@ -175,3 +183,57 @@ def vendor_return_dict(r, note=None, po_number: str | None = None) -> dict:
                        "qty": l.qty, "value": l.value, "unbilled_qty": l.unbilled_qty, "grni_value": l.grni_value}
                       for l in r.lines],
             "debit_note": note_dict(note) if note else None}
+
+
+# ---- supplier payments (roadmap 1.10)
+class PayAllocationIn(BaseModel):
+    bill_id: int
+    amount: Amount
+
+
+class SupplierPaymentIn(BaseModel):
+    """Money paid to a supplier (roadmap 1.10). allocations: what it pays of which of their posted bills; left out, it
+    pays their open documents oldest due first; [] keeps it all as an advance. payment_date: its business date,
+    default the company's today, never later."""
+    vendor_id: int
+    amount: Amount
+    method: Literal[PAYMENT_METHODS]
+    reference: str | None = Field(default=None, min_length=1, max_length=50)    # UTR, cheque number
+    payment_date: date | None = None
+    allocations: list[PayAllocationIn] | None = Field(default=None, max_length=settings.max_lines)
+
+
+class PayAllocateIn(BaseModel):
+    """What to apply of a payment's advance: to the bills listed, or left out, to the supplier's open documents oldest
+    due first; posting_date: its business date."""
+    allocations: list[PayAllocationIn] | None = Field(default=None, min_length=1, max_length=settings.max_lines)
+    posting_date: date | None = None
+
+
+def payment_dict(p, docs: dict[int, dict]) -> dict:
+    """A supplier payment (roadmap 1.10): number, supplier, date, amount, what it applies to documents (allocated), what
+    it keeps as the supplier's advance (unallocated), method, reference, status, who posted it, and its allocations
+    oldest first: each document (bill id and number, the PO; documents from before bills have no bill), amount
+    (negative: one undone, reverses_id naming it), kind (allocation, unallocation, payment_reversal, debit_note), date,
+    and whether it still stands."""
+    undone = {a.reverses_id for a in p.allocations if a.reverses_id is not None}
+    return {"id": p.id, "number": p.number, "vendor_id": p.vendor_id, "payment_date": p.payment_date,
+            "amount": p.amount.quantize(CENT),
+            "allocated": (p.amount - p.unallocated).quantize(CENT) if p.status == "posted" else Decimal("0.00"),
+            "unallocated": p.unallocated.quantize(CENT), "method": p.method, "reference": p.reference,
+            "status": p.status, "created_by": p.created_by,
+            "allocations": [{"id": a.id, "balance_id": a.balance_id, **docs.get(a.balance_id, {}),
+                             "amount": a.amount.quantize(CENT), "kind": a.kind, "allocation_date": a.allocation_date,
+                             "reverses_id": a.reverses_id, "standing": a.kind == "allocation" and a.id not in undone}
+                            for a in sorted(p.allocations, key=lambda a: a.id)]}
+
+
+def document_dict(b, bill=None, po_number: str | None = None) -> dict:
+    """An open payable document (GET /vendors/{id}/open-documents): a bill (its number and the supplier's invoice
+    number) or what a PO's receipts from before bills left payable; amount, paid, debited, balance."""
+    from .payments import open_of, payment_status   # noqa: PLC0415
+    return {"balance_id": b.id, "kind": b.kind, "bill_id": b.bill_id, "number": bill.number if bill else None,
+            "vendor_ref": bill.vendor_ref if bill else None, "po_id": b.po_id, "po_number": po_number,
+            "date": bill.bill_date if bill else b.doc_date, "posting_date": b.doc_date, "due_date": b.due_date,
+            "amount": _money(b.total), "paid": _money(b.allocated), "debited": _money(b.debited),
+            "balance": _money(open_of(b)), "payment_status": payment_status(b)}

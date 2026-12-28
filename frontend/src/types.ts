@@ -99,7 +99,10 @@ export interface Invoice {
 }
 /** A customer or supplier payment: its journal entry id, business date, amount and whether it was reversed; a customer
  *  payment is a receipt (roadmap 1.6), amount being what it applied to the order. */
-export interface Payment { id: number; posting_date: string; amount: string; reversed: boolean; receipt_id?: number; number?: string }
+export interface Payment {
+  id: number; posting_date: string; amount: string; reversed: boolean; receipt_id?: number; number?: string;
+  payment_id?: number;     // a supplier payment's document (roadmap 1.10)
+}
 export type PaymentStatus = "unpaid" | "partly_paid" | "paid" | "credited";
 export type ReceiptMethod = "cash" | "bank" | "upi" | "cheque" | "card" | "other";
 export type ReceiptStatus = "posted" | "reversed";
@@ -166,6 +169,7 @@ export interface Payable {
   vendor_id: number; vendor: string | null; po_id: number; po_number: string; kind: "bill" | "received_before_bills";
   bill_id: number | null; number: string | null; vendor_ref: string | null; date: string | null; due_date: string | null;
   days_overdue: number; amount: string; debited: string; paid: string; open: string;
+  payment_status: SupplierPaymentStatus;      // the document's own (roadmap 1.10)
 }
 export interface GrniRow { vendor_id: number; vendor: string | null; po_id: number; po_number: string; po_line_id: number; item_id: number; qty: string; value: string }
 export type BillStatus = "held" | "posted" | "rejected" | "reversed";
@@ -185,6 +189,8 @@ export interface Bill extends BillTax {
   status: BillStatus; value: string; variance: string | null; posting_date: string | null; created_by: number;
   approved_by: number | null; lines: BillLine[];
   po_number?: string; vendor?: string | null;   // in GET /supplier-bills
+  // the bill's own balance (roadmap 1.10): null while held or rejected
+  paid?: string | null; debited?: string | null; balance?: string | null; payment_status?: SupplierPaymentStatus | null;
 }
 export type BillLineIn = { line_id: number; qty: string; unit_price: string; gst_rate?: string };
 export interface BillIn { vendor_ref: string; bill_date: string; due_date?: string; lines: BillLineIn[] }
@@ -248,9 +254,36 @@ export interface VendorReturn {
   debit_note: DebitNote | null;
 }
 export interface VendorReturnIn { lines: { receipt_line_id: number; qty: string }[]; reason: string; warehouse_id?: number; posting_date?: string }
-/** GET /reports/supplier-advances: what suppliers owe back, per debit note; total equals 1500 (matches). */
+/** GET /reports/supplier-advances (roadmap 1.10): what supplier payments keep unallocated, per supplier with their
+ *  payments (debit notes on paid bills add to it); total equals 1500 (matches). */
 export interface SupplierAdvances {
-  lines: { vendor_id: number; vendor: string | null; po_id: number; po_number: string; debit_note_id: number; number: string;
-           date: string; amount: string }[];
+  vendors: { vendor_id: number; vendor: string | null; unallocated: string;
+             payments: { id: number; number: string; payment_date: string; amount: string; unallocated: string }[] }[];
   total: string; account_balance: string; matches: boolean;
+}
+/** A supplier bill's (or receipts-before-bills document's) payment state (roadmap 1.10); debited: its debit notes took
+ *  all of it off. */
+export type SupplierPaymentStatus = "unpaid" | "partly_paid" | "paid" | "debited";
+/** One line of a supplier payment's history: an amount applied to a document, or the undoing of one (negative). */
+export interface SupplierAllocation {
+  id: number; balance_id: number; kind: "allocation" | "unallocation" | "payment_reversal" | "debit_note";
+  bill_id: number | null; number: string | null; vendor_ref: string | null; po_id: number; po_number: string | null;
+  amount: string; allocation_date: string; reverses_id: number | null; standing: boolean;
+}
+/** Money paid to a supplier (roadmap 1.10), PV-26-27-000001: allocated to bills, the rest (unallocated) their advance. */
+export interface SupplierPayment {
+  id: number; number: string; vendor_id: number; payment_date: string; amount: string; allocated: string;
+  unallocated: string; method: ReceiptMethod; reference: string | null; status: ReceiptStatus; created_by: number | null;
+  allocations: SupplierAllocation[];
+}
+export interface SupplierPaymentIn {
+  vendor_id: number; amount: string; method: ReceiptMethod; reference?: string; payment_date?: string;
+  allocations?: { bill_id: number; amount: string }[];
+}
+/** A supplier's document with something open (GET /vendors/{id}/open-bills): a bill, or what a PO's receipts from
+ *  before bills left payable (no bill). */
+export interface OpenDocument {
+  balance_id: number; kind: "bill" | "received_before_bills"; bill_id: number | null; number: string | null;
+  vendor_ref: string | null; po_id: number; po_number: string; date: string; posting_date: string; due_date: string;
+  amount: string; paid: string; debited: string; balance: string; payment_status: SupplierPaymentStatus;
 }

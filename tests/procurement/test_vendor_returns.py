@@ -223,8 +223,9 @@ def test_the_debit_note_completing_a_bill_line_takes_the_rest_of_its_igst(client
 
 @pytest.mark.parametrize("paid, ap, advance", [("106.06", "0.00", "42.42"), ("80.00", "26.06", "16.36")])
 def test_on_a_paid_bill_what_the_note_takes_beyond_what_is_owed_is_a_supplier_advance(client, shop, paid, ap, advance):
-    """The supplier was paid; the debit note's 42.42 first comes off what is still owed and the rest is money the
-    supplier owes back, Dr 1500 Supplier Advances, listed by /reports/supplier-advances (roadmap 1.10 allocates it)."""
+    """The supplier was paid; the debit note's 42.42 first comes off what the bill still owes and the rest is taken
+    back from the payment on it: money the supplier owes back, Dr 1500 Supplier Advances, the payment's unallocated
+    part, listed by /reports/supplier-advances (roadmap 1.10)."""
     w = shop
     po, rec = bought(client, w, {"CHIPS": ("10", "10.00")})
     billed(client, w, po, price="10.10")
@@ -233,10 +234,10 @@ def test_on_a_paid_bill_what_the_note_takes_beyond_what_is_owed_is_a_supplier_ad
     assert (dn["ap_amount"], dn["advance_amount"]) == (ap, advance)
     assert books(client, w)["1500"] == D(advance)
     report = client.get("/reports/supplier-advances", headers=w["acct"]).json()
-    assert [(x["number"], x["po_number"], x["vendor"], x["amount"]) for x in report["lines"]] == \
-        [("DN-26-27-000001", po["number"], "Pune Snacks", advance)]
+    assert [(x["vendor"], x["unallocated"], [(p["number"], p["amount"], p["unallocated"]) for p in x["payments"]])
+            for x in report["vendors"]] == [("Pune Snacks", advance, [("PV-26-27-000001", paid, advance)])]
     assert (report["total"], report["account_balance"], report["matches"]) == (advance, advance, True)
-    assert (po_now(client, w, po)["debited"], po_now(client, w, po)["advanced"]) == (ap, advance)
+    assert (po_now(client, w, po)["debited"], po_now(client, w, po)["advanced"]) == ("42.42", advance)
     consistent(client, w)
 
 
@@ -423,7 +424,7 @@ def test_another_companys_returns_and_debit_notes_are_not_found(client, shop):
                        json={"reason": "not ours"}).status_code == 404
     assert client.post(f"/debit-notes/{r['debit_note']['id']}/supplier-credit-note", headers=h2,
                        json={"ref": "X"}).status_code == 404
-    assert client.get("/reports/supplier-advances", headers=h2).json()["lines"] == []
+    assert client.get("/reports/supplier-advances", headers=h2).json()["vendors"] == []
     assert client.get("/debit-notes", headers=h2).json() == []
 
 
