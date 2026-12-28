@@ -10,11 +10,13 @@ import { rate } from "../gst";
 import type { GstState, SO } from "../types";
 import { toId } from "../ids";
 import { ErrorBox, Page, SOBadge, StatusBadge, useAction, useLoad } from "../ui";
+import { OrderReturns } from "./Returns";
 
 /** One sales order and its next step: confirm, ship (on the Ship screen, in one or more shipments), invoice each
  *  shipment (sales), then the customer's payment (accounts), which an order takes once it has invoices (payable, from
  *  the API). Sales cancels a draft or confirmed order whole, or the unshipped rest of a partly shipped one (roadmap
- *  1.5). What has shipped, what is left and what is invoiced come from the API. */
+ *  1.5). An invoiced shipment's goods come back with a return, and each return's credit note gives its value back
+ *  (roadmap 1.7). What has shipped, what is left, what is invoiced and credited come from the API. */
 export default function SODetail() {
   const id = toId(useParams().id);
   const { can } = useAuth();
@@ -22,6 +24,7 @@ export default function SODetail() {
   const payments = useLoad(() => api.soPayments(id), [id]);
   const shipments = useLoad(() => api.soShipments(id), [id]);
   const invoices = useLoad(() => api.soInvoices(id), [id]);
+  const returns = useLoad(() => api.soReturns(id), [id]);
   const states = useLoad(api.gstStates, []);           // names for the place of supply; the code alone without them
   const items = useLoad(api.items, []), customers = useLoad(api.customers, []), wh = useLoad(api.warehouses, []);
   const act = useAction();
@@ -31,7 +34,9 @@ export default function SODetail() {
   const s = so.data;
   const itemName = (i: number) => items.data?.find((x) => x.id === i)?.name ?? `Item #${i}`;
   if (!s) return <Page title="Sales order"><ErrorBox error={so.error} />{so.loading && <p>Loading…</p>}</Page>;
-  const refresh = () => { setAmount(null); so.reload(); payments.reload(); shipments.reload(); invoices.reload(); };
+  const refresh = () => {
+    setAmount(null); so.reload(); payments.reload(); shipments.reload(); invoices.reload(); returns.reload();
+  };
   const step = async (name: string, call: (id: number, key: string) => Promise<unknown>) => {
     setDone(null);
     if (await act.run((k) => call(s.id, k), `so-${name}-${s.id}`, (e) => stockShortage(e, itemName))) refresh();
@@ -62,7 +67,8 @@ export default function SODetail() {
       {s.tax_mode === "line" && <GstLines so={s} itemName={itemName} states={states.data} />}
       <p className="total">Before GST {inr(s.net_total)} · {s.tax_mode === "line" ? <TaxParts so={s} /> : <>GST {inr(s.tax_total)}</>}
         {" "}· Total <b>{inr(s.ordered_total ?? s.total)}</b>
-        {invoicedSome && <> · Invoiced <b>{inr(s.invoiced_total ?? s.total)}</b></>} · Paid <b>{inr(s.paid)}</b></p>
+        {invoicedSome && <> · Invoiced <b>{inr(s.invoiced_total ?? s.total)}</b></>}
+        {isPositive(s.credited ?? "0", 2) && <> · Credited <b>{inr(s.credited ?? "0")}</b></>} · Paid <b>{inr(s.paid)}</b></p>
       {s.tax_mode === "flat" && <p className="muted">GST at the company's former flat rate (an order from before GST per item).</p>}
       {cancelledSome && <p className="muted">The unshipped rest was cancelled: the order is priced for what it shipped.</p>}
       <ErrorBox error={act.error} />
@@ -127,13 +133,19 @@ export default function SODetail() {
             <td>{wh.data?.find((w) => w.id === sh.warehouse_id)?.code ?? `#${sh.warehouse_id}`}</td>
             <td>{sh.lines.map((l) => `${itemName(l.item_id)} ${qty(l.qty)}`).join(", ")}</td>
             <td>{sh.status === "posted" ? <StatusBadge label="Posted" tone="done" /> : <StatusBadge label="Reversed" tone="refused" />}</td>
-            <td className="nowrap">{sh.invoice_id ? <Link to={`/invoices/${sh.invoice_id}`}>{sh.invoice_number}</Link>
+            <td className="nowrap">{sh.invoice_id ? <><Link to={`/invoices/${sh.invoice_id}`}>{sh.invoice_number}</Link>
+                {sh.status === "posted" && sells && <> <Link className="button small" aria-label={`Return goods of ${sh.number}`}
+                  to={`/sales/${s.id}/shipments/${sh.id}/return`}>Return…</Link></>}</>
               : sh.status === "posted" && sells
                 ? <button className="small" disabled={act.busy} aria-label={`Invoice ${sh.number}`}
                     onClick={() => step(`invoice-${sh.id}`, (o, k) => api.invoiceShipment(o, sh.id, k))}>Invoice</button>
                 : ""}</td></tr>)}</tbody>
         </table></div>
       )}
+
+      <ErrorBox error={returns.error} />
+      {returns.data && <OrderReturns soId={s.id} returns={returns.data} warehouses={wh.data ?? []} itemName={itemName}
+                                     onChange={refresh} />}
 
       {!!payments.data?.length && (
         <div className="table-wrap"><table aria-label="Payments">

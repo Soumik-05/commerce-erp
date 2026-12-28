@@ -558,6 +558,17 @@ handling (the excess is a customer advance, a liability); unallocated receipts c
 left with; a credit note reverses revenue and GST proportionally and reduces AR (or creates a refund payable).
 - Acceptance: cannot return more than was shipped minus earlier returns; stock value after the return equals
   the value before the shipment; the credit note's GST split matches the original invoice; books balance.
+- Decided 2026-12-28 (design-1.7): a return per invoiced shipment (an uninvoiced one is reversed instead), into any
+  warehouse of the company; warehouses get `sellable` (returned food often cannot be resold: a returns quarantine is
+  not for sale, and no order reserves, confirms or ships from it); one credit note per return, the invoice's amounts
+  in proportion (the last taking the rest), Dr 4100 Sales Returns and the GST, crediting what the invoice leaves open
+  first and giving the rest back to the receipts that paid it as advances; refunds of advances (Dr 2300 / Cr 1000,
+  part of R28); a return with a credit note stands; GST credit notes refused after 30 November following the
+  invoice's financial year. Value-only credit notes, debit notes and writing off quarantined stock: R29.
+- Status: done (2026-12-28). Commits "Sales returns against invoiced shipments, sellable warehouses (1.7)" (attack
+  49), "Credit notes per return and refunds of advances (1.7)" (attacks 50 to 52) and "Returns, credit notes and refunds
+  on the screens (1.7)". SO_RETURN and CREDIT_NOTE entries are ref the order, so an order's postings stay in date
+  order. The screens checked by component tests and in headless Chrome with sample answers, not yet by a person.
 
 **1.8 AR aging.** By customer and by invoice, with buckets 0-30, 31-60, 61-90 and over 90 days past due (due
 date = invoice date + customer credit days).

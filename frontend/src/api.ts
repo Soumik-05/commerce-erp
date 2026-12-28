@@ -1,5 +1,5 @@
 import { ApiError, friendlyMessage } from "./errors";
-import type { CustomerAdvances, Receipt, ReceiptIn, ReceivablesLedger } from "./types";
+import type { CreditNote, CustomerAdvances, Receipt, ReceiptIn, ReceivablesLedger, SalesReturn } from "./types";
 import type { Bill, BillIn, BillLineIn, BillPreview, GstSummary, CloseCheck, CompanySettings, GrniRow, ImportReport, Invoice, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss, Shipment, GstState,
   SO, StockRow, TrialBalance, Warehouse } from "./types";
 
@@ -142,7 +142,9 @@ export const api = {
   updatePartner: (id: number, changes: { name?: string; gstin?: string | null; state_code?: string; address?: string | null }) =>
     request<Partner>("PATCH", `/partners/${id}`, changes),
   gstStates: () => request<GstState[]>("GET", "/gst/states"),
-  createWarehouse: (b: { code: string; name: string }) => request<{ id: number }>("POST", "/warehouses", b),
+  createWarehouse: (b: { code: string; name: string; sellable?: boolean }) => request<{ id: number }>("POST", "/warehouses", b),
+  /** Renames a warehouse or makes its stock (not) for sale (roadmap 1.7, master.write). */
+  updateWarehouse: (id: number, b: { name?: string; sellable?: boolean }) => request<Warehouse>("PATCH", `/warehouses/${id}`, b),
   importTemplate: () => request<Blob>("GET", "/imports/template"),
   importFile: (mode: "preview" | "commit", file: File) => {
     const f = new FormData(); f.append("file", file);
@@ -225,6 +227,18 @@ export const api = {
   soInvoices: (id: number) => request<Invoice[]>("GET", `/sales-orders/${id}/invoices`),
   listInvoices: () => request<Invoice[]>("GET", "/invoices"),
   getInvoice: (id: number) => request<Invoice>("GET", `/invoices/${id}`),
+  /** Goods back from a customer against one invoiced shipment (roadmap 1.7): the return, with the order as it now stands. */
+  createReturn: (id: number, shipment: number, body: { lines: { line_id: number; qty: string }[]; reason: string;
+                 warehouse_id?: number; posting_date?: string }, key: string) =>
+    request<SalesReturn & { order: SO }>("POST", `/sales-orders/${id}/shipments/${shipment}/returns`, body, key),
+  soReturns: (id: number) => request<SalesReturn[]>("GET", `/sales-orders/${id}/returns`),
+  reverseReturn: (id: number, ret: number, reason: string, key: string) =>
+    request<SalesReturn>("POST", `/sales-orders/${id}/returns/${ret}/reverse`, { reason }, key),
+  /** The credit note of one return (roadmap 1.7), with the order as it now stands. */
+  issueCreditNote: (id: number, ret: number, key: string) =>
+    request<CreditNote & { order: SO }>("POST", `/sales-orders/${id}/returns/${ret}/credit-note`, undefined, key),
+  listCreditNotes: () => request<CreditNote[]>("GET", `/credit-notes?${query({ limit: 200 })}`),
+  getCreditNote: (id: number) => request<CreditNote>("GET", `/credit-notes/${id}`),
   /** A draft or confirmed order whole, or a partly shipped order's unshipped rest (roadmap 1.5). */
   cancelSO: (id: number, reason: string, key: string) => request<SO>("POST", `/sales-orders/${id}/cancel`, { reason }, key),
   paySO: (id: number, amount: string, key: string) => request<SO>("POST", `/sales-orders/${id}/payments`, { amount }, key),
@@ -235,6 +249,9 @@ export const api = {
   createReceipt: (body: ReceiptIn, key: string) => request<Receipt>("POST", "/receipts", body, key),
   /** Applies what the receipt keeps as an advance to the customer's open invoices, oldest first. */
   allocateReceipt: (id: number, key: string) => request<Receipt>("POST", `/receipts/${id}/allocations`, undefined, key),
+  /** Gives back part or all of the receipt's advance (roadmap 1.7): the receipt as it now stands. */
+  refundReceipt: (id: number, body: { amount: string; method: string; reference?: string; reason: string }, key: string) =>
+    request<Receipt>("POST", `/receipts/${id}/refunds`, body, key),
   /** The customer's invoices not fully paid, oldest first, each with its balance. */
   openInvoices: (customer: number) => request<Invoice[]>("GET", `/customers/${customer}/open-invoices`),
   customerAdvances: () => request<CustomerAdvances>("GET", "/reports/customer-advances"),

@@ -5,8 +5,8 @@ import { useAuth } from "../auth";
 import { compare, isMoney, isQty } from "../decimal";
 import { inr, qty } from "../format";
 import { isGstRate, isHsn, normaliseGstin, rate } from "../gst";
-import type { GstState, Item, Partner } from "../types";
-import { ErrorBox, Page, useAction, useLoad } from "../ui";
+import type { GstState, Item, Partner, Warehouse } from "../types";
+import { ErrorBox, Page, StatusBadge, useAction, useLoad } from "../ui";
 
 const ImportHint = () => {
   const { can } = useAuth();
@@ -214,16 +214,22 @@ function PartnerChange({ partner, states, done, cancel }: { partner: Partner; st
   );
 }
 
-/** Warehouses: the list for everyone who works with stock; adding one needs master.write. */
+/** Warehouses: the list for everyone who works with stock; adding one, or making its stock (not) for sale (roadmap
+ *  1.7: a returns quarantine for food that cannot be resold), needs master.write. */
 export function Warehouses() {
   const { can } = useAuth();
   const list = useLoad(api.warehouses, []);
   const act = useAction();
-  const [f, setF] = useState({ code: "", name: "" });
+  const [f, setF] = useState({ code: "", name: "", sellable: true });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const body = { code: f.code.trim().toUpperCase(), name: f.name.trim() };
-    if (await act.run(() => api.createWarehouse(body), `wh-${JSON.stringify(body)}`)) { setF({ code: "", name: "" }); list.reload(); }
+    const body = { code: f.code.trim().toUpperCase(), name: f.name.trim(), ...(f.sellable ? {} : { sellable: false }) };
+    if (await act.run(() => api.createWarehouse(body), `wh-${JSON.stringify(body)}`)) {
+      setF({ code: "", name: "", sellable: true }); list.reload();
+    }
+  };
+  const toggle = async (w: Warehouse) => {
+    if (await act.run(() => api.updateWarehouse(w.id, { sellable: !w.sellable }), `wh-sellable-${w.id}-${!w.sellable}`)) list.reload();
   };
   return (
     <Page title="Warehouses">
@@ -231,6 +237,8 @@ export function Warehouses() {
         <form className="inline" aria-label="Add a warehouse" onSubmit={submit}>
           <label>Code (short, e.g. MAIN)<input value={f.code} maxLength={20} onChange={(e) => setF({ ...f, code: e.target.value })} /></label>
           <label>Name<input value={f.name} maxLength={100} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+          <label className="check"><input type="checkbox" checked={f.sellable} onChange={(e) => setF({ ...f, sellable: e.target.checked })} />
+            Stock here is for sale</label>
           <ErrorBox error={act.error} />
           <button className="primary" disabled={!f.code.trim() || !f.name.trim() || act.busy}>Add warehouse</button>
         </form>
@@ -240,8 +248,11 @@ export function Warehouses() {
       {list.data?.length === 0 && <p className="empty">No warehouses yet.{can("master.write") && " Add the first one above."}</p>}
       {!!list.data?.length && (
         <div className="table-wrap"><table aria-label="Warehouses">
-          <thead><tr><th>Code</th><th>Name</th></tr></thead>
-          <tbody>{list.data.map((w) => <tr key={w.id}><td>{w.code}</td><td>{w.name}</td></tr>)}</tbody>
+          <thead><tr><th>Code</th><th>Name</th><th>Stock</th>{can("master.write") && <th></th>}</tr></thead>
+          <tbody>{list.data.map((w) => <tr key={w.id}><td>{w.code}</td><td>{w.name}</td>
+            <td>{w.sellable ? <StatusBadge label="For sale" tone="done" /> : <StatusBadge label="Not for sale" tone="refused" />}</td>
+            {can("master.write") && <td><button className="small" disabled={act.busy} aria-label={`${w.sellable ? "Stop selling from" : "Sell from"} ${w.code}`}
+              onClick={() => toggle(w)}>{w.sellable ? "Stop selling from here" : "Sell from here"}</button></td>}</tr>)}</tbody>
         </table></div>
       )}
     </Page>

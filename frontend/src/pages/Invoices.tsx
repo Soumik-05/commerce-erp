@@ -72,6 +72,11 @@ export function InvoicePrint() {
         <PaymentBadge status={i.payment_status} />
         {i.payment_status !== "unpaid" && <span className="muted">{inr(i.paid)} paid, {inr(i.balance)} open</span>}
       </div>
+      {!!i.credit_notes?.length && (
+        <p className="no-print">Credited {inr(i.credited ?? "0")} by {i.credit_notes.map((n, k) => (
+          <span key={n.id}>{k ? ", " : ""}<Link to={`/credit-notes/${n.id}`}>{n.number}</Link> of {day(n.note_date)} ({inr(n.total)})</span>
+        ))}; {inr(i.balance)} open.</p>
+      )}
       <article className="invoice" aria-label="Tax invoice">
         <header className="invoice-head">
           <h2 className="invoice-title">Tax invoice</h2>

@@ -9,7 +9,8 @@ import { CUSTOMERS, ITEMS, ME, mockApi, partners, renderAt, session, SHIPMENT, S
 
 const master = { "GET /items": [...ITEMS, WIDGET], "GET /warehouses": WAREHOUSES, "GET /partners": partners };
 const detail = { "/sales/:id": <SODetail />, "/sales/:id/ship": <ShipForm />, "/sales": <p>list</p>, "/ship": <p>orders to ship</p> };
-const none = { "GET /sales-orders/9/payments": [], "GET /sales-orders/9/shipments": [], "GET /sales-orders/9/invoices": [] };
+const none = { "GET /sales-orders/9/payments": [], "GET /sales-orders/9/shipments": [], "GET /sales-orders/9/invoices": [],
+               "GET /sales-orders/9/returns": [] };
 
 describe("sales orders", () => {
   it("creates an order at the item's sale price, with an idempotency key, then opens it", async () => {

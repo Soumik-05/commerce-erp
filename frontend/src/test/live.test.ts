@@ -199,6 +199,26 @@ live("UI client against the live backend", () => {
     const later = await api.allocateReceipt(rc.id, k());                          // the advance, to the new invoice
     expect([later.unallocated, (await api.getSO(rest.id)).payable, (await api.customerAdvances()).total])
       .toEqual(["0.00", "490.00", "0.00"]);
+
+    // roadmap 1.7: the widget comes back into a quarantine not for sale, its credit note gives back the 490 open and
+    // the 100 paid (back to the receipt's advance), which is then refunded.
+    const quar = await post("/warehouses", { code: "QUAR", name: "Returns quarantine", sellable: false });
+    expect((await api.warehouses()).find((w) => w.id === quar.id)?.sellable).toBe(false);
+    const back = await api.createReturn(rest.id, one.id, { lines: [{ line_id: one.lines[0].id, qty: "1" }], reason: "crushed packets",
+                                                           warehouse_id: quar.id }, k());
+    expect([back.number.length, back.value, back.warehouse_id, back.order.lines[0].returned_qty]).toEqual([15, "20.00", quar.id, "1.0000"]);
+    const note = await api.issueCreditNote(rest.id, back.id, k());
+    expect([note.number.length, note.total, note.cgst_total, note.order.credited, note.order.payable]).toEqual([15, "590.00", "45.00", "590.00", "0.00"]);
+    expect((await api.soReturns(rest.id)).map((r) => r.credit_note_number)).toEqual([note.number]);
+    expect((await api.listCreditNotes()).map((n) => n.id)).toEqual([note.id]);
+    expect((await api.getInvoice(note.invoice_id)).payment_status).toBe("credited");
+    expect((await api.getReceipt(rc.id)).unallocated).toBe("100.00");
+    const refunded = await api.refundReceipt(rc.id, { amount: "100", method: "bank", reason: "goods returned" }, k());
+    expect([refunded.unallocated, refunded.refunded, refunded.refunds?.length]).toEqual(["0.00", "100.00", 1]);
+    const after = await api.trialBalance();
+    expect(sameMoney(after.total_debit, after.total_credit)).toBe(true);
+    expect(after.accounts.find((a) => a.code === "4100")?.balance).toBe("500.00");
+    expect((await api.gstSummary(today, today)).matches).toBe(true);
   });
 
   it("invites a user, changes the role, and shows the admin's own two-factor", async () => {

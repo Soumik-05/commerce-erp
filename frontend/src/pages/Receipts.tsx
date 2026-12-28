@@ -18,11 +18,15 @@ const RECEIPT_STATUS_LABEL: Record<ReceiptStatus, string> = { posted: "Posted", 
 const RECEIPT_TONE: Record<ReceiptStatus, Tone> = { posted: "done", reversed: "refused" };
 export const ReceiptBadge = ({ status }: { status: ReceiptStatus }) =>
   <StatusBadge label={RECEIPT_STATUS_LABEL[status] ?? status} tone={RECEIPT_TONE[status] ?? "waiting"} />;
-export const PAYMENT_STATUS_LABEL: Record<PaymentStatus, string> = { unpaid: "Unpaid", partly_paid: "Partly paid", paid: "Paid" };
-const PAYMENT_TONE: Record<PaymentStatus, Tone> = { unpaid: "due", partly_paid: "progress", paid: "done" };
+export const PAYMENT_STATUS_LABEL: Record<PaymentStatus, string> = {
+  unpaid: "Unpaid", partly_paid: "Partly paid", paid: "Paid", credited: "Credited",
+};
+const PAYMENT_TONE: Record<PaymentStatus, Tone> = { unpaid: "due", partly_paid: "progress", paid: "done", credited: "done" };
 export const PaymentBadge = ({ status }: { status: PaymentStatus }) =>
   <StatusBadge label={PAYMENT_STATUS_LABEL[status] ?? status} tone={PAYMENT_TONE[status] ?? "waiting"} />;
-const KIND_LABEL = { allocation: "Applied", unallocation: "Taken off", receipt_reversal: "Receipt reversed" } as const;
+const KIND_LABEL = {
+  allocation: "Applied", unallocation: "Taken off", receipt_reversal: "Receipt reversed", credit_note: "Given back by a credit note",
+} as const;
 
 /** The company's customer receipts, newest first (roadmap 1.6), posted or reversed: what each applied and what it
  *  keeps as the customer's advance. */
@@ -147,13 +151,16 @@ export function NewReceipt() {
 }
 
 /** One receipt: what it applied to which invoice, what was taken off or reversed, and what it keeps as an advance,
- *  which accounts can apply to the customer's open invoices, oldest first. */
+ *  which accounts can apply to the customer's open invoices, oldest first, or give back to the customer (a refund,
+ *  roadmap 1.7: never by who posted the receipt, unless an admin). */
 export function ReceiptDetail() {
   const id = toId(useParams().id);
   const { can } = useAuth();
   const receipt = useLoad(() => api.getReceipt(id), [id]);
   const customers = useLoad(api.customers, []);
   const act = useAction();
+  const [refunding, setRefunding] = useState(false);
+  const [back, setBack] = useState({ amount: "", method: "bank" as ReceiptMethod, reference: "", reason: "" });
   const r: Receipt | null = receipt.data;
   if (!r) return <Page title="Receipt"><ErrorBox error={receipt.error} />{receipt.loading && <p>Loading…</p>}</Page>;
   const customer = customers.data?.find((c) => c.id === r.customer_id)?.name ?? `#${r.customer_id}`;
@@ -161,6 +168,17 @@ export function ReceiptDetail() {
     const done = await act.run((k) => api.allocateReceipt(r.id, k), `receipt-allocate-${r.id}-${r.unallocated}`);
     if (done) receipt.reload();
   };
+  const refund = async (e: FormEvent) => {
+    e.preventDefault();
+    const body = { amount: back.amount.trim(), method: back.method, reason: back.reason.trim(),
+                   ...(back.reference.trim() ? { reference: back.reference.trim() } : {}) };
+    if (await act.run((k) => api.refundReceipt(r.id, body, k), `receipt-refund-${r.id}-${JSON.stringify(body)}`)) {
+      setRefunding(false); setBack({ amount: "", method: "bank", reference: "", reason: "" }); receipt.reload();
+    }
+  };
+  const refundProblem = !isPositive(back.amount, 2) ? "Enter the amount given back, up to 2 decimals."
+    : compare(back.amount, r.unallocated, 2) === 1 ? `The advance is only ${inr(r.unallocated)}.`
+    : back.reason.trim().length < 3 ? "Say why the money goes back." : null;
   return (
     <Page title={r.number}>
       <dl className="figures">
@@ -170,13 +188,32 @@ export function ReceiptDetail() {
         <dt>Status</dt><dd><ReceiptBadge status={r.status} /></dd>
         <dt>Amount</dt><dd>{inr(r.amount)}</dd>
         <dt>Applied to invoices</dt><dd>{inr(r.allocated)}</dd>
+        {isPositive(r.refunded ?? "0", 2) && <><dt>Given back</dt><dd>{inr(r.refunded ?? "0")}</dd></>}
         <dt>Kept as an advance</dt><dd><b>{inr(r.unallocated)}</b></dd>
       </dl>
       {r.status === "posted" && isPositive(r.unallocated, 2) && can("finance.write") && (
         <div className="actions">
           <button className="primary" disabled={act.busy} onClick={allocate}>Allocate the advance</button>
           <span className="muted">to {customer}'s open invoices, oldest first</span>
+          {!refunding && <button disabled={act.busy} onClick={() => setRefunding(true)}>Refund…</button>}
         </div>
+      )}
+      {refunding && r.status === "posted" && (
+        <form className="form" aria-label="Refund the advance" onSubmit={refund}>
+          <label>Amount given back<input inputMode="decimal" value={back.amount} onChange={(e) => setBack({ ...back, amount: e.target.value })} /></label>
+          <label>Method
+            <select value={back.method} onChange={(e) => setBack({ ...back, method: e.target.value as ReceiptMethod })}>
+              {Object.entries(METHOD_LABEL).filter(([k]) => k !== "other").map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            </select>
+          </label>
+          <label>Reference (optional)<input value={back.reference} maxLength={50} onChange={(e) => setBack({ ...back, reference: e.target.value })} /></label>
+          <label>Reason (kept on the refund)
+            <textarea value={back.reason} minLength={3} maxLength={200} onChange={(e) => setBack({ ...back, reason: e.target.value })} />
+          </label>
+          {back.amount && refundProblem && <p className="field-error">{refundProblem}</p>}
+          <button className="primary" disabled={act.busy || !!refundProblem}>Give the money back</button>
+          <button type="button" onClick={() => setRefunding(false)}>Never mind</button>
+        </form>
       )}
       <ErrorBox error={act.error} />
       {r.allocations.length === 0 ? <p className="muted">Nothing applied to invoices yet.</p> : (
@@ -189,6 +226,16 @@ export function ReceiptDetail() {
               <td>{a.so_id && <Link to={`/sales/${a.so_id}`}>Order</Link>}</td>
               <td>{KIND_LABEL[a.kind] ?? a.kind}{a.kind === "allocation" && !a.standing ? " (undone)" : ""}</td>
               <td className="num"><Money value={a.amount} /></td></tr>
+          ))}</tbody>
+        </table></div>
+      )}
+      {!!r.refunds?.length && (
+        <div className="table-wrap"><table aria-label="Refunds">
+          <thead><tr><th>Refund</th><th>Date</th><th>Method</th><th>Reason</th><th className="num">Amount</th></tr></thead>
+          <tbody>{r.refunds.map((f) => (
+            <tr key={f.id}><td className="nowrap">{f.number}</td><td className="nowrap">{day(f.refund_date)}</td>
+              <td>{METHOD_LABEL[f.method] ?? f.method}{f.reference ? ` · ${f.reference}` : ""}</td><td>{f.reason}</td>
+              <td className="num">{inr(f.amount)}</td></tr>
           ))}</tbody>
         </table></div>
       )}

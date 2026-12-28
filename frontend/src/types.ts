@@ -10,7 +10,9 @@ export interface Partner {
   payment_terms_days?: number; address?: string | null;   // postal address, printed on tax invoices (roadmap 1.5)
 }
 export interface GstState { code: string; name: string }
-export interface Warehouse { id: number; code: string; name: string }
+/** sellable (roadmap 1.7): false for a warehouse whose stock is not for sale (a returns quarantine): no order
+ *  reserves, confirms or ships from it. */
+export interface Warehouse { id: number; code: string; name: string; sellable: boolean }
 export interface POLine { id: number; item_id: number; qty: string; unit_price: string; received_qty: string; billed_qty: string }
 export type POStatus = "draft" | "approved" | "partially_received" | "received" | "rejected" | "cancelled";
 /** Where an order is from ordering to paying: derived by the API (roadmap 0.2.8b), shown as it is. */
@@ -33,7 +35,7 @@ export type Supply = "intra" | "inter";
 /** GST frozen on the line when the order was made (roadmap 1.4); null on a flat order's lines (before 1.4). */
 export interface SOLine {
   id: number; item_id: number; qty: string; unit_price: string; shipped_qty: string; to_ship: string;
-  cancelled_qty?: string; invoiced_qty?: string;
+  cancelled_qty?: string; invoiced_qty?: string; returned_qty?: string;   // returned_qty: roadmap 1.7
   hsn_code?: string | null; gst_rate?: string | null; taxable_value?: string | null; cgst?: string | null;
   sgst?: string | null; igst?: string | null; line_total?: string | null;
 }
@@ -44,6 +46,7 @@ export interface SO {
   id: number; number: string; customer_id: number; warehouse_id: number; status: SOStatus; net_total: string;
   tax_total: string; total: string; paid: string; due: string; lines: SOLine[];
   ordered_total?: string; invoiced_total?: string; payable?: string;
+  credited?: string;                                       // what its credit notes gave back (roadmap 1.7)
   place_of_supply?: string | null; supply?: Supply | null; tax_mode?: "flat" | "line"; customer_gstin?: string | null;
   b2b?: boolean | null; cgst_total?: string | null; sgst_total?: string | null; igst_total?: string | null;
 }
@@ -53,7 +56,26 @@ export interface Shipment {
   id: number; number: string; so_id: number; warehouse_id: number; posting_date: string; value: string;
   status: "posted" | "reversed"; created_by: number;
   invoice_id?: number | null; invoice_number?: string | null;     // its invoice (roadmap 1.5); null while not invoiced
-  lines: { id: number; so_line_id: number; item_id: number; qty: string; value: string }[];
+  lines: { id: number; so_line_id: number; item_id: number; qty: string; value: string; returned_qty?: string }[];
+}
+/** Goods back from a customer (roadmap 1.7), SR-26-27-000001: against one invoiced shipment, into a warehouse of the
+ *  company (a non-sellable one keeps them out of sale), at the cost they left with; its credit note, once issued. */
+export interface SalesReturn {
+  id: number; number: string; so_id: number; so_number: string | null; shipment_id: number; shipment_number: string | null;
+  warehouse_id: number; posting_date: string; value: string; status: "posted" | "reversed"; reason: string;
+  created_by: number; credit_note_id: number | null; credit_note_number: string | null;
+  lines: { id: number; shipment_line_id: number; so_line_id: number; item_id: number; qty: string; value: string }[];
+}
+/** A credit note (roadmap 1.7), CN-26-27-000001: one per return, the invoice's amounts in proportion to what came back. */
+export interface CreditNote {
+  id: number; number: string; so_id: number; so_number: string | null; invoice_id: number; invoice_number: string | null;
+  invoice_date: string | null; return_id: number; customer_id: number; note_date: string; reason: string;
+  tax_mode: "flat" | "line"; place_of_supply: string | null; supply: Supply | null; b2b: boolean;
+  net_total: string; cgst_total: string; sgst_total: string; igst_total: string; tax_total: string; total: string;
+  seller: InvoiceParty; buyer: InvoiceParty; created_by: number;
+  lines: { id: number; invoice_line_id: number; return_line_id: number; item_id: number; description: string; uom: string;
+           hsn_code: string | null; gst_rate: string | null; qty: string; unit_price: string; taxable_value: string;
+           cgst: string | null; sgst: string | null; igst: string | null; tax: string; total: string }[];
 }
 /** The seller or the buyer as an invoice froze them. */
 export interface InvoiceParty { name: string; address: string | null; gstin: string | null; state: string | null }
@@ -65,6 +87,7 @@ export interface Invoice {
   net_total: string; cgst_total: string; sgst_total: string; igst_total: string; tax_total: string; total: string;
   seller: InvoiceParty; buyer: InvoiceParty; created_by: number | null;
   paid: string; balance: string; payment_status: PaymentStatus;     // what receipts applied to it (roadmap 1.6)
+  credited?: string; credit_notes?: { id: number; number: string; note_date: string; total: string }[];   // roadmap 1.7
   lines: { id: number; so_line_id: number; shipment_line_id: number; item_id: number; description: string; uom: string;
            hsn_code: string | null; gst_rate: string | null; qty: string; unit_price: string; taxable_value: string;
            cgst: string | null; sgst: string | null; igst: string | null; tax: string; total: string }[];
@@ -72,19 +95,25 @@ export interface Invoice {
 /** A customer or supplier payment: its journal entry id, business date, amount and whether it was reversed; a customer
  *  payment is a receipt (roadmap 1.6), amount being what it applied to the order. */
 export interface Payment { id: number; posting_date: string; amount: string; reversed: boolean; receipt_id?: number; number?: string }
-export type PaymentStatus = "unpaid" | "partly_paid" | "paid";
+export type PaymentStatus = "unpaid" | "partly_paid" | "paid" | "credited";
 export type ReceiptMethod = "cash" | "bank" | "upi" | "cheque" | "card" | "other";
 export type ReceiptStatus = "posted" | "reversed";
 /** One line of a receipt's history: an amount applied to an invoice, or the undoing of one (negative). */
 export interface Allocation {
   id: number; invoice_id: number; invoice_number: string | null; so_id: number | null; amount: string;
-  kind: "allocation" | "unallocation" | "receipt_reversal"; allocation_date: string; reverses_id: number | null; standing: boolean;
+  kind: "allocation" | "unallocation" | "receipt_reversal" | "credit_note"; allocation_date: string; reverses_id: number | null; standing: boolean;
 }
 /** Money from a customer (roadmap 1.6), RC-26-27-000001: allocated to invoices, the rest (unallocated) their advance. */
 export interface Receipt {
   id: number; number: string; customer_id: number; receipt_date: string; amount: string; allocated: string;
   unallocated: string; method: ReceiptMethod; reference: string | null; status: ReceiptStatus; created_by: number | null;
   allocations: Allocation[];
+  refunded?: string; refunds?: Refund[];                         // advances given back (roadmap 1.7)
+}
+/** Money given back out of a receipt's advance (roadmap 1.7), RF-26-27-000001. */
+export interface Refund {
+  id: number; number: string; refund_date: string; amount: string; method: ReceiptMethod; reference: string | null;
+  reason: string; created_by: number;
 }
 export interface ReceiptIn {
   customer_id: number; amount: string; method: ReceiptMethod; reference?: string; receipt_date?: string;
