@@ -219,6 +219,18 @@ live("UI client against the live backend", () => {
     expect(sameMoney(after.total_debit, after.total_credit)).toBe(true);
     expect(after.accounts.find((a) => a.code === "4100")?.balance).toBe("500.00");
     expect((await api.gstSummary(today, today)).matches).toBe(true);
+
+    // roadmap 1.8: the aging as of today equals 1100 and 2300, per customer as the receivables list says; its CSV
+    // downloads as a file with the same total
+    const aging = await api.arAging();
+    const receivables = await api.receivables();
+    expect([aging.as_of, aging.matches, aging.totals.total, aging.account_balance]).toEqual([today, true, receivables.total, receivables.account_balance]);
+    expect(aging.totals.advances).toBe((await api.customerAdvances()).total);
+    const file = await api.arAgingCsv();
+    expect([...new Uint8Array(await file.arrayBuffer()).slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);   // the byte order mark
+    const csv = await file.text();                                                                     // decoding drops it
+    expect(csv.startsWith("kind,customer,invoice,order")).toBe(true);
+    expect(csv.trim().split("\r\n").at(-1)?.split(",").slice(-2)).toEqual([aging.totals.total, aging.totals.advances]);
   });
 
   it("invites a user, changes the role, and shows the admin's own two-factor", async () => {

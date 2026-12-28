@@ -145,6 +145,18 @@ export interface Receivable {
   so_id: number; so_number: string; customer_id: number; customer: string | null; invoice_date: string | null;
   due_date: string | null; days_overdue: number; total: string; paid: string; open: string;
 }
+/** AR aging (roadmap 1.8): open invoices by days past their due date, as of a day. */
+export type AgingBucket = "not_due" | "0_30" | "31_60" | "61_90" | "over_90";
+export type AgingSums = Record<AgingBucket, string> & { total: string; advances: string; net: string };
+export interface AgingInvoice {
+  invoice_id: number; number: string; so_id: number; so_number: string; invoice_date: string; due_date: string;
+  days_past_due: number; bucket: AgingBucket; total: string; paid: string; credited: string; open: string;
+}
+export type AgingCustomer = AgingSums & { customer_id: number; customer: string | null; invoices: AgingInvoice[] };
+export interface Aging {
+  as_of: string; buckets: AgingBucket[]; customer_id: number | null; customers: AgingCustomer[]; totals: AgingSums;
+  account_balance?: string; advances_balance?: string; matches?: boolean;
+}
 export interface Payable {
   vendor_id: number; vendor: string | null; po_id: number; po_number: string; kind: "bill" | "received_before_bills";
   bill_id: number | null; number: string | null; vendor_ref: string | null; date: string | null; due_date: string | null;

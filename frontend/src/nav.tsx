@@ -34,6 +34,7 @@ export const NAV: NavGroup[] = [
   ] },
   { label: "Finance", items: [
     { label: "Reports", to: "/reports", show: has("reports.read") },
+    { label: "AR aging", to: "/reports/ar-aging", show: has("reports.read") },
     { label: "Periods", to: "/periods", show: has("reports.read") },
   ] },
   { label: "Admin", items: [

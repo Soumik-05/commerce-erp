@@ -574,6 +574,15 @@ left with; a credit note reverses revenue and GST proportionally and reduces AR 
 date = invoice date + customer credit days).
 - Acceptance: bucket totals equal the AR control account; an as-of-date parameter gives the same answer as
   replaying history to that date; tenant-scoped.
+- Decided 2026-12-28 (design-1.8): `GET /reports/ar-aging?as_of=&customer_id=&format=json|csv` (reports.read); a
+  `not_due` bucket before 0-30, which starts on the due date; the due date frozen on the invoice; computed from dated
+  append-only rows, no snapshot; advances beside the buckets (net = total - advances); a future as_of is a 422; CSV
+  for spreadsheets with text cells guarded against formula injection; fixed bucket edges; credit limits and stopping
+  supply to customers far past due out of scope (a possible later step). R30 (a receipt reversed after a credit note
+  gave part of it back left 1100 and 2300 out) fixed first.
+- Status: done (2026-12-28). Commits "Reversing a receipt after a credit note gave part of it back keeps 1100 and 2300
+  right (R30)", "AR aging as of any date, by customer and by invoice, equal to receivables (1.8)" (attacks 53 and 54)
+  and "AR aging on the screens (1.8)".
 
 **1.9 Return to vendor.** Decided 2026-12-14 (with 0.2.6): a receipt whose stock may already have been used (some of
 the item has left that warehouse since) cannot be reversed, so goods sent back to a supplier, or a receipt found wrong

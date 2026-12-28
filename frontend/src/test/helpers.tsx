@@ -4,7 +4,9 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { vi } from "vitest";
 import { AuthProvider, useAuth } from "../auth";
 
-type Handler = (init: RequestInit, url: string) => { status?: number; body: unknown } | Promise<{ status?: number; body: unknown }>;
+/** A route's answer: JSON body, or a file (text with its Content-Type, as the CSV download, roadmap 1.8). */
+type Answer = { status?: number; body: unknown; type?: string };
+type Handler = (init: RequestInit, url: string) => Answer | Promise<Answer>;
 export interface Call { method: string; url: string; headers: Record<string, string>; body: unknown }
 
 /** Mocks fetch by "METHOD /path" and records every call so tests can assert on what was sent. */
@@ -16,7 +18,8 @@ export function mockApi(routes: Record<string, Handler | unknown>) {
     const raw = typeof init.body === "string" ? init.body : init.body?.toString();
     calls.push({ method, url, headers: (init.headers ?? {}) as Record<string, string>, body: raw && raw.startsWith("{") ? JSON.parse(raw) : raw });
     if (h === undefined) return new Response(JSON.stringify({ detail: "not mocked" }), { status: 500 });
-    const r = typeof h === "function" ? await (h as Handler)(init, url) : { body: h };
+    const r: Answer = typeof h === "function" ? await (h as Handler)(init, url) : { body: h };
+    if (r.type) return new Response(r.body as string, { status: r.status ?? 200, headers: { "Content-Type": r.type } });
     return new Response(JSON.stringify(r.body), { status: r.status ?? 200, headers: { "Content-Type": "application/json" } });
   }));
   return calls;

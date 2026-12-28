@@ -26,6 +26,7 @@ import { BillList, HeldBills, NewBill } from "./pages/Bills";
 import { MODetail, MOList, NewMO } from "./pages/Production";
 import Security from "./pages/Security";
 import Users from "./pages/Users";
+import { ArAging } from "./pages/Aging";
 import { Grni, Journals, Payables, Receivables } from "./pages/Ledgers";
 import Reports, { ProfitAndLoss, StockValuation, TrialBalance } from "./pages/Reports";
 import GstSummary from "./pages/Gst";
@@ -117,6 +118,7 @@ function Shell() {
           <Route path="/reports/journals" element={<Journals />} />
           <Route path="/reports/stock" element={<StockValuation />} />
           <Route path="/reports/receivables" element={<Receivables />} />
+          <Route path="/reports/ar-aging" element={<ArAging />} />
           <Route path="/reports/payables" element={<Payables />} />
           <Route path="/reports/grni" element={<Grni />} />
           <Route path="/reports/gst" element={<GstSummary />} />

@@ -1,5 +1,5 @@
 import { ApiError, friendlyMessage } from "./errors";
-import type { CreditNote, CustomerAdvances, Receipt, ReceiptIn, ReceivablesLedger, SalesReturn } from "./types";
+import type { Aging, CreditNote, CustomerAdvances, Receipt, ReceiptIn, ReceivablesLedger, SalesReturn } from "./types";
 import type { Bill, BillIn, BillLineIn, BillPreview, GstSummary, CloseCheck, CompanySettings, GrniRow, ImportReport, Invoice, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss, Shipment, GstState,
   SO, StockRow, TrialBalance, Warehouse } from "./types";
 
@@ -91,7 +91,8 @@ async function request<T>(method: string, path: string, body?: unknown, idemKey?
     if (await refreshSession()) res = await send(method, path, body, idemKey, form);
     if (res.status === 401) { access = null; onUnauthorized(); }
   }
-  if (res.ok && res.headers.get("Content-Type")?.includes("spreadsheetml")) return (await res.blob()) as T;
+  const type = res.headers.get("Content-Type") ?? "";
+  if (res.ok && (type.includes("spreadsheetml") || type.includes("text/csv"))) return (await res.blob()) as T;
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(res.status, friendlyMessage(res.status, data), data);
   return data as T;
@@ -261,6 +262,12 @@ export const api = {
   journals: (q: { from?: string; to?: string; ref_type?: string; limit: number; offset: number }) =>
     request<JournalEntry[]>("GET", `/reports/journals?${query(q)}`),
   receivables: () => request<ReceivablesLedger>("GET", "/reports/receivables"),
+  /** AR aging (roadmap 1.8) as of a day (empty: today), of one customer or all. */
+  arAging: (asOfDay?: string, customerId?: number) =>
+    request<Aging>("GET", `/reports/ar-aging?${query({ as_of: asOfDay, customer_id: customerId })}`),
+  /** The same as a CSV file for a spreadsheet. */
+  arAgingCsv: (asOfDay?: string, customerId?: number) =>
+    request<Blob>("GET", `/reports/ar-aging?${query({ as_of: asOfDay, customer_id: customerId, format: "csv" })}`),
   payables: () => request<Ledger<Payable>>("GET", "/reports/payables"),
   grni: () => request<Ledger<GrniRow>>("GET", "/reports/grni"),
 };

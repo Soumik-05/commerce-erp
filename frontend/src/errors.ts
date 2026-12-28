@@ -75,6 +75,7 @@ const KNOWN: Record<string, string> = {
   "This supplier bill is already recorded":
     "This supplier's invoice number is already recorded for this supplier. Check the bills on the order.",
   "The bill date cannot be in the future": "The bill date can't be after today.",
+  "as_of cannot be in the future": "The aging can't be as of a day after today.",
   "The due date cannot be before the bill date": "The due date can't be before the bill date.",
   "A supplier invoice number needs a letter or a digit": "The supplier's invoice number needs at least one letter or digit.",
   "A PO line can be billed only once per bill": "Each order line can appear only once on a bill.",
