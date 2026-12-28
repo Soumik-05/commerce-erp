@@ -688,9 +688,11 @@ Role-based home, **stores goods receipt** (tablet-sized controls, quantities pre
 approve/reject/cancel with reasons, supplier bills (entered from the PO for what is received and not billed, prefilled at
 the PO price and dated the company's today; posted, or held with each line's reason; listed on the PO, and approved or
 rejected there or from the approvers' "Bills to approve" queue), supplier payment, sales orders (list by status, create at each item's sale price,
-confirm, ship, invoice, record the customer's payment), reports for finance (trial balance and profit and loss as of a
+confirm, ship, invoice, record the customer's payment), customer receipts (the list; a new receipt applied to the
+customer's open invoices, filled oldest first and changeable, the rest kept as an advance; a receipt's history and
+"Allocate the advance"; invoices with what is paid on each), reports for finance (trial balance and profit and loss as of a
 date, journals by date and kind, stock valuation checked against the inventory account, receivables and payables with
-days overdue, goods received not billed; each list's total is checked against its account and a difference is shown as
+days overdue, receivables less the customers' advances, customer advances, goods received not billed; each list's total is checked against its account and a difference is shown as
 an error), stock on hand for the stores, plain-language errors (a failed shipment names the item that is short). Money and quantities are handled as strings (never floats): exact helpers in `src/decimal.ts`, ids through
 `src/ids.ts`, and a test fails on `Number()`, `parseFloat`, `parseInt`, `toFixed` or rounding anywhere else.
 Every posting action carries an idempotency key that is re-used on retry, so a double-tap or flaky Wi-Fi cannot double-post.

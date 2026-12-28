@@ -37,7 +37,8 @@ describe("formats on the screens", () => {
   it("shows dates as dd-mm-yyyy", async () => {
     mockApi({ ...session(ME.accountant), "GET /reports/receivables": { lines: [
       { so_id: 9, so_number: "SO-00009", customer_id: 2, customer: "BuyerCo", invoice_date: "2026-11-01", due_date: "2026-12-01",
-        days_overdue: 12, total: "118000.00", paid: "0.00", open: "118000.00" }], total: "118000.00", account_balance: "118000.00" } });
+        days_overdue: 12, total: "118000.00", paid: "0.00", open: "118000.00" }], total: "118000.00", account_balance: "118000.00",
+      advances: "0.00", net: "118000.00" } });
     renderAt("/reports/receivables", { "/reports/receivables": <Receivables /> });
     const row = await screen.findByRole("row", { name: /SO-00009/ });
     expect(within(row).getByText("01-11-2026")).toBeInTheDocument();

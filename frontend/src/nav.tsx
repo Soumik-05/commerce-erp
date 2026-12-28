@@ -22,6 +22,7 @@ export const NAV: NavGroup[] = [
     { label: "Sales orders", to: "/sales", show: has("sales.read") },
     { label: "Ship orders", to: "/ship", show: has("sales.write") },
     { label: "Invoices", to: "/invoices", show: has("sales.read") },
+    { label: "Customer receipts", to: "/receipts", show: has("reports.read") },
     { label: "Customers", to: "/partners?kind=customer", show: has("sales.read") },
   ] },
   { label: "Production", items: [{ label: "Production orders", to: "/production", show: has("production.read") }] },

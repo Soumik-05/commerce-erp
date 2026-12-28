@@ -1,6 +1,7 @@
 import { ApiError, friendlyMessage } from "./errors";
+import type { CustomerAdvances, Receipt, ReceiptIn, ReceivablesLedger } from "./types";
 import type { Bill, BillIn, BillLineIn, BillPreview, GstSummary, CloseCheck, CompanySettings, GrniRow, ImportReport, Invoice, MfaStatus, MO, Requirement, UserRow, Item, JournalEntry, Ledger, Me, Partner, Payable, Payment, PO, Periods, ProfitAndLoss, Shipment, GstState,
-  Receivable, SO, StockRow, TrialBalance, Warehouse } from "./types";
+  SO, StockRow, TrialBalance, Warehouse } from "./types";
 
 /** The access token lives in memory only (R14): no script can read it from storage, and it is gone with the page.
  *  The refresh token is an httpOnly cookie the browser sends to /auth/refresh, which brings a session back. */
@@ -228,12 +229,21 @@ export const api = {
   cancelSO: (id: number, reason: string, key: string) => request<SO>("POST", `/sales-orders/${id}/cancel`, { reason }, key),
   paySO: (id: number, amount: string, key: string) => request<SO>("POST", `/sales-orders/${id}/payments`, { amount }, key),
   soPayments: (id: number) => request<Payment[]>("GET", `/sales-orders/${id}/payments`),
+  /** Customer receipts (roadmap 1.6), newest first (the latest 200), of one status or all. */
+  receipts: (status?: string) => request<Receipt[]>("GET", `/receipts?${query({ status, limit: 200 })}`),
+  getReceipt: (id: number) => request<Receipt>("GET", `/receipts/${id}`),
+  createReceipt: (body: ReceiptIn, key: string) => request<Receipt>("POST", "/receipts", body, key),
+  /** Applies what the receipt keeps as an advance to the customer's open invoices, oldest first. */
+  allocateReceipt: (id: number, key: string) => request<Receipt>("POST", `/receipts/${id}/allocations`, undefined, key),
+  /** The customer's invoices not fully paid, oldest first, each with its balance. */
+  openInvoices: (customer: number) => request<Invoice[]>("GET", `/customers/${customer}/open-invoices`),
+  customerAdvances: () => request<CustomerAdvances>("GET", "/reports/customer-advances"),
   trialBalance: (day?: string) => request<TrialBalance>("GET", `/reports/trial-balance${asOf(day)}`),
   profitAndLoss: (day?: string) => request<ProfitAndLoss>("GET", `/reports/profit-and-loss${asOf(day)}`),
   stock: () => request<StockRow[]>("GET", "/reports/stock"),
   journals: (q: { from?: string; to?: string; ref_type?: string; limit: number; offset: number }) =>
     request<JournalEntry[]>("GET", `/reports/journals?${query(q)}`),
-  receivables: () => request<Ledger<Receivable>>("GET", "/reports/receivables"),
+  receivables: () => request<ReceivablesLedger>("GET", "/reports/receivables"),
   payables: () => request<Ledger<Payable>>("GET", "/reports/payables"),
   grni: () => request<Ledger<GrniRow>>("GET", "/reports/grni"),
 };

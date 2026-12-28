@@ -13,6 +13,7 @@ const REPORTS = [
   { to: "/reports/journals", name: "Journals", note: "Every posting, with its lines", perm: "reports.read" },
   { to: "/reports/stock", name: "Stock valuation", note: "On hand, reserved, available and value of each item", perm: "inventory.read" },
   { to: "/reports/receivables", name: "Receivables", note: "What customers owe, most overdue first", perm: "reports.read" },
+  { to: "/reports/customer-advances", name: "Customer advances", note: "What customers paid that no invoice has taken yet", perm: "reports.read" },
   { to: "/reports/payables", name: "Payables", note: "What we owe suppliers, most overdue first", perm: "reports.read" },
   { to: "/reports/grni", name: "Goods received, not billed", note: "Received from suppliers, their bill awaited", perm: "reports.read" },
   { to: "/reports/gst", name: "GST summary", note: "Output and input GST by rate, and the net", perm: "reports.read" },

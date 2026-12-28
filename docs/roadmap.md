@@ -542,6 +542,17 @@ breakdown; it posts Dr AR / Cr Sales and Cr the GST accounts.
 handling (the excess is a customer advance, a liability); unallocated receipts can be allocated later.
 - Acceptance: allocations never exceed an invoice's balance; AR control account equals the sum of open
   invoice balances minus unallocated advances; idempotent; payment status per invoice.
+- Decided 2026-12-28 (design-1.6): advances in a new 2300 Customer Advances (1100 = open invoices exactly, 2300 = the
+  receipts' unallocated, so AR net of advances is 1100 - 2300); a receipt without allocations pays the oldest open
+  invoices first; `POST /sales-orders/{id}/payments` kept as a shortcut (a receipt applied to that order), with its GET
+  and reverse; numbers `RC-26-27-000001`; unallocation in this step; refunds, TDS / TCS and write-offs out of scope
+  (R28); methods cash, bank, upi, cheque, card, other.
+- Status: done (2026-12-28). Commits "Customer receipts: numbered receipts allocated to invoices, advances in 2300, the
+  order payment as a receipt (1.6)", "Advances allocated later, allocations taken off, invoice payment status, customer
+  advances report (1.6)" (`redteam_probe.py` attacks 45 to 48) and "Receipts on the screens: the receipt list, a new
+  receipt filled oldest first, allocating an advance, invoice payment status, customer advances (1.6)". A receipt keeps
+  date order with the orders it pays (their shipments, invoices and receipts). The screens checked by component tests,
+  against a live API and in headless Chrome with sample answers, not yet by a person.
 
 **1.7 Sales returns and credit notes.** A return document against a shipment brings stock back at the cost it
 left with; a credit note reverses revenue and GST proportionally and reduces AR (or creates a refund payable).

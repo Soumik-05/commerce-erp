@@ -109,7 +109,8 @@ describe("finance reports", () => {
   it("receivables: open invoices, days overdue, and the total checked against the account", async () => {
     mockApi({ ...session(ME.accountant), "GET /reports/receivables": { lines: [
       { so_id: 9, so_number: "SO-00009", customer_id: 2, customer: "BuyerCo", invoice_date: "2026-11-01", due_date: "2026-12-01",
-        days_overdue: 12, total: "1180.00", paid: "200.00", open: "980.00" }], total: "980.00", account_balance: "980.00" } });
+        days_overdue: 12, total: "1180.00", paid: "200.00", open: "980.00" }], total: "980.00", account_balance: "980.00",
+      advances: "0.00", net: "980.00" } });
     at("/reports/receivables", <Receivables />);
     expect(await screen.findByRole("link", { name: "SO-00009" })).toHaveAttribute("href", "/sales/9");
     expect(screen.getByText("12 days overdue")).toBeInTheDocument();

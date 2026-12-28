@@ -6,8 +6,10 @@ import { rate } from "../gst";
 import { toId } from "../ids";
 import type { GstState, InvoiceParty } from "../types";
 import { ErrorBox, Page, useLoad } from "../ui";
+import { PaymentBadge } from "./Receipts";
 
-/** The company's tax invoices, newest first (roadmap 1.5): number, date, order, customer, due date, total. */
+/** The company's tax invoices, newest first (roadmap 1.5): number, date, order, customer, due date, total, and what is
+ *  paid on each (1.6). */
 export function InvoiceList() {
   const list = useLoad(() => api.listInvoices(), []);
   return (
@@ -17,12 +19,14 @@ export function InvoiceList() {
       {list.data?.length === 0 && <p className="empty">No invoices yet. A shipment is invoiced from its sales order.</p>}
       {!!list.data?.length && (
         <div className="table-wrap"><table aria-label="Invoices">
-          <thead><tr><th>Invoice</th><th>Date</th><th>Order</th><th>Customer</th><th>Due</th><th className="num">Total</th></tr></thead>
+          <thead><tr><th>Invoice</th><th>Date</th><th>Order</th><th>Customer</th><th>Due</th><th className="num">Total</th>
+            <th className="num">Open</th><th>Payment</th></tr></thead>
           <tbody>{list.data.map((i) => (
             <tr key={i.id}><td className="nowrap"><Link to={`/invoices/${i.id}`}>{i.number}</Link></td>
               <td className="nowrap">{day(i.invoice_date)}</td>
               <td className="nowrap"><Link to={`/sales/${i.so_id}`}>{i.so_number ?? `#${i.so_id}`}</Link></td>
-              <td>{i.buyer.name}</td><td className="nowrap">{day(i.due_date)}</td><td className="num">{inr(i.total)}</td></tr>
+              <td>{i.buyer.name}</td><td className="nowrap">{day(i.due_date)}</td><td className="num">{inr(i.total)}</td>
+              <td className="num">{inr(i.balance)}</td><td><PaymentBadge status={i.payment_status} /></td></tr>
           ))}</tbody>
         </table></div>
       )}
@@ -65,6 +69,8 @@ export function InvoicePrint() {
       <div className="actions no-print">
         <button className="primary" onClick={() => window.print()}>Print</button>
         <Link className="button" to={`/sales/${i.so_id}`}>Open {i.so_number ?? "the order"}</Link>
+        <PaymentBadge status={i.payment_status} />
+        {i.payment_status !== "unpaid" && <span className="muted">{inr(i.paid)} paid, {inr(i.balance)} open</span>}
       </div>
       <article className="invoice" aria-label="Tax invoice">
         <header className="invoice-head">

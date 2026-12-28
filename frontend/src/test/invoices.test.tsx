@@ -18,6 +18,7 @@ const INVOICE = {
   cgst_total: "12.50", sgst_total: "12.50", igst_total: "0.00", tax_total: "25.00", total: "525.00",
   seller: { name: "Acme Mfg", address: "Plot 12, MIDC\nPune 411001", gstin: "27AAPFU0939F1ZV", state: "27" },
   buyer: { name: "BuyerCo", address: null, gstin: null, state: "27" }, created_by: 4,
+  paid: "0.00", balance: "525.00", payment_status: "unpaid",
   lines: [{ id: 51, so_line_id: 21, shipment_line_id: 31, item_id: 8, description: "Widget", uom: "pcs", hsn_code: "19059010",
             gst_rate: "5.00", qty: "1.0000", unit_price: "500.00", taxable_value: "500.00", cgst: "12.50", sgst: "12.50",
             igst: "0.00", tax: "25.00", total: "525.00" }],
@@ -138,8 +139,8 @@ describe("the invoice list", () => {
     renderAt("/invoices", pages);
     const table = await screen.findByRole("table", { name: "Invoices" });
     expect(within(table).getAllByRole("row").slice(1).map((r) => [...r.querySelectorAll("td")].map((c) => c.textContent))).toEqual([
-      ["INV-26-27-000002", "16-12-2026", "SO-00009", "BuyerCo", "15-01-2027", "₹ 525.00"],
-      ["INV-26-27-000001", "16-12-2026", "SO-00009", "BuyerCo", "15-01-2027", "₹ 525.00"]]);
+      ["INV-26-27-000002", "16-12-2026", "SO-00009", "BuyerCo", "15-01-2027", "₹ 525.00", "₹ 525.00", "Unpaid"],
+      ["INV-26-27-000001", "16-12-2026", "SO-00009", "BuyerCo", "15-01-2027", "₹ 525.00", "₹ 525.00", "Unpaid"]]);
     expect(within(table).getByRole("link", { name: "INV-26-27-000002" })).toHaveAttribute("href", "/invoices/52");
     const entry = NAV.find((g) => g.label === "Sales")!.items.find((i) => i.to === "/invoices")!;
     expect([entry.label, entry.show((p) => p === "sales.read"), entry.show(() => false)]).toEqual(["Invoices", true, false]);

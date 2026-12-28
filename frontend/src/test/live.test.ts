@@ -167,8 +167,15 @@ live("UI client against the live backend", () => {
     expect(due.lines.map((r) => [r.so_id, r.open])).toEqual([[so.id, invoiced.total]]);
     expect(due.total).toBe(invoiced.total);
     expect([invoiced.status, invoiced.payable, invoiced.ordered_total]).toEqual(["invoiced", "1770.00", "1770.00"]);
-    expect((await api.paySO(so.id, invoiced.total, k())).due).toBe("0.00");
-    expect((await api.receivables()).total).toBe("0.00");
+    expect((await api.paySO(so.id, first.total, k())).due).toBe("1180.00");      // the order page's payment
+    // roadmap 1.6: a receipt pays the oldest open invoice, the rest is the customer's advance (2300)
+    const rc = await api.createReceipt({ customer_id: customer.id, amount: "1280.00", method: "bank", reference: "UTR 1" }, k());
+    expect([rc.number.length, rc.allocated, rc.unallocated, rc.allocations.map((a) => a.invoice_id)])
+      .toEqual([15, "1180.00", "100.00", [invoices[1].id]]);
+    expect((await api.receivables())).toMatchObject({ total: "0.00", advances: "100.00", net: "-100.00" });
+    expect((await api.customerAdvances())).toMatchObject({ total: "100.00", account_balance: "100.00" });
+    expect((await api.listInvoices()).map((i) => i.payment_status)).toEqual(["paid", "paid"]);
+    expect((await api.openInvoices(customer.id))).toEqual([]);
 
     // The books: balanced; stock value equals the inventory account; profit is the sale less the cost of 3 widgets.
     const tb = await api.trialBalance();
@@ -189,6 +196,9 @@ live("UI client against the live backend", () => {
     const cut = await api.cancelSO(rest.id, "the customer needs no more", k());
     expect([cut.status, cut.lines[0].cancelled_qty, cut.lines[0].to_ship, cut.total, cut.payable])
       .toEqual(["invoiced", "1.0000", "0.0000", "590.00", "590.00"]);
+    const later = await api.allocateReceipt(rc.id, k());                          // the advance, to the new invoice
+    expect([later.unallocated, (await api.getSO(rest.id)).payable, (await api.customerAdvances()).total])
+      .toEqual(["0.00", "490.00", "0.00"]);
   });
 
   it("invites a user, changes the role, and shows the admin's own two-factor", async () => {

@@ -64,12 +64,38 @@ export interface Invoice {
   due_date: string; tax_mode: "flat" | "line"; place_of_supply: string | null; supply: Supply | null; b2b: boolean;
   net_total: string; cgst_total: string; sgst_total: string; igst_total: string; tax_total: string; total: string;
   seller: InvoiceParty; buyer: InvoiceParty; created_by: number | null;
+  paid: string; balance: string; payment_status: PaymentStatus;     // what receipts applied to it (roadmap 1.6)
   lines: { id: number; so_line_id: number; shipment_line_id: number; item_id: number; description: string; uom: string;
            hsn_code: string | null; gst_rate: string | null; qty: string; unit_price: string; taxable_value: string;
            cgst: string | null; sgst: string | null; igst: string | null; tax: string; total: string }[];
 }
-/** A customer or supplier payment: its journal entry id, business date, amount and whether it was reversed. */
-export interface Payment { id: number; posting_date: string; amount: string; reversed: boolean }
+/** A customer or supplier payment: its journal entry id, business date, amount and whether it was reversed; a customer
+ *  payment is a receipt (roadmap 1.6), amount being what it applied to the order. */
+export interface Payment { id: number; posting_date: string; amount: string; reversed: boolean; receipt_id?: number; number?: string }
+export type PaymentStatus = "unpaid" | "partly_paid" | "paid";
+export type ReceiptMethod = "cash" | "bank" | "upi" | "cheque" | "card" | "other";
+export type ReceiptStatus = "posted" | "reversed";
+/** One line of a receipt's history: an amount applied to an invoice, or the undoing of one (negative). */
+export interface Allocation {
+  id: number; invoice_id: number; invoice_number: string | null; so_id: number | null; amount: string;
+  kind: "allocation" | "unallocation" | "receipt_reversal"; allocation_date: string; reverses_id: number | null; standing: boolean;
+}
+/** Money from a customer (roadmap 1.6), RC-26-27-000001: allocated to invoices, the rest (unallocated) their advance. */
+export interface Receipt {
+  id: number; number: string; customer_id: number; receipt_date: string; amount: string; allocated: string;
+  unallocated: string; method: ReceiptMethod; reference: string | null; status: ReceiptStatus; created_by: number | null;
+  allocations: Allocation[];
+}
+export interface ReceiptIn {
+  customer_id: number; amount: string; method: ReceiptMethod; reference?: string; receipt_date?: string;
+  allocations?: { invoice_id: number; amount: string }[];
+}
+/** GET /reports/customer-advances: total should equal account_balance (2300, a credit shown positive). */
+export interface CustomerAdvances {
+  customers: { customer_id: number; customer: string | null; unallocated: string;
+               receipts: { id: number; number: string; receipt_date: string; amount: string; unallocated: string }[] }[];
+  total: string; account_balance: string;
+}
 export interface TrialBalance {
   accounts: { code: string; name: string; type: string; debit: string; credit: string; balance: string }[];
   total_debit: string; total_credit: string;
@@ -84,6 +110,8 @@ export interface JournalEntry {
 }
 /** A list whose total the server has checked against a ledger account: total should equal account_balance. */
 export interface Ledger<T> { lines: T[]; total: string; account_balance: string }
+/** Receivables also give what customers hold as advances (2300) and the net owed (roadmap 1.6). */
+export type ReceivablesLedger = Ledger<Receivable> & { advances: string; net: string }
 export interface Receivable {
   so_id: number; so_number: string; customer_id: number; customer: string | null; invoice_date: string | null;
   due_date: string | null; days_overdue: number; total: string; paid: string; open: string;

@@ -89,6 +89,10 @@ export function Receivables() {
           ))}</tbody>
         </table></div>
         <AccountCheck ledger={r.data} account="receivables account (1100)" />
+        {!isZero(r.data.advances, 2) && <>
+          <p className="total">Less customer advances <b><Link to="/reports/customer-advances">{inr(r.data.advances)}</Link></b></p>
+          <p className="total">Net owed <b><Money value={r.data.net} /></b></p>
+        </>}
       </>}
     </Page>
   );
