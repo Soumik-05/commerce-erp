@@ -129,6 +129,21 @@ partially shipped one (see "Sales invoices"); a shipped order is not cancelled (
   locked first), so two at once never take the same balance.
 - `GET /receipts` (`reports.read`; `customer_id`, `from`, `to`, `status`, paging), `GET /receipts/{id}`: each with
   `allocated`, `unallocated` and its allocations (invoice, order, amount, `kind`, date, `standing`).
+- `POST /receipts/{id}/allocations` (`finance.write`, `Idempotency-Key`, optional `{allocations, posting_date}`): applies
+  what the receipt keeps as an advance to the customer's invoices, those listed or, without a list, their open invoices
+  oldest first; one entry `Dr 2300 / Cr 1100`. 409 "This receipt has nothing left to allocate", "The allocations come to
+  more than the receipt has left" (`detail.unallocated`), "Allocation exceeds the invoice's balance", "No open invoice
+  of this customer is dated on or before this day", "This receipt is reversed".
+- `POST /receipts/{id}/allocations/{allocation_id}/reverse` (`posting.reverse`, a reason, optional `posting_date`):
+  takes one allocation off its invoice, back to the receipt's advance (one keyed against the wrong invoice): a new row,
+  the exact opposite, once (409 "Already reversed"; an undoing is 404 "Allocation not found"), `Dr 1100 / Cr 2300`;
+  never by who made the allocation unless admin. The invoice owes it again and its order follows.
+- Invoices (`GET /invoices`, `/invoices/{id}`, `/sales-orders/{id}/invoices`) give `paid`, `balance` and
+  `payment_status` (`unpaid`, `partly_paid`, `paid`); `GET /invoices?payment_status=` filters by it (`open`: not fully
+  paid). `GET /customers/{id}/open-invoices` (`finance.write`): the customer's invoices not fully paid, oldest first.
+- `GET /reports/customer-advances` (`reports.read`): per customer, the posted receipts with something unallocated;
+  `total` equals the 2300 balance (`account_balance`, a credit shown positive). `GET /reports/receivables` gives
+  `advances` (the same total) and `net` (what is owed less the advances).
 - `POST /receipts/{id}/reverse` (`posting.reverse`, a reason, optional `posting_date`): the whole receipt (a bounced
   cheque). Each of its entries is reversed, each standing allocation undone (`receipt_reversal`, the exact opposite),
   so its invoices owe again and its advance is gone; never one's own unless admin, never dated before its last

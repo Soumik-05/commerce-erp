@@ -8,6 +8,7 @@ from app.core.config import settings
 from app.core.schemas import Line
 from app.core.types import Amount, Qty, StateCode
 
+from .receipts import payment_status
 from .service import takes_payment
 
 
@@ -38,6 +39,13 @@ class ShipmentIn(BaseModel):
 class AllocationIn(BaseModel):
     invoice_id: int
     amount: Amount
+
+
+class AllocateIn(BaseModel):
+    """What to apply of a receipt's advance (roadmap 1.6): to the invoices listed, or left out, to the customer's open
+    invoices oldest first; posting_date: its business date."""
+    allocations: list[AllocationIn] | None = Field(default=None, min_length=1, max_length=settings.max_lines)
+    posting_date: date | None = None
 
 
 class ReceiptIn(BaseModel):
@@ -103,10 +111,12 @@ def shipment_dict(s, invoice: tuple[int, str] | None = None):
                        "value": l.value.quantize(CENT)} for l in s.lines]}   # as read back, also on the POST's answer
 
 
-def invoice_dict(i, so_number: str | None = None) -> dict:
+def invoice_dict(i, so_number: str | None = None, balance=None) -> dict:
     """A tax invoice (roadmap 1.5): number, dates, the order, seller and buyer as frozen, place of supply, the amounts
-    and its lines (description, HSN, rate, qty, unit, price, taxable value, CGST, SGST, IGST, tax)."""
+    and its lines (description, HSN, rate, qty, unit, price, taxable value, CGST, SGST, IGST, tax); paid (what receipts
+    have applied to it), balance (what it leaves open) and payment_status (unpaid, partly_paid, paid: roadmap 1.6)."""
     money = lambda v: None if v is None else v.quantize(CENT)
+    paid = balance.allocated if balance is not None else Decimal("0")
     return {"id": i.id, "number": i.number, "so_id": i.so_id, "so_number": so_number, "customer_id": i.customer_id,
             "invoice_date": i.invoice_date, "due_date": i.due_date, "tax_mode": i.tax_mode,
             "place_of_supply": i.place_of_supply, "supply": i.supply, "b2b": i.buyer_gstin is not None,
@@ -114,7 +124,8 @@ def invoice_dict(i, so_number: str | None = None) -> dict:
             "igst_total": money(i.igst_total), "tax_total": money(i.tax_total), "total": money(i.total),
             "seller": {"name": i.seller_name, "address": i.seller_address, "gstin": i.seller_gstin, "state": i.seller_state},
             "buyer": {"name": i.buyer_name, "address": i.buyer_address, "gstin": i.buyer_gstin, "state": i.buyer_state},
-            "created_by": i.created_by,
+            "created_by": i.created_by, "paid": money(paid), "balance": money(i.total - paid),
+            "payment_status": payment_status(i.total, paid),
             "lines": [{"id": l.id, "so_line_id": l.so_line_id, "shipment_line_id": l.shipment_line_id, "item_id": l.item_id,
                        "description": l.description, "uom": l.uom, "hsn_code": l.hsn_code, "gst_rate": money(l.gst_rate),
                        "qty": l.qty.quantize(Q4), "unit_price": money(l.unit_price), "taxable_value": money(l.taxable_value),

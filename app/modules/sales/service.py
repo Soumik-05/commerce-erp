@@ -476,13 +476,25 @@ def invoices(db: Session, tenant_id: int, so_id: int) -> list[Invoice]:
                            .options(selectinload(Invoice.lines)).order_by(Invoice.id)))
 
 
+PAYMENT_STATUSES = ("unpaid", "partly_paid", "paid", "open")     # open: unpaid or partly paid (roadmap 1.6)
+
+
 def list_invoices(db: Session, tenant_id: int, customer_id: int | None, start: date | None, end: date | None,
-                  limit: int, offset: int) -> list[tuple[Invoice, str]]:
-    """The company's invoices, newest first, with their order's number: of one customer, dated start to end."""
+                  limit: int, offset: int, payment_status: str | None = None) -> list[tuple[Invoice, str]]:
+    """The company's invoices, newest first, with their order's number: of one customer, dated start to end, by what is
+    paid on them (payment_status: unpaid, partly_paid, paid, or open: either of the first two)."""
     if start and end and start > end:
         raise DomainError(422, "The start date is after the end date")
+    if payment_status is not None and payment_status not in PAYMENT_STATUSES:
+        raise DomainError(422, "Unknown payment status", {"allowed": list(PAYMENT_STATUSES)})
     q = select(Invoice, SalesOrder.number).join(SalesOrder, (SalesOrder.tenant_id == Invoice.tenant_id)
                                                 & (SalesOrder.id == Invoice.so_id)).where(Invoice.tenant_id == tenant_id)
+    if payment_status is not None:
+        q = q.join(InvoiceBalance, (InvoiceBalance.tenant_id == Invoice.tenant_id) & (InvoiceBalance.invoice_id == Invoice.id))
+        q = q.where({"unpaid": (InvoiceBalance.allocated == 0) & (InvoiceBalance.total > 0),
+                     "partly_paid": (InvoiceBalance.allocated > 0) & (InvoiceBalance.allocated < InvoiceBalance.total),
+                     "paid": InvoiceBalance.allocated == InvoiceBalance.total,
+                     "open": InvoiceBalance.allocated < InvoiceBalance.total}[payment_status])
     if customer_id is not None:
         q = q.where(Invoice.customer_id == customer_id)
     if start:
@@ -636,7 +648,8 @@ def receivables(db: Session, tenant_id: int) -> dict:
     """Orders whose invoices are not fully paid (also while other shipments wait, roadmap 1.5): each with its invoice
     date (its first invoice's), due date (that of its oldest invoice payments have not covered, paid oldest first),
     days overdue as of the company's today, total (what is invoiced), paid and open. Most overdue first. Their total is
-    the receivables account's balance, returned with it (account_balance)."""
+    the receivables account's balance, returned with it (account_balance); advances: what customers' receipts keep
+    unallocated (2300, roadmap 1.6), and net: total less advances."""
     orders = db.scalars(select(SalesOrder).where(SalesOrder.tenant_id == tenant_id, SalesOrder.invoiced > SalesOrder.paid)
                         .order_by(SalesOrder.id)).all()
     by_order: dict[int, list[Invoice]] = {}
@@ -663,5 +676,7 @@ def receivables(db: Session, tenant_id: int) -> dict:
                      "days_overdue": max((today - due).days, 0) if due else 0, "total": total,
                      "paid": so.paid.quantize(CENT), "open": (total - so.paid).quantize(CENT)})
     rows.sort(key=lambda r: (r["due_date"] or date.max, r["so_number"]))
-    return {"lines": rows, "total": sum((r["open"] for r in rows), Decimal("0")).quantize(CENT),
-            "account_balance": finance.account_balance(db, tenant_id, "1100")}
+    total = sum((r["open"] for r in rows), Decimal("0")).quantize(CENT)
+    advances = receipts.advances_total(db, tenant_id).quantize(CENT)
+    return {"lines": rows, "total": total, "account_balance": finance.account_balance(db, tenant_id, "1100"),
+            "advances": advances, "net": total - advances}

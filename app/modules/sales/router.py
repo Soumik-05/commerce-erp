@@ -13,7 +13,7 @@ from app.core.schemas import PaymentIn, PostingIn, ReverseIn, posting_body
 
 from . import receipts
 from . import service as sales
-from .schemas import ReceiptIn, ShipmentIn, SOCancelIn, SOIn, invoice_dict, receipt_dict, shipment_dict, so_dict
+from .schemas import AllocateIn, ReceiptIn, ShipmentIn, SOCancelIn, SOIn, invoice_dict, receipt_dict, shipment_dict, so_dict
 
 router = APIRouter(tags=["operations"], route_class=AuthFirstRoute)
 reports = APIRouter(prefix="/reports", tags=["reports"], route_class=AuthFirstRoute)
@@ -87,24 +87,41 @@ def so_shipments(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Sess
     return out([shipment_dict(s, invoiced.get(s.id)) for s in found])
 
 
+def _invoices(db: Session, ctx: Ctx, rows) -> list[dict]:
+    """[(invoice, its order's number)] as answers, with what is paid on each (roadmap 1.6)."""
+    paid = receipts.balances(db, ctx.tenant_id, [i.id for i, _ in rows])
+    return [invoice_dict(i, n, paid.get(i.id)) for i, n in rows]
+
+
 @router.get("/sales-orders/{so_id}/invoices")
 def so_invoices(so_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
-    """The order's tax invoices, oldest first, with their lines (roadmap 1.5)."""
-    return out([invoice_dict(i) for i in sales.invoices(db, ctx.tenant_id, so_id)])
+    """The order's tax invoices, oldest first, with their lines (roadmap 1.5) and what is paid on each (1.6)."""
+    return out(_invoices(db, ctx, [(i, None) for i in sales.invoices(db, ctx.tenant_id, so_id)]))
 
 
 @router.get("/invoices")
 def list_invoices(customer_id: int | None = None, start: Annotated[date | None, Query(alias="from")] = None,
-                  to: date | None = None, limit: int = Page["limit"], offset: int = Page["offset"],
-                  ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
-    """The company's tax invoices, newest first: of one customer, dated from..to (both included), paged."""
-    return out([invoice_dict(i, n) for i, n in sales.list_invoices(db, ctx.tenant_id, customer_id, start, to, limit, offset)])
+                  to: date | None = None, payment_status: str | None = None, limit: int = Page["limit"],
+                  offset: int = Page["offset"], ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
+    """The company's tax invoices, newest first: of one customer, dated from..to (both included), by payment_status
+    (unpaid, partly_paid, paid, or open: not fully paid), paged."""
+    return out(_invoices(db, ctx, sales.list_invoices(db, ctx.tenant_id, customer_id, start, to, limit, offset,
+                                                      payment_status)))
 
 
 @router.get("/invoices/{invoice_id}")
 def get_invoice(invoice_id: int, ctx: Ctx = Depends(require("sales.read")), db: Session = Depends(get_db)):
-    """One tax invoice with everything its print needs: seller and buyer as they were, lines and GST (roadmap 1.5)."""
-    return out(invoice_dict(*sales.get_invoice(db, ctx.tenant_id, invoice_id)))
+    """One tax invoice with everything its print needs: seller and buyer as they were, lines and GST (roadmap 1.5),
+    and what is paid on it (1.6)."""
+    return out(_invoices(db, ctx, [sales.get_invoice(db, ctx.tenant_id, invoice_id)])[0])
+
+
+@router.get("/customers/{customer_id}/open-invoices")
+def customer_open_invoices(customer_id: int, ctx: Ctx = Depends(require("finance.write")),
+                           db: Session = Depends(get_db)):
+    """The customer's invoices not fully paid, oldest first (due date, then invoice date), with what each leaves open:
+    what a new receipt pays by default (roadmap 1.6)."""
+    return out(_invoices(db, ctx, [(i, None) for i in receipts.customer_open_invoices(db, ctx, customer_id)]))
 
 
 @router.post("/sales-orders/{so_id}/shipments", status_code=201)
@@ -194,6 +211,28 @@ def get_receipt(receipt_id: int, ctx: Ctx = Depends(require("reports.read")), db
     return out(_receipt(db, ctx)(receipts.get_receipt(db, ctx.tenant_id, receipt_id)))
 
 
+@router.post("/receipts/{receipt_id}/allocations")
+def allocate_receipt(receipt_id: int, b: AllocateIn | None = None, ctx: Ctx = Depends(require("finance.write")),
+                     db: Session = Depends(get_db), key: str | None = Idem):
+    """Applies what the receipt keeps as an advance to the customer's invoices (those listed, or oldest first): the
+    receipt as it now stands. 409 "This receipt has nothing left to allocate", "The allocations come to more than the
+    receipt has left", "Allocation exceeds the invoice's balance"."""
+    b = b or AllocateIn()
+    return _run(db, ctx, key, f"receipt.allocate.{receipt_id}", lambda: receipts.allocate(
+        db, ctx, receipt_id, None if b.allocations is None else [a.model_dump() for a in b.allocations], b.posting_date),
+        _receipt(db, ctx), b.model_dump_json(exclude_none=True))
+
+
+@router.post("/receipts/{receipt_id}/allocations/{allocation_id}/reverse")
+def unallocate_receipt(receipt_id: int, allocation_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posting.reverse")),
+                       db: Session = Depends(get_db), key: str | None = Idem):
+    """Takes one allocation off its invoice, back to the receipt's advance (one keyed against the wrong invoice): the
+    receipt as it now stands."""
+    return _run(db, ctx, key, f"receipt.unallocate.{receipt_id}.{allocation_id}",
+                lambda: receipts.unallocate(db, ctx, receipt_id, allocation_id, b.reason, b.posting_date),
+                _receipt(db, ctx), b.model_dump_json(exclude_none=True))
+
+
 @router.post("/receipts/{receipt_id}/reverse")
 def reverse_receipt(receipt_id: int, b: ReverseIn, ctx: Ctx = Depends(require("posting.reverse")),
                     db: Session = Depends(get_db), key: str | None = Idem):
@@ -206,5 +245,12 @@ def reverse_receipt(receipt_id: int, b: ReverseIn, ctx: Ctx = Depends(require("p
 
 @reports.get("/receivables")
 def receivables(ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
-    """Invoiced orders not fully paid, with invoice and due dates and days overdue; total equals the 1100 balance."""
+    """Invoiced orders not fully paid, with invoice and due dates and days overdue; total equals the 1100 balance;
+    advances (2300) and net (total less advances), roadmap 1.6."""
     return out(sales.receivables(db, ctx.tenant_id))
+
+
+@reports.get("/customer-advances")
+def customer_advances(ctx: Ctx = Depends(require("reports.read")), db: Session = Depends(get_db)):
+    """What customers' receipts keep unallocated, per customer with their receipts; total equals the 2300 balance."""
+    return out(receipts.advances(db, ctx.tenant_id))

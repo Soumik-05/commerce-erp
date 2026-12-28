@@ -52,6 +52,13 @@ def open_invoices(db: Session, tenant_id: int, customer_id: int, so_id: int | No
     return [(i, Decimal(str(o))) for i, o in db.execute(q.order_by(Invoice.due_date, Invoice.invoice_date, Invoice.id))]
 
 
+def payment_status(total: Decimal, paid: Decimal) -> str:
+    """unpaid, partly_paid or paid (an invoice of 0 is paid)."""
+    if paid >= total:
+        return "paid"
+    return "partly_paid" if paid > 0 else "unpaid"
+
+
 def balances(db: Session, tenant_id: int, invoice_ids) -> dict[int, InvoiceBalance]:
     """{invoice id: its balance row} (reading)."""
     ids = list(invoice_ids)
@@ -330,3 +337,120 @@ def invoice_numbers(db: Session, tenant_id: int, receipts) -> dict[int, tuple[st
     """{invoice id: (number, order id)} of the invoices these receipts' allocations name."""
     return {i.id: (i.number, i.so_id) for i in _invoices(db, tenant_id, {a.invoice_id for r in receipts
                                                                          for a in r.allocations}).values()}
+
+
+def _targets(db: Session, ctx: Ctx, customer_id: int, allocations: list[dict] | None) -> tuple[list[Invoice], dict]:
+    """The invoices a receipt's allocation may pay: those listed (each once, the customer's own: 422, 404), or the
+    customer's open invoices oldest first."""
+    if allocations is None:
+        return [inv for inv, _ in open_invoices(db, ctx.tenant_id, customer_id)], {}
+    ids = [a["invoice_id"] for a in allocations]
+    if len(set(ids)) != len(ids):
+        raise DomainError(422, "An invoice is listed twice")
+    found = {i: inv for i, inv in _invoices(db, ctx.tenant_id, ids).items() if inv.customer_id == customer_id}
+    missing = [i for i in ids if i not in found]
+    if missing:
+        raise DomainError(404, "Invoice not found", {"invoice_ids": missing})
+    return [found[i] for i in ids], found
+
+
+def allocate(db: Session, ctx: Ctx, receipt_id: int, allocations: list[dict] | None = None,
+             posting_date: date | None = None) -> CustomerReceipt:
+    """Applies what a receipt keeps as the customer's advance to their invoices (roadmap 1.6): those listed, each up to
+    what it leaves open, or their open invoices oldest first; posts Dr 2300 / Cr 1100. 409 a reversed receipt, one
+    with nothing left, allocations over what it has left, or no open invoice to take it; dated on or after the
+    receipt's last posting and those of the orders it pays."""
+    r = _find(db, ctx.tenant_id, receipt_id)
+    partners.lock_partner(db, ctx.tenant_id, r.customer_id)
+    targets, found = _targets(db, ctx, r.customer_id, allocations)
+    sos, bals = _lock(db, ctx, targets)
+    r = _find(db, ctx.tenant_id, receipt_id, lock=True)
+    if r.status != "posted":
+        raise DomainError(409, "This receipt is reversed")
+    if r.unallocated <= 0:
+        raise DomainError(409, "This receipt has nothing left to allocate")
+    if allocations is not None and sum((a["amount"] for a in allocations), ZERO) > r.unallocated:
+        raise DomainError(409, "The allocations come to more than the receipt has left",
+                          {"unallocated": str(r.unallocated)})
+    day = _day(db, ctx, r, posting_date, [])
+    if allocations is None:
+        plan = _oldest_first(targets, bals, r.unallocated, day)
+    else:
+        plan = [(found[a["invoice_id"]], a["amount"]) for a in allocations]
+        _check(plan, bals, day)
+    if not plan:
+        raise DomainError(409, "No open invoice of this customer is dated on or before this day")
+    finance.posting_date(db, ctx.tenant_id, day, _family(db, ctx.tenant_id, [inv.so_id for inv, _ in plan], r.id))
+    total = sum((a for _, a in plan), ZERO)
+    entry = finance.post_journal(db, ctx.tenant_id, "RECEIPT", r.id, f"Allocation of receipt {r.number}",
+                                 [("2300", total, 0), ("1100", 0, total)], entry_date=day, user_id=ctx.user_id)
+    for inv, a in plan:
+        _apply(db, ctx, r, inv, a, day, "allocation", sos, bals, entry_id=entry.id)
+    r.unallocated -= total
+    db.flush()
+    audit(db, ctx, "customer_receipt", r.id, "allocate", {
+        "number": r.number, "allocations": [{"invoice": inv.number, "amount": str(a)} for inv, a in plan],
+        "left": str(r.unallocated), "posting_date": day.isoformat()})
+    return r
+
+
+def unallocate(db: Session, ctx: Ctx, receipt_id: int, allocation_id: int, reason: str,
+               posting_date: date | None = None) -> CustomerReceipt:
+    """Takes one allocation off its invoice again (one keyed against the wrong invoice), back to the receipt's advance:
+    posts Dr 1100 / Cr 2300, the invoice owes it again. 404 another receipt's allocation or the undoing of one; 409
+    one already undone or a reversed receipt; segregation of duties as for a reversal (who made the allocation)."""
+    r = _find(db, ctx.tenant_id, receipt_id)
+    a = next((x for x in r.allocations if x.id == allocation_id and x.kind == "allocation"), None)
+    if a is None:
+        raise DomainError(404, "Allocation not found")
+    partners.lock_partner(db, ctx.tenant_id, r.customer_id)
+    inv = _invoices(db, ctx.tenant_id, [a.invoice_id])[a.invoice_id]
+    sos, bals = _lock(db, ctx, [inv])
+    r = _find(db, ctx.tenant_id, receipt_id, lock=True)
+    a = next(x for x in r.allocations if x.id == allocation_id)
+    if r.status != "posted":
+        raise DomainError(409, "This receipt is reversed")
+    if a not in standing(r):
+        raise DomainError(409, "Already reversed")
+    identity.ensure_may_reverse(ctx, {a.created_by})
+    day = _day(db, ctx, r, posting_date, [inv.so_id])
+    entry = finance.post_journal(db, ctx.tenant_id, "RECEIPT", r.id, f"Unallocation from receipt {r.number}",
+                                 [("1100", a.amount, 0), ("2300", 0, a.amount)], entry_date=day, user_id=ctx.user_id)
+    _apply(db, ctx, r, inv, -a.amount, day, "unallocation", sos, bals, reverses_id=a.id, entry_id=entry.id)
+    r.unallocated += a.amount
+    db.flush()
+    audit(db, ctx, "customer_receipt", r.id, "unallocate", {"number": r.number, "allocation_id": a.id,
+          "invoice": inv.number, "amount": str(a.amount), "reason": reason, "posting_date": day.isoformat()})
+    return r
+
+
+def customer_open_invoices(db: Session, ctx: Ctx, customer_id: int) -> list[Invoice]:
+    """The customer's invoices with something still open, oldest first (the New receipt screen); 404 not a customer of
+    this company."""
+    _customer(db, ctx, customer_id)
+    return [inv for inv, _ in open_invoices(db, ctx.tenant_id, customer_id)]
+
+
+def advances(db: Session, tenant_id: int) -> dict:
+    """Customer advances (roadmap 1.6): per customer, their posted receipts with something unallocated, oldest first;
+    total, equal to the 2300 Customer Advances balance (a credit), returned with it (account_balance)."""
+    found = db.scalars(select(CustomerReceipt).where(CustomerReceipt.tenant_id == tenant_id,
+                                                     CustomerReceipt.status == "posted", CustomerReceipt.unallocated > 0)
+                       .order_by(CustomerReceipt.receipt_date, CustomerReceipt.id)).all()
+    names = {p.id: p.name for p in partners.list_partners(db, tenant_id, "customer")}
+    by_customer: dict[int, list] = {}
+    for r in found:
+        by_customer.setdefault(r.customer_id, []).append(r)
+    rows = [{"customer_id": cid, "customer": names.get(cid), "unallocated": sum((r.unallocated for r in rs), ZERO),
+             "receipts": [{"id": r.id, "number": r.number, "receipt_date": r.receipt_date, "amount": r.amount,
+                           "unallocated": r.unallocated} for r in rs]} for cid, rs in by_customer.items()]
+    rows.sort(key=lambda x: (x["customer"] or "", x["customer_id"]))
+    return {"customers": rows, "total": sum((x["unallocated"] for x in rows), ZERO),
+            "account_balance": -finance.account_balance(db, tenant_id, "2300") + 0}
+
+
+def advances_total(db: Session, tenant_id: int) -> Decimal:
+    """What the company's posted receipts keep unallocated (the customers' advances)."""
+    return sum((r.unallocated for r in db.scalars(select(CustomerReceipt).where(
+        CustomerReceipt.tenant_id == tenant_id, CustomerReceipt.status == "posted",
+        CustomerReceipt.unallocated > 0))), ZERO)

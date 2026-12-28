@@ -346,4 +346,56 @@ codes = [c.post(f"/sales-orders/{so['id']}/shipments/{s1['id']}/invoice", header
 billed = sum(D(l["qty"]) for i in c.get(f"/sales-orders/{so['id']}/invoices", headers=hH).json() for l in i["lines"])
 rec("44 more is invoiced than was shipped", any(x < 300 for x in codes) or billed != 1,
     f"invoice again, a reversed shipment, another order's -> {codes}; billed {billed} of 1 shipped and not reversed")
+# 45-48 customer receipts (roadmap 1.6): a receipt pays only its own company's invoices of its own customer, never more
+# than an invoice leaves open, its author never undoes it, and receipts and advances stay within their company
+ratelimit.current().reset()
+h_paid = lambda: c.get(f"/invoices/{inv['id']}", headers=hH).json()["paid"]
+b_inv_before = h_paid()
+b_adv = c.post("/receipts", headers=hB, json={"customer_id": B["cust"], "amount": "10", "method": "bank", "allocations": []}).json()
+codes = [c.post("/receipts", headers=hB, json={"customer_id": B["cust"], "amount": "10", "method": "bank",
+                "allocations": [{"invoice_id": inv["id"], "amount": "10"}]}).status_code,
+         c.post("/receipts", headers=hB, json={"customer_id": H["cust"], "amount": "10", "method": "bank"}).status_code,
+         c.post(f"/receipts/{b_adv['id']}/allocations", headers=hB,
+                json={"allocations": [{"invoice_id": inv["id"], "amount": "10"}]}).status_code,
+         c.get(f"/customers/{H['cust']}/open-invoices", headers=hB).status_code]
+rec("45 a receipt pays another company's invoice or customer", any(x < 300 for x in codes) or h_paid() != b_inv_before,
+    f"receipt to H's invoice, for H's customer, B's advance allocated to it, H's open invoices -> {codes}; "
+    f"H's invoice paid {b_inv_before} -> {h_paid()}")
+owed = D(inv["total"])
+first = c.post("/receipts", headers=hH, json={"customer_id": H["cust"], "amount": "40", "method": "upi",
+               "allocations": [{"invoice_id": inv["id"], "amount": "40"}]})
+codes = [c.post("/receipts", headers=hH, json={"customer_id": H["cust"], "amount": "40", "method": "upi",
+                "allocations": [{"invoice_id": inv["id"], "amount": "40"}]}).status_code,
+         c.post("/receipts", headers=hH, json={"customer_id": H["cust"], "amount": "40", "method": "upi",
+                "allocations": [{"invoice_id": inv["id"], "amount": "20"}, {"invoice_id": inv["id"], "amount": "20"}]}).status_code]
+h_adv = c.post("/receipts", headers=hH, json={"customer_id": H["cust"], "amount": "100", "method": "cash", "allocations": []}).json()
+codes += [c.post(f"/receipts/{h_adv['id']}/allocations", headers=hH,
+                 json={"allocations": [{"invoice_id": inv["id"], "amount": str(owed)}]}).status_code]
+paid_now = D(h_paid())
+order_now = c.get(f"/sales-orders/{so['id']}", headers=hH).json()
+rec("46 an invoice is paid more than it is owed", any(x < 300 for x in codes) or paid_now > owed
+    or D(order_now["paid"]) > D(order_now["invoiced_total"]),
+    f"first {first.status_code}; a second 40, one invoice twice, an advance of the whole {owed} -> {codes}; "
+    f"invoice paid {paid_now} of {owed}, order paid {order_now['paid']} of {order_now['invoiced_total']}")
+c.post("/users", headers=hH, json={"email": "acct@h.com", "password": PW, "role": "accountant"}); h_acct = login("acct@h.com")
+own = c.post("/receipts", headers=h_acct, json={"customer_id": H["cust"], "amount": "5", "method": "cash"}).json()
+own_alloc = own["allocations"][0] if own.get("allocations") else {"id": 0}
+codes = [c.post(f"/receipts/{own['id']}/allocations/{own_alloc['id']}/reverse", headers=h_acct, json={"reason": "probe"}).status_code,
+         c.post(f"/receipts/{own['id']}/reverse", headers=h_acct, json={"reason": "probe"}).status_code]
+still = c.get(f"/receipts/{own['id']}", headers=hH).json()
+rec("47 an accountant undoes their own receipt or allocation", any(x < 300 for x in codes) or still["status"] != "posted"
+    or still["unallocated"] != own["unallocated"], f"unallocate, reverse -> {codes}; receipt {still['status']}, "
+    f"unallocated {still['unallocated']}")
+h_ids = {first.json().get("id"), h_adv["id"], own["id"]}
+codes = [c.get(f"/receipts/{i}", headers=hB).status_code for i in sorted(h_ids)]
+codes += [c.post(f"/receipts/{h_adv['id']}/reverse", headers=hB, json={"reason": "probe"}).status_code,
+          c.post(f"/receipts/{h_adv['id']}/allocations", headers=hB).status_code]
+listed = [r["id"] for r in c.get("/receipts", headers=hB).json()]
+advances = c.get("/reports/customer-advances", headers=hB).json()
+seen = [x["id"] for cust in advances["customers"] for x in cust["receipts"]]
+owed_b = c.get("/reports/receivables", headers=hB).json()["advances"]
+rec("48 another company's receipts or advances are read or changed",
+    any(x < 300 for x in codes) or bool(h_ids & set(listed + seen)) or advances["total"] != "10.00" or owed_b != "10.00",
+    f"read, reverse, allocate -> {codes}; B lists {listed}, B's advances {advances['total']} ({seen}), "
+    f"receivables advances {owed_b}")
 print("\nSUMMARY:", sum(h for _, h, _ in res), "of", len(res), "probes succeeded as attacks")

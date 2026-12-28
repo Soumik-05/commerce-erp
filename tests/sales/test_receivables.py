@@ -61,5 +61,6 @@ def test_receivables_are_for_finance_of_their_own_company(client, world):
     w = world
     for role in ("purchaser", "approver", "warehouse", "sales"):
         assert client.get("/reports/receivables", headers=user(client, w, f"{role}@acme.com", role)).status_code == 403
-    assert receivables(client, w["h"]) == {"lines": [], "total": "0.00", "account_balance": "0.00"}
+    assert receivables(client, w["h"]) == {"lines": [], "total": "0.00", "account_balance": "0.00", "advances": "0.00",
+                                           "net": "0.00"}                  # advances: 2300 (roadmap 1.6)
     assert receivables(client, signup(client, "Other Co", "boss@other.com"))["lines"] == []
